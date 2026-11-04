@@ -54,6 +54,8 @@ static DriverState s_driver_state = DriverStateStopped;
 #define LL_MAX_TX_OCTETS  251
 #define LL_MAX_TX_TIME_US 2120
 
+void pbl_bt_index01_scan_start(void);
+
 static void prv_sync_cb(void) {
   PBL_LOG_DBG("NimBLE host synchronized");
 
@@ -65,6 +67,7 @@ static void prv_sync_cb(void) {
 
   pbl_sem_give(&s_host_started);
   pbl_bt_handle_host_resynced();
+  pbl_bt_index01_scan_start();
 }
 
 static void prv_reset_cb(int reason) {
