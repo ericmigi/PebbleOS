@@ -20,6 +20,7 @@
 #include <applib/graphics/gtypes.h>
 #include <applib/graphics/text_render.h>
 #include <applib/health_service_private.h>
+#include <applib/index_ring_service_private.h>
 #include <applib/mic_capture_private.h>
 #include <applib/mic_stream_private.h>
 #include <applib/pbl_std/locale.h>
@@ -113,6 +114,8 @@ BatteryStateServiceState *app_state_get_battery_state_service_state(void);
 DarkModeServiceState *app_state_get_dark_mode_service_state(void);
 
 BacklightServiceState *app_state_get_backlight_service_state(void);
+
+IndexRingServiceState *app_state_get_index_ring_service_state(void);
 
 TickTimerServiceState *app_state_get_tick_timer_service_state(void);
 

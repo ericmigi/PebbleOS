@@ -79,6 +79,7 @@ typedef struct {
   DarkModeServiceState dark_mode_service_state;
 
   BacklightServiceState backlight_service_state;
+  IndexRingServiceState index_ring_service_state;
 
   TickTimerServiceState tick_timer_service_state;
 
@@ -314,6 +315,7 @@ PBL_NOINLINE void app_state_init(void) {
   dark_mode_service_state_init(app_state_get_dark_mode_service_state());
 
   backlight_service_state_init(app_state_get_backlight_service_state());
+  index_ring_service_state_init(app_state_get_index_ring_service_state());
 
   connection_service_state_init(app_state_get_connection_service_state());
 
@@ -439,6 +441,10 @@ DarkModeServiceState *app_state_get_dark_mode_service_state(void) {
 
 BacklightServiceState *app_state_get_backlight_service_state(void) {
   return &s_app_state_ptr->backlight_service_state;
+}
+
+IndexRingServiceState *app_state_get_index_ring_service_state(void) {
+  return &s_app_state_ptr->index_ring_service_state;
 }
 
 TickTimerServiceState *app_state_get_tick_timer_service_state(void) {
