@@ -39,6 +39,7 @@
 #include <pbl/services/activity/activity.h>
 #include <pbl/services/activity/activity_insights.h>
 #include <pbl/services/bluetooth/ble_hrm.h>
+#include <pbl/services/index_ring.h>
 #include <pbl/services/stationary.h>
 #include <pbl/services/timeline/peek.h>
 #include <pbl/settings/settings.h>
@@ -190,6 +191,9 @@ static uint32_t s_backlight_ambient_threshold = CONFIG_SERVICE_LIGHT_DARK_THRESH
 
 #define PREF_KEY_STATIONARY "stationaryMode"
 static bool s_stationary_mode_enabled = true;
+
+#define PREF_KEY_INDEX_SCAN "indexScan"
+static bool s_index_scan_enabled = false;
 
 #define PREF_KEY_DEFAULT_WORKER "workerId"
 static Uuid s_default_worker = UUID_INVALID_INIT;
@@ -634,6 +638,14 @@ static bool prv_set_s_display_orientation_left(bool *left) {
 static bool prv_set_s_stationary_mode_enabled(bool *enabled) {
   s_stationary_mode_enabled = *enabled;
   stationary_handle_prefs_changed();
+  return true;
+}
+
+static bool prv_set_s_index_scan_enabled(bool *enabled) {
+  s_index_scan_enabled = *enabled;
+#ifdef CONFIG_SERVICE_INDEX_RING
+  index_ring_handle_prefs_changed();
+#endif
   return true;
 }
 
@@ -1768,6 +1780,14 @@ bool shell_prefs_get_stationary_enabled(void) {
 
 void shell_prefs_set_stationary_enabled(bool enabled) {
   prv_pref_set(PREF_KEY_STATIONARY, &enabled, sizeof(enabled));
+}
+
+bool shell_prefs_get_index_scan_enabled(void) {
+  return s_index_scan_enabled;
+}
+
+void shell_prefs_set_index_scan_enabled(bool enabled) {
+  prv_pref_set(PREF_KEY_INDEX_SCAN, &enabled, sizeof(enabled));
 }
 
 AppInstallId worker_preferences_get_default_worker(void) {

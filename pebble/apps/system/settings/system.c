@@ -20,6 +20,10 @@
 #include <pbl/kernel/work.h>
 #include <pbl/services/blob_db/api.h>
 #include <pbl/services/bluetooth/local_id.h>
+#include <pbl/services/i18n/i18n.h>
+#ifdef CONFIG_SERVICE_INDEX_RING
+#include <pbl/services/index_ring.h>
+#endif
 #include <pbl/services/light.h>
 #include <pbl/services/stationary.h>
 #include <pbl/services/time.h>
@@ -154,6 +158,9 @@ typedef enum {
   SystemMenuItemInformation,
   SystemMenuItemCertification,
   SystemMenuItemStationaryToggle,
+#ifdef CONFIG_SERVICE_INDEX_RING
+  SystemMenuItemIndexScanToggle,
+#endif
   SystemMenuItemDebugging,
   SystemMenuItemShutDown,
   SystemMenuItemFactoryReset,
@@ -164,6 +171,9 @@ static const char *s_item_titles[SystemMenuItem_Count] = {
   [SystemMenuItemInformation] = pbl_i18n_noop("Information"),
   [SystemMenuItemCertification] = pbl_i18n_noop("Certification"),
   [SystemMenuItemStationaryToggle] = pbl_i18n_noop("Stand-By Mode"),
+#ifdef CONFIG_SERVICE_INDEX_RING
+  [SystemMenuItemIndexScanToggle] = pbl_i18n_noop("Index Scan"),
+#endif
   [SystemMenuItemDebugging] = pbl_i18n_noop("Debugging"),
   [SystemMenuItemShutDown] = pbl_i18n_noop("Shut Down"),
   [SystemMenuItemFactoryReset] = pbl_i18n_noop("Factory Reset"),
@@ -1311,6 +1321,11 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
     case SystemMenuItemStationaryToggle:
       subtitle = stationary_get_enabled() ? pbl_i18n_get("On", data) : pbl_i18n_get("Off", data);
       break;
+#ifdef CONFIG_SERVICE_INDEX_RING
+    case SystemMenuItemIndexScanToggle:
+      subtitle = index_ring_get_scan_enabled() ? i18n_get("On", data) : i18n_get("Off", data);
+      break;
+#endif
     case SystemMenuItemShutDown:
     case SystemMenuItemInformation:
     case SystemMenuItemCertification:
@@ -1341,6 +1356,11 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
     case SystemMenuItemStationaryToggle:
       stationary_set_enabled(!stationary_get_enabled());
       break;
+#ifdef CONFIG_SERVICE_INDEX_RING
+    case SystemMenuItemIndexScanToggle:
+      index_ring_set_scan_enabled(!index_ring_get_scan_enabled());
+      break;
+#endif
     case SystemMenuItemShutDown:
       launcher_task_add_callback(prv_shutdown_cb, 0);
       break;

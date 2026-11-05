@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+config SERVICE_INDEX_RING
+    bool "Index 01 ring input"
+    help
+      Index 01 ring button presses, from the Bluetooth scan, as an app input.
+
+if SERVICE_INDEX_RING
+
+module = SERVICE_INDEX_RING
+module-str = Index ring
+source "subsys/logging/Kconfig.template.log_level"
+
+endif

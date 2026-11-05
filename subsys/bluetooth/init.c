@@ -54,7 +54,11 @@ static DriverState s_driver_state = DriverStateStopped;
 #define LL_MAX_TX_OCTETS  251
 #define LL_MAX_TX_TIME_US 2120
 
-void pbl_bt_index01_scan_start(void);
+#ifdef CONFIG_SERVICE_INDEX_RING
+void pbl_bt_index01_handle_host_synced(void);
+void pbl_bt_index01_handle_host_stopping(void);
+void pbl_bt_index01_handle_host_stopped(void);
+#endif
 
 static void prv_sync_cb(void) {
   PBL_LOG_DBG("NimBLE host synchronized");
@@ -67,11 +71,16 @@ static void prv_sync_cb(void) {
 
   pbl_sem_give(&s_host_started);
   pbl_bt_handle_host_resynced();
-  pbl_bt_index01_scan_start();
+#ifdef CONFIG_SERVICE_INDEX_RING
+  pbl_bt_index01_handle_host_synced();
+#endif
 }
 
 static void prv_reset_cb(int reason) {
   PBL_LOG_WRN("NimBLE host reset (reason: 0x%04x)", (uint16_t)reason);
+#ifdef CONFIG_SERVICE_INDEX_RING
+  pbl_bt_index01_handle_host_stopped();
+#endif
 #ifdef CONFIG_BT_HCI_SF32LB52
   // Controller stopped answering HCI. Crash so the coredump captures LCPU RAM
   // (core_dump wakes the LCPU itself); the reboot cold-recovers the controller.
@@ -229,11 +238,17 @@ err:
 void pbl_bt_stop(void) {
   bool f_rc;
 
+#ifdef CONFIG_SERVICE_INDEX_RING
+  pbl_bt_index01_handle_host_stopping();
+#endif
   s_driver_state = DriverStateStopping;
   (void)(pbl_sem_take(&s_host_stopped, PBL_NO_WAIT) == 0);
   ble_hs_stop(&s_listener, prv_ble_hs_stop_cb, nullptr);
   f_rc = (pbl_sem_take(&s_host_stopped, PBL_MSEC(s_bt_stack_start_stop_timeout_ms)) == 0);
   PBL_ASSERT(f_rc, "NimBLE host stop timed out");
+#ifdef CONFIG_SERVICE_INDEX_RING
+  pbl_bt_index01_handle_host_stopped();
+#endif
   s_driver_state = DriverStateStopped;
 
   ble_gatts_reset();

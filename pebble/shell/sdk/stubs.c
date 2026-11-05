@@ -144,6 +144,13 @@ bool shell_prefs_get_stationary_enabled(void) {
   return false;
 }
 
+bool shell_prefs_get_index_scan_enabled(void) {
+  return false;
+}
+
+void shell_prefs_set_index_scan_enabled(bool enabled) {
+}
+
 bool shell_prefs_get_language_english(void) {
   return true;
 }

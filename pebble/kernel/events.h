@@ -131,6 +131,8 @@ typedef enum {
   //! Emitted when the effective dark mode flips, whether the cause is the mode pref or the
   //! schedule. Only emitted on changes of \ref system_theme_is_dark_mode.
   PEBBLE_DARK_MODE_CHANGE_EVENT,
+  //! Index 01 ring button down or up.
+  PEBBLE_INDEX_RING_EVENT,
 
   PEBBLE_NUM_EVENTS
 } PebbleEventType;
@@ -501,6 +503,10 @@ typedef struct PBL_PACKED { // 1 byte
   bool is_on;
 } PebbleBacklightEvent;
 
+typedef struct PBL_PACKED { // 1 byte
+  bool pressed;
+} PebbleIndexRingEvent;
+
 typedef enum {
   MicStreamEventStarted = 0, //!< The phone accepted the stream and the mic is running
   MicStreamEventStopped = 1,
@@ -838,6 +844,7 @@ typedef struct PBL_PACKED PBL_ALIGNED(sizeof(void *)) {
     PebbleBacklightEvent backlight;
     PebbleMicStreamEvent mic_stream;
     PebbleMicCaptureEvent mic_capture;
+    PebbleIndexRingEvent index_ring;
   };
   PebbleTaskBitset task_mask; // 1 == filter out, 0 == leave in
   // NOTE: we put this 8 bit field at the end so that we can pack this structure and still keep the
