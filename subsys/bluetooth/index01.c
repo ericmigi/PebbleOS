@@ -12,6 +12,8 @@
 #include <host/ble_gap.h>
 #include <host/ble_hs.h>
 #include <host/ble_hs_adv.h>
+#include <nimble/nimble_npl.h>
+#include <nimble/nimble_port.h>
 
 // Index 01 ring: service UUID 607B5C9B-3700-4E94-F44A-2DF900BCB0C3, manufacturer
 // data = company ID (2) + fingerprint (4) + collection count (1) + flags (1).
@@ -26,12 +28,19 @@ static const ble_uuid128_t s_index01_uuid = BLE_UUID128_INIT(
 #define INDEX01_SCAN_WIN_MS      60
 #define INDEX01_SCAN_FILTER_DUPS 0
 #define INDEX01_SCAN_PASSIVE     1
+// A held ring not heard for this long counts as released: its release adverts can all fall
+// between scan windows, or it can rotate its address mid-press, and either would leave the
+// button held for good.
+// ponytail: a hold heard this sparsely ends early; raise it if weak links cut holds short.
+#define INDEX01_STALE_MS         2500
+#define INDEX01_STALE_CHECK_MS   500
 
 typedef struct {
   ble_addr_t addr;
   char name[24];
   uint32_t fingerprint;
   bool recording;
+  ble_npl_time_t heard;   // last advert while recording
 } Index01Ring;
 
 // ponytail: small table keyed by address; a ring that rotates its random
@@ -73,6 +82,38 @@ static bool prv_any_recording(void) {
 }
 
 static int prv_index_scan_event(struct ble_gap_event *event, void *arg);
+
+static struct ble_npl_callout s_stale_timer;
+static bool s_stale_timer_ready;
+
+static void prv_set_recording(Index01Ring *ring, bool recording) {
+  // One input for all rings: held while any of them is held.
+  bool was_held = prv_any_recording();
+  ring->recording = recording;
+  if (prv_any_recording() != was_held && s_table_gen == s_gen) {
+    index_ring_report(!was_held);
+  }
+  if (recording) {
+    ring->heard = ble_npl_time_get();
+    ble_npl_callout_reset(&s_stale_timer, ble_npl_time_ms_to_ticks32(INDEX01_STALE_CHECK_MS));
+  }
+}
+
+// Host task, every INDEX01_STALE_CHECK_MS while a ring is held.
+static void prv_stale_check(struct ble_npl_event *ev) {
+  const ble_npl_time_t now = ble_npl_time_get();
+  for (int i = 0; i < s_num_rings; i++) {
+    Index01Ring *ring = &s_rings[i];
+    if (ring->recording &&
+        now - ring->heard >= ble_npl_time_ms_to_ticks32(INDEX01_STALE_MS)) {
+      PBL_LOG_DBG("Index 01 #%d not heard while held: released", i);
+      prv_set_recording(ring, false);
+    }
+  }
+  if (prv_any_recording()) {
+    ble_npl_callout_reset(&s_stale_timer, ble_npl_time_ms_to_ticks32(INDEX01_STALE_CHECK_MS));
+  }
+}
 
 static int prv_start_scan(void) {
   uint8_t own_addr_type;
@@ -154,14 +195,16 @@ static int prv_index_scan_event(struct ble_gap_event *event, void *arg) {
                 f.mfg_data[0] | (f.mfg_data[1] << 8), fingerprint);
   }
 
+  if (!s_stale_timer_ready) {
+    ble_npl_callout_init(&s_stale_timer, nimble_port_get_dflt_eventq(), prv_stale_check, nullptr);
+    s_stale_timer_ready = true;
+  }
   bool recording = (f.mfg_data[7] & INDEX01_FLAG_RECORDING) != 0;
+  if (recording && ring->recording) {
+    ring->heard = ble_npl_time_get();
+  }
   if (recording != ring->recording) {
-    // One input for all rings: held while any of them is held.
-    bool was_held = prv_any_recording();
-    ring->recording = recording;
-    if (prv_any_recording() != was_held && s_table_gen == s_gen) {
-      index_ring_report(!was_held);
-    }
+    prv_set_recording(ring, recording);
     PBL_LOG_DBG("Index 01 #%d '%s' button %s rssi=%d flags=0x%02x", (int)(ring - s_rings),
                 ring->name, recording ? "DOWN" : "UP", event->disc.rssi, f.mfg_data[7]);
   }
