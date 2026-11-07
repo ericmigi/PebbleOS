@@ -11,6 +11,7 @@
 #include <pbl/services/mic_manager.h>
 
 #include <kernel/events.h>
+#include <process_management/app_install_manager.h>
 #include <process_management/app_manager.h>
 #include <process_management/pebble_process_md.h>
 
@@ -62,6 +63,12 @@ static void prv_post(uint8_t type, uint32_t session, MicCaptureStopReason reason
 
 //! @return whether a capture was stopped. `buffers` is set for prv_release(), or to nullptr
 //! while a start still owns them.
+// Built-in apps have no app_db record; they may always use the mic
+static bool prv_granted(const Uuid *uuid) {
+  return app_install_id_from_system(app_install_get_id_for_uuid(uuid)) ||
+         app_db_microphone_granted(uuid);
+}
+
 static bool prv_stop_locked(MicCaptureBuffers **buffers) {
   *buffers = nullptr;
   if (!s_state.active)
@@ -188,7 +195,7 @@ int32_t mic_capture_service_start(PebbleTask task) {
   pbl_mutex_unlock(&s_lock);
   if (busy)
     return -MicCaptureStartErrBusy;
-  if (!app_db_microphone_granted(&md->uuid))
+  if (!prv_granted(&md->uuid))
     return -MicCaptureStartErrPermissionDenied;
   MicCaptureBuffers *buffers = pbl_malloc(sizeof(*buffers));
   if (!buffers)
@@ -327,7 +334,7 @@ int32_t mic_capture_service_preroll_start(const Uuid *app_uuid) {
   pbl_mutex_unlock(&s_lock);
   if (busy)
     return -MicCaptureStartErrBusy;
-  if (!app_db_microphone_granted(app_uuid))
+  if (!prv_granted(app_uuid))
     return -MicCaptureStartErrPermissionDenied;
   MicCaptureBuffers *buffers =
       pbl_malloc(sizeof(*buffers) + PREROLL_FRAMES * sizeof(buffers->preroll[0]));
