@@ -410,6 +410,19 @@ static void prv_unfold_start(IndexApp *app, GDrawCommandImage *image, int16_t cx
   prv_run_frames(app);
 }
 
+//! Drops the `drop` oldest entries; animations follow the ones they hold.
+static void prv_drop(IndexApp *app, int drop) {
+  IndexStore *store = app->store;
+  memmove(&store->items[0], &store->items[drop], (store->count - drop) * sizeof(IndexItem));
+  store->count -= drop;
+  int *const held[] = {&app->lift_item, &app->fade_item, &app->reveal_item, &app->landing_item};
+  for (size_t i = 0; i < ARRAY_LENGTH(held); i++) {
+    if (*held[i] >= 0) {
+      *held[i] = *held[i] >= drop ? *held[i] - drop : -1;
+    }
+  }
+}
+
 // Drops the oldest entries past capacity, keeping what was on screen in place.
 static void prv_trim(IndexApp *app) {
   IndexStore *store = app->store;
@@ -418,8 +431,7 @@ static void prv_trim(IndexApp *app) {
   }
   const int drop = store->count - (INDEX_CAPACITY - 1);
   const int16_t before = app->content_height;
-  memmove(&store->items[0], &store->items[drop], (store->count - drop) * sizeof(IndexItem));
-  store->count -= drop;
+  prv_drop(app, drop);
   const int16_t offset = app->offset;
   index_feed_relayout(app);
   app->offset = index_layout_clamp(offset - (before - app->content_height), app->content_height,
@@ -429,8 +441,7 @@ static void prv_trim(IndexApp *app) {
 static int prv_push(IndexApp *app, const IndexItem *item) {
   IndexStore *store = app->store;
   if (store->count == (int)ARRAY_LENGTH(store->items)) {
-    memmove(&store->items[0], &store->items[1], (store->count - 1) * sizeof(IndexItem));
-    store->count--;
+    prv_drop(app, 1);
   }
   store->items[store->count] = *item;
   return store->count++;
@@ -683,7 +694,11 @@ static void prv_unfold_tick(IndexApp *app, uint64_t now) {
   const uint32_t elapsed = now - app->unfold_start_ms;
   if (!app->unfold_only && !app->unfold_flying && elapsed >= INDEX_UNFOLD_MS + INDEX_HOLD_MS) {
     app->unfold_flying = true;
-    prv_land_result(app, now); // may cancel the flight
+    const GDrawCommandImage *flying = app->unfold_image;
+    prv_land_result(app, now);
+    if (app->unfold_image != flying) {
+      return; // the flight was cancelled and the mic's regrow took its place
+    }
   }
   const uint32_t total =
       app->unfold_only ? INDEX_UNFOLD_MS : INDEX_UNFOLD_MS + INDEX_HOLD_MS + INDEX_FLY_MS;
