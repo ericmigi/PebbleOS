@@ -792,6 +792,14 @@ static void prv_frame_top(GContext *ctx, GRect rect, uint8_t shade) {
                      GPoint(rect.origin.x + rect.size.w - 8, rect.origin.y));
 }
 
+//! A copy in RAM: system resources are mapped straight from flash, which can't be written.
+static GDrawCommandImage *prv_load_writable(uint32_t resource_id) {
+  GDrawCommandImage *mapped = gdraw_command_image_create_with_resource(resource_id);
+  GDrawCommandImage *copy = mapped ? gdraw_command_image_clone(mapped) : nullptr;
+  gdraw_command_image_destroy(mapped);
+  return copy;
+}
+
 static bool prv_recolor(GDrawCommand *command, uint32_t index, void *context) {
   gdraw_command_set_stroke_color(command, *(GColor *)context);
   return true;
@@ -963,8 +971,8 @@ void index_feed_init(IndexApp *app) {
   };
 
   // The tails are recoloured to their bubble's outline before they are drawn.
-  app->tail = gdraw_command_image_create_with_resource(RESOURCE_ID_INDEX_BUBBLE_TAIL);
-  app->query_tail = gdraw_command_image_create_with_resource(RESOURCE_ID_INDEX_QUERY_TAIL);
+  app->tail = prv_load_writable(RESOURCE_ID_INDEX_BUBBLE_TAIL);
+  app->query_tail = prv_load_writable(RESOURCE_ID_INDEX_QUERY_TAIL);
   app->tail_color = app->query_tail_color = GColorClear;
   app->mic = gdraw_command_image_create_with_resource(RESOURCE_ID_INDEX_MIC_SMALL);
   app->icons[IndexWidgetBeeper] =
