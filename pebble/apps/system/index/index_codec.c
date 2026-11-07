@@ -1,0 +1,91 @@
+/* SPDX-FileCopyrightText: 2026 Core Devices LLC */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#ifdef CONFIG_APP_INDEX
+
+#include "index_codec.h"
+
+#include <pbl/util/math.h>
+
+static const int16_t s_steps[89] = {
+  7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,    21,    23,
+  25,    28,    31,    34,    37,    41,    45,    50,    55,    60,    66,    73,    80,
+  88,    97,    107,   118,   130,   143,   157,   173,   190,   209,   230,   253,   279,
+  307,   337,   371,   408,   449,   494,   544,   598,   658,   724,   796,   876,   963,
+  1060,  1166,  1282,  1411,  1552,  1707,  1878,  2066,  2272,  2499,  2749,  3024,  3327,
+  3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845,  8630,  9493,  10442, 11487,
+  12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+};
+static const int8_t s_index_steps[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+
+uint8_t index_adpcm_encode_sample(IndexAdpcm *state, int16_t sample) {
+  const int32_t step = s_steps[state->index];
+  int32_t diff = sample - state->predictor;
+  uint8_t code = 0;
+  if (diff < 0) {
+    code = 8;
+    diff = -diff;
+  }
+  int32_t delta = step >> 3;
+  if (diff >= step) {
+    code |= 4;
+    diff -= step;
+    delta += step;
+  }
+  if (diff >= step >> 1) {
+    code |= 2;
+    diff -= step >> 1;
+    delta += step >> 1;
+  }
+  if (diff >= step >> 2) {
+    code |= 1;
+    delta += step >> 2;
+  }
+  state->predictor = CLIP(state->predictor + ((code & 8) ? -delta : delta), INT16_MIN, INT16_MAX);
+  state->index = CLIP(state->index + s_index_steps[code & 7], 0, 88);
+  return code;
+}
+
+size_t index_adpcm_encode(IndexAdpcm *state, const int16_t *samples, size_t count, uint8_t *out) {
+  size_t written = 0;
+  for (size_t i = 0; i + 3 < count; i += 4) {
+    const uint8_t low = index_adpcm_encode_sample(state, (samples[i] + samples[i + 1]) >> 1);
+    const uint8_t high = index_adpcm_encode_sample(state, (samples[i + 2] + samples[i + 3]) >> 1);
+    out[written++] = low | (high << 4);
+  }
+  return written;
+}
+
+int32_t index_level_db10(uint32_t x) {
+  uint64_t v = (uint64_t)x + 1;
+  int32_t whole = 0;
+  while (v >= 2u << whole) {
+    whole++;
+  }
+  // The mantissa in [1, 2) as Q30, then its log2 a bit at a time by squaring.
+  uint64_t m = (v << 30) >> whole;
+  int32_t log2_q16 = whole << 16;
+  for (int32_t bit = 1 << 15; bit; bit >>= 1) {
+    m = (m * m) >> 30;
+    if (m >= (2ull << 30)) {
+      m >>= 1;
+      log2_q16 |= bit;
+    }
+  }
+  // 200 log10(2) = 60.206
+  return (int32_t)(((int64_t)log2_q16 * 60206) / (65536 * 1000));
+}
+
+// Calibration: raise QUIET if room noise shows as bars; MIN_PEAK keeps quiet sound from filling
+// the bar.
+#define QUIET_DB10    300
+#define MIN_PEAK_DB10 550
+#define PEAK_FALL     3
+
+uint8_t index_level_update(int32_t *peak_db10, uint32_t rms) {
+  const int32_t db = index_level_db10(rms);
+  *peak_db10 = MAX(MAX(MIN_PEAK_DB10, db), *peak_db10 - PEAK_FALL);
+  return CLIP((db - QUIET_DB10) * 255 / (*peak_db10 - QUIET_DB10), 0, 255);
+}
+
+#endif
