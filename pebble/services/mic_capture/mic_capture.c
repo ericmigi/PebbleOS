@@ -63,8 +63,15 @@ static void prv_post(uint8_t type, uint32_t session, MicCaptureStopReason reason
 
 //! @return whether a capture was stopped. `buffers` is set for prv_release(), or to nullptr
 //! while a start still owns them.
-// Built-in apps have no app_db record; they may always use the mic
-static bool prv_granted(const Uuid *uuid) {
+// Built-in apps have no app_db record; they may always use the mic. Judged by the running
+// app's install id: a phone-installed app may share a built-in app's UUID.
+static bool prv_running_granted(const PebbleProcessMd *md) {
+  return app_install_id_from_system(app_manager_get_current_app_id()) ||
+         app_db_microphone_granted(&md->uuid);
+}
+
+// A pre-roll runs before the app does; only its claimer's grant is checked above.
+static bool prv_uuid_granted(const Uuid *uuid) {
   return app_install_id_from_system(app_install_get_id_for_uuid(uuid)) ||
          app_db_microphone_granted(uuid);
 }
@@ -175,7 +182,8 @@ int32_t mic_capture_service_start(PebbleTask task) {
 
   // This app's pre-roll: carry on with it, from the frames it already holds.
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
-  if (s_state.active && s_state.unclaimed && uuid_equal(&md->uuid, &s_state.app_uuid)) {
+  if (s_state.active && s_state.unclaimed && uuid_equal(&md->uuid, &s_state.app_uuid) &&
+      prv_running_granted(md)) {
     s_state.unclaimed = false;
     const uint32_t session = s_state.session;
     const bool post = s_state.preroll_count != 0;
@@ -195,7 +203,7 @@ int32_t mic_capture_service_start(PebbleTask task) {
   pbl_mutex_unlock(&s_lock);
   if (busy)
     return -MicCaptureStartErrBusy;
-  if (!prv_granted(&md->uuid))
+  if (!prv_running_granted(md))
     return -MicCaptureStartErrPermissionDenied;
   MicCaptureBuffers *buffers = pbl_malloc(sizeof(*buffers));
   if (!buffers)
@@ -334,7 +342,7 @@ int32_t mic_capture_service_preroll_start(const Uuid *app_uuid) {
   pbl_mutex_unlock(&s_lock);
   if (busy)
     return -MicCaptureStartErrBusy;
-  if (!prv_granted(app_uuid))
+  if (!prv_uuid_granted(app_uuid))
     return -MicCaptureStartErrPermissionDenied;
   MicCaptureBuffers *buffers =
       pbl_malloc(sizeof(*buffers) + PREROLL_FRAMES * sizeof(buffers->preroll[0]));
