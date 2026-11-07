@@ -7,4 +7,11 @@ rsource "demo/Kconfig"
 rsource "prf/Kconfig"
 rsource "watch/Kconfig"
 
+config APP_INDEX
+    bool "Index"
+    depends on SERVICE_MIC_CAPTURE
+    default y if MIC
+    help
+      The Index assistant: ask by voice and see the answers from the phone.
+
 endmenu
