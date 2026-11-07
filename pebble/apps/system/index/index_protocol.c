@@ -39,14 +39,14 @@ enum {
   CMD_CONFIRM = 13,
 };
 
-#define INBOX_SIZE       1024
-#define OUTBOX_SIZE      (INDEX_CHUNK * 4 / 3 + 64)
-#define POLL_MS          70
-#define END_RETRY_MS     1500
+#define INBOX_SIZE   1024
+#define OUTBOX_SIZE  (INDEX_CHUNK * 4 / 3 + 64)
+#define POLL_MS      70
+#define END_RETRY_MS 1500
 // Past these the phone is taken as gone: until it has the whole recording, then per step.
-#define SPOOL_MS 60000
-#define REPLY_MS 35000
-#define PAGE_MS  5000
+#define SPOOL_MS       60000
+#define REPLY_MS       35000
+#define PAGE_MS        5000
 #define READY_RETRY_MS 3000
 
 static uint64_t prv_now(void) {

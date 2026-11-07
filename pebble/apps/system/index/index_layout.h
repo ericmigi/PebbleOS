@@ -24,6 +24,10 @@ typedef struct {
   uint8_t lines;
   int16_t x, y, w, h;
   int16_t card; //!< A card's frame height; h adds the icon hanging below it
+  // Drawing: 0 hidden, 85 / 170 / 255 grey to black as it reveals; rise: rows below its place.
+  uint8_t shade;
+  uint8_t text_shade;
+  int8_t rise;
   char text[INDEX_TEXT_SIZE];
 } IndexItem;
 

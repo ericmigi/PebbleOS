@@ -6,6 +6,7 @@
 #include "index_codec.h"
 #include "index_json.h"
 #include "index_layout.h"
+#include "index_motion.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -49,12 +50,22 @@
 typedef enum {
   IndexPhaseIdle,
   IndexPhaseListening, //!< The dock's pill: recording, or waiting for the question
-  IndexPhaseThinking,  //!< The cube turns until the answer lands
+  IndexPhaseLifting,   //!< The pill becomes the question's bubble
+  IndexPhaseThinking,  //!< The cube turns until the answer is in
+  IndexPhaseAnswering, //!< A card's icon unfolds and flies; the answer lands
+  IndexPhaseRegrowing, //!< The mic unfolds back into its bubble
 } IndexPhase;
+
+typedef enum {
+  IndexScrollEase,  //!< a ScrollLayer's animated offset
+  IndexScrollMoook, //!< Up / Down: card icons stretch along
+  IndexScrollFling, //!< a drag let go fast
+} IndexScrollKind;
 
 //! Bulk state, in the volatile heap (PSRAM) while the app is open.
 typedef struct {
-  IndexItem items[INDEX_CAPACITY];
+  // A turn adds two entries to a page trimmed below INDEX_CAPACITY.
+  IndexItem items[INDEX_CAPACITY + 1];
   int count;
   //! The answer waiting for the cube to close
   IndexItem answer;
@@ -82,31 +93,64 @@ typedef struct {
   // Art: one of each, kept while open
   GDrawCommandImage *tail;
   GDrawCommandImage *query_tail;
+  GColor tail_color;
+  GColor query_tail_color;
   GDrawCommandImage *mic;
-  GDrawCommandImage *icons[3]; //!< by IndexWidget
+  GDrawCommandImage *icons[3]; //!< by IndexWidget, 36 px
+  GDrawCommandImage *docks[3]; //!< by IndexWidget, as they unfold in the dock
+  GDrawCommandImage *scratch;  //!< a scaled copy of one of the above
+  size_t scratch_size;
 
   // Scrolling
   int16_t offset;
   Animation *scroll;
   int16_t scroll_from;
   int16_t scroll_to;
-  bool scroll_moook;
+  IndexScrollKind scroll_kind;
+  bool stepping;         //!< an Up / Down step runs: card icons stretch
+  int32_t step_progress; //!< its linear progress
   AppTimer *bar_timer;
   bool bar_visible;
+  IndexTouchSample trail[INDEX_FLING_SAMPLES];
+  int trail_count;
 
-  // The turn
+  // The turn. Every animation runs off one frame timer, stopped when none is left.
   IndexPhase phase;
   uint64_t phase_start_ms;
-  bool cancellable;   //!< the X shows: the mic records
-  int16_t pill_inset; //!< the pill leaves room for the X, from the start of a recording
-  uint8_t levels[INDEX_WAVE_BARS];
   AppTimer *frame_timer;
+  // Listening
+  bool listen_recording; //!< the mic records: the X shows once the pill is open
+  bool cancellable;      //!< the X shows
+  bool open_done;
+  int16_t pill_inset; //!< the pill leaves room for the X, from the start of a recording
+  int8_t wave_half;   //!< bars revealed either side of the middle, -1 none
+  uint8_t levels[INDEX_WAVE_BARS];
+  // Lift
+  IndexLift lift;
+  IndexLiftFrame lift_frame;
+  int16_t lift_scroll_from;
+  int16_t lift_scroll_to;
+  int lift_item;
+  // The question's words fading in
+  uint64_t fade_start_ms;
+  int fade_item; //!< -1: none
   // Thinking cube
   uint8_t cube_stage;
   uint64_t cube_stage_ms;
+  uint64_t think_start_ms;
   bool cube_stop;
   GBitmap *cube_frame;
   int cube_frame_index;
+  // The answer rising into place
+  uint64_t reveal_start_ms;
+  int reveal_item; //!< -1: none
+  // The icon transition: a card's icon unfolding and flying, or the mic unfolding back
+  IndexUnfold unfold;
+  GDrawCommandImage *unfold_image; //!< one of the art above; nullptr: none running
+  uint64_t unfold_start_ms;
+  bool unfold_only;
+  bool unfold_flying;
+  int landing_item; //!< -1: none; its icon is the one flying
 
   char notice[INDEX_NOTICE_SIZE];
   AppTimer *notice_timer;
@@ -196,6 +240,24 @@ void index_feed_failed(IndexApp *app, const char *message);
 //! Replaces the page with the staged feed.
 void index_feed_set_turns(IndexApp *app, bool latest);
 bool index_feed_busy(IndexApp *app);
+//! A drag let go: the page coasts on.
+void index_feed_fling(IndexApp *app, uint32_t release_ms);
+//! The finger's position for a fling.
+void index_feed_track(IndexApp *app, int16_t y, uint32_t ms);
+void index_feed_stop_scroll(IndexApp *app);
 //! Hit tests, in screen coordinates.
 bool index_feed_hit_dock(IndexApp *app, GPoint point);
 bool index_feed_hit_cancel(IndexApp *app, GPoint point);
+
+// index_dock.c
+void index_dock_init(IndexApp *app);
+void index_dock_deinit(IndexApp *app);
+//! The pill `open` (0..1024+) of the way from the mic's bubble to the divider: left, width, radius.
+void index_dock_pill(int32_t open, int16_t inset, int16_t out[3]);
+//! The dock: the divider and on it the pill, the cube, or the mic in its bubble.
+void index_dock_draw(IndexApp *app, GContext *ctx);
+//! What rises over the page: the lift's bubble and the flying icon.
+void index_dock_draw_over(IndexApp *app, GContext *ctx);
+//! A PDC scaled into `box`; `unfold_ms` >= 0 sets its strokes as the icon transition's at then.
+void index_dock_draw_pdc(IndexApp *app, GContext *ctx, GDrawCommandImage *image, GRect box,
+                         int32_t unfold_ms);

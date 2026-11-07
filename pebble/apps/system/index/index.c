@@ -98,6 +98,9 @@ static void prv_touch(const TouchEvent *event, void *context) {
   TouchState *t = &s_touch;
   const GPoint point = GPoint(event->x, event->y);
   if (event->type == TouchEvent_Touchdown) {
+    if (!index_feed_busy(app)) {
+      index_feed_stop_scroll(app);
+    }
     *t = (TouchState){
       .down = true,
       .start = point,
@@ -114,6 +117,7 @@ static void prv_touch(const TouchEvent *event, void *context) {
   const int16_t dy = point.y - t->start.y;
   if (event->type == TouchEvent_PositionUpdate) {
     t->last = point;
+    index_feed_track(app, point.y, pbl_uptime_ms());
     // Mostly sideways is a swipe, not a drag.
     if (!index_feed_busy(app) && (t->dragging || (ABS(dy) > DRAG_MIN_PX && ABS(dy) >= ABS(dx)))) {
       t->dragging = true;
@@ -127,7 +131,11 @@ static void prv_touch(const TouchEvent *event, void *context) {
     app_window_stack_pop_all(true);
     return;
   }
-  const bool tap = !t->dragging && ABS(dx) <= TAP_SLOP_PX && ABS(dy) <= TAP_SLOP_PX;
+  if (t->dragging) {
+    index_feed_fling(app, pbl_uptime_ms());
+    return;
+  }
+  const bool tap = ABS(dx) <= TAP_SLOP_PX && ABS(dy) <= TAP_SLOP_PX;
   if (!tap) {
     return;
   }

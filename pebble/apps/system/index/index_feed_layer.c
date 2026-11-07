@@ -3,6 +3,7 @@
 
 #ifdef CONFIG_APP_INDEX
 
+#include "index_geometry.h"
 #include "index_private.h"
 
 #include <stdio.h>
@@ -16,103 +17,24 @@
 #include <applib/graphics/gdraw_command.h>
 #include <applib/graphics/gdraw_command_list.h>
 #include <applib/graphics/graphics.h>
-#include <applib/graphics/graphics_circle.h>
 #include <applib/graphics/text.h>
 #include <applib/preferred_content_size.h>
-#include <applib/ui/animation_interpolate.h>
+#include <applib/ui/animation_timing.h>
 #include <resource/resource_ids.auto.h>
+#include <syscall/syscall.h>
 
-// The page is Emery's 200 px column; on round it is centred, under a header pushed down, above a
-// taller dock, so it sits in the circle's inscribed square.
-#define WIDTH  PBL_DISPLAY_WIDTH
-#define HEIGHT PBL_DISPLAY_HEIGHT
 // Tall enough for the longest reply the phone sends.
 #define TEXT_MAX_HEIGHT 4000
-#if PBL_ROUND
-#define COLUMN        220
-#define HEADER_TOP    20
-#define BAR_HEIGHT    38
-#define BANNER_HEIGHT 36
-#else
-#define COLUMN        200
-#define HEADER_TOP    0
-#define BAR_HEIGHT    29
-#define BANNER_HEIGHT (WIDTH >= 200 ? 38 : 30)
-#endif
-#define LEFT ((WIDTH - COLUMN) / 2)
 
-// The dock: 45 dots of divider, the mic's bubble on it, a bar below.
-#define BAR_TOP       (HEIGHT - BAR_HEIGHT)
-#define DOCK_TOP      (BAR_TOP - 20)
-#define DIVIDER_DOTS  45
-#define DIVIDER_PITCH 4
-#define DIVIDER_DOT   2
-#define DIVIDER_SIDE  15
-#define DIVIDER_WIDTH ((DIVIDER_DOTS - 1) * DIVIDER_PITCH + DIVIDER_DOT)
-#define DIVIDER_LEFT  ((WIDTH - DIVIDER_WIDTH) / 2)
-#define DOCK_X        (WIDTH / 2)
-#define BUBBLE_Y      (BAR_TOP + 1)
-#define BUBBLE_RADIUS 18
-#define PILL_RADIUS   12
-// While recording, the system's Listening banner covers the bottom: the pill rises clear of it.
-#define RAISE MAX(0, BUBBLE_Y + BUBBLE_RADIUS - (HEIGHT - BANNER_HEIGHT) + 1)
-
-// The waveform: the divider's middle 31 dots as bars, reaching 13 rows each way.
-#define BAR_WIDTH     2
-#define BAR_REACH     13
-#define WAVE_HALF     (INDEX_WAVE_BARS / 2)
-#define WAVE_LEFT     (DIVIDER_LEFT + ((DIVIDER_DOTS - INDEX_WAVE_BARS) / 2) * DIVIDER_PITCH)
-#define REVEAL_MARGIN 9
-// The X left of the pill drops the recording; the pill gives up its room.
-#define X_RADIUS 14
-#define X_SPACE  (2 * X_RADIUS + 8)
-#define X_CENTER (DIVIDER_LEFT + X_RADIUS)
-#define X_ARM    5
-#define TAP_SLOP 8
-#define OPEN_MS  300
-
-// Entries: replies at the left with a tail, questions at the right with theirs.
-#define MARGIN       12
-#define BUBBLE_INSET 20
-#define CARD_MARGIN  6
-#define RADIUS       7
-// A card's bottom-left corner is cut away for its 36 px icon, which rises 15 px above the
-// bottom edge and hangs below it.
-#define CUT_WIDTH       40
-#define CUT_HEIGHT      19
-#define ICON_ABOVE      15
-#define ICON_BELOW      (36 - 1 - ICON_ABOVE)
-#define CARD_TEXT_INSET 10
-#define TAIL_BELOW      3
-
-#define NOTICE_MS   3500
-#define BAR_SHOW_MS 500
-#define SCROLL_MS   250
-#define FRAME_MS    40
-
-// The cube: a dot morphs into a square, the square unfolds into a turning cube; stopped, it
-// folds back and closes into a dot. Radii in 1/256 px.
-#define DOT_Q8            256
-#define SQUARE_Q8         4992
-#define POP_Q8            6077
-#define MORPH_MS          240
-#define REVEAL_MS         240
-#define TURN_MS           380
-#define MOVE_MS           480
-#define LOOP_MS           (MOVE_MS * 4)
-#define REVEAL_LAST_FRAME 12
-#define TURN_LAST_FRAME   16
-#define CUBE_HALF         25
-#define THINK_MIN_MS      800
-
-enum {
-  CubeOpening,
-  CubeLoop,
-  CubeClosing
-};
-
-_Static_assert(RESOURCE_ID_INDEX_THINKING_80 == RESOURCE_ID_INDEX_THINKING_00 + 80,
-               "thinking frames must be consecutive");
+#define NMAX         ANIMATION_NORMALIZED_MAX
+#define FRAME_MS     33
+#define NOTICE_MS    3500
+#define BAR_SHOW_MS  500
+#define SCROLL_MS    250
+#define FADE_MS      200
+#define RISE_MS      300
+#define RISE         40
+#define THINK_MIN_MS 800
 
 static uint64_t prv_now(void) {
   return pbl_uptime_ms();
@@ -120,6 +42,17 @@ static uint64_t prv_now(void) {
 
 static void prv_dirty(IndexApp *app) {
   layer_mark_dirty(&app->layer);
+}
+
+//! A shade's grey: 85 light, 170 dark, 255 black.
+static GColor prv_ink(uint8_t shade) {
+  return shade >= 255 ? GColorBlack : shade >= 170 ? GColorDarkGray : GColorLightGray;
+}
+
+//! Normalised progress `elapsed` of the way through `duration`.
+static int32_t prv_progress(uint64_t since, uint64_t now, uint32_t duration) {
+  const uint64_t elapsed = now - since;
+  return elapsed >= duration ? NMAX : (int32_t)(elapsed * NMAX / duration);
 }
 
 // Sizing
@@ -131,7 +64,8 @@ static int16_t prv_text_width(IndexItemType type) {
 }
 
 static GSize prv_measure(IndexApp *app, const char *text, int16_t width) {
-  return app_graphics_text_layout_get_content_size(text, app->font, GRect(0, 0, width, TEXT_MAX_HEIGHT),
+  return app_graphics_text_layout_get_content_size(text, app->font,
+                                                   GRect(0, 0, width, TEXT_MAX_HEIGHT),
                                                    GTextOverflowModeWordWrap, GTextAlignmentLeft);
 }
 
@@ -151,6 +85,9 @@ void index_feed_size_item(IndexApp *app, IndexItem *item) {
   const int16_t lh = app->metrics.line_height;
   item->lines = MAX(1, (size.h + lh / 2) / lh);
   item->card = 0;
+  item->shade = 255;
+  item->text_shade = 255;
+  item->rise = 0;
   if (item->type == IndexItemQuery) {
     // The bubble hugs its widest line.
     item->w = size.w + 18;
@@ -178,6 +115,15 @@ void index_feed_relayout(IndexApp *app) {
   prv_dirty(app);
 }
 
+static int16_t prv_max_offset(IndexApp *app) {
+  return index_layout_max_offset(app->content_height, &app->metrics);
+}
+
+static int16_t prv_rest_offset(IndexApp *app, int index) {
+  return index_layout_rest_offset(app->store->items, app->store->count, index, app->content_height,
+                                  &app->metrics);
+}
+
 // Scrolling
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -188,6 +134,7 @@ static void prv_hide_bar(void *data) {
   prv_dirty(app);
 }
 
+//! The position bar shows while the reader scrolls and hides 500 ms after.
 static void prv_show_bar(IndexApp *app) {
   app->bar_visible = true;
   if (app->bar_timer) {
@@ -197,58 +144,128 @@ static void prv_show_bar(IndexApp *app) {
   }
 }
 
+static void prv_set_offset(IndexApp *app, int16_t offset) {
+  if (offset == app->offset) {
+    return;
+  }
+  app->offset = offset;
+  if (app->bar_visible) {
+    prv_show_bar(app);
+  }
+  prv_dirty(app);
+}
+
 static void prv_scroll_update(Animation *animation, const AnimationProgress progress) {
   IndexApp *app = index_app();
-  app->offset = app->scroll_moook ? interpolate_moook(progress, app->scroll_from, app->scroll_to)
-                                  : interpolate_int16(progress, app->scroll_from, app->scroll_to);
-  prv_dirty(app);
+  const int16_t from = app->scroll_from;
+  const int16_t to = app->scroll_to;
+  if (app->scroll_kind == IndexScrollMoook) {
+    app->step_progress = progress;
+    prv_set_offset(app, index_moook(progress, from, to));
+    prv_dirty(app); // the wind-up's first frame holds the page and stretches the icons
+  } else {
+    prv_set_offset(app, from + (to - from) * progress / NMAX);
+  }
+}
+
+static void prv_scroll_stopped(Animation *animation, bool finished, void *context) {
+  IndexApp *app = context;
+  if (animation == app->scroll) {
+    app->scroll = nullptr;
+    app->stepping = false;
+    prv_dirty(app);
+  }
 }
 
 static const AnimationImplementation s_scroll_impl = {.update = prv_scroll_update};
 
-static void prv_scroll(IndexApp *app, int16_t offset, bool animated, bool moook) {
-  animation_unschedule(app->scroll);
+//! To `offset` (clamped) over `duration_ms`, or at once for 0.
+static void prv_scroll(IndexApp *app, int16_t offset, IndexScrollKind kind, uint32_t duration_ms) {
+  Animation *running = app->scroll;
   app->scroll = nullptr;
-  offset = index_layout_clamp(offset, app->content_height, &app->metrics);
-  if (!animated || offset == app->offset) {
-    app->offset = offset;
+  animation_unschedule(running);
+  if (app->stepping) {
+    // A step cut short never reaches its end: stand its icons straight.
+    app->stepping = false;
     prv_dirty(app);
+  }
+  offset = index_layout_clamp(offset, app->content_height, &app->metrics);
+  if (!duration_ms || offset == app->offset) {
+    prv_set_offset(app, offset);
+    return;
+  }
+  Animation *animation = animation_create();
+  if (!animation) {
+    prv_set_offset(app, offset);
     return;
   }
   app->scroll_from = app->offset;
   app->scroll_to = offset;
-  app->scroll_moook = moook;
-  app->scroll = animation_create();
-  if (!app->scroll) {
-    app->offset = offset;
-    prv_dirty(app);
-    return;
+  app->scroll_kind = kind;
+  app->step_progress = 0;
+  app->stepping = kind == IndexScrollMoook;
+  animation_set_implementation(animation, &s_scroll_impl);
+  animation_set_handlers(animation, (AnimationHandlers){.stopped = prv_scroll_stopped}, app);
+  animation_set_duration(animation, duration_ms);
+  if (kind == IndexScrollFling) {
+    animation_set_custom_curve(animation, index_ease_out_cubic);
+  } else {
+    // A ScrollLayer eases out when it interrupts another scroll.
+    animation_set_curve(animation, kind == IndexScrollMoook ? AnimationCurveLinear
+                                   : running                ? AnimationCurveEaseOut
+                                                            : AnimationCurveEaseInOut);
   }
-  animation_set_implementation(app->scroll, &s_scroll_impl);
-  animation_set_duration(app->scroll, moook ? interpolate_moook_duration() : SCROLL_MS);
-  animation_set_curve(app->scroll, moook ? AnimationCurveLinear : AnimationCurveEaseInOut);
-  animation_schedule(app->scroll);
+  app->scroll = animation;
+  animation_schedule(animation);
 }
 
 void index_feed_scroll_to(IndexApp *app, int16_t offset, bool animated) {
-  prv_scroll(app, offset, animated, false);
+  prv_scroll(app, offset, IndexScrollEase, animated ? SCROLL_MS : 0);
 }
 
 bool index_feed_step(IndexApp *app, bool down) {
-  const int16_t from = animation_is_scheduled(app->scroll) ? app->scroll_to : app->offset;
+  const int16_t from = app->stepping ? app->scroll_to : app->offset;
   int16_t stop;
   if (!index_layout_next_stop(app->store->items, app->store->count, app->content_height, from, down,
                               &app->metrics, &stop)) {
     return false;
   }
   prv_show_bar(app);
-  prv_scroll(app, stop, true, true);
+  prv_scroll(app, stop, IndexScrollMoook, INDEX_MOOOK_MS);
+  if (app->stepping) {
+    app->scroll_from = from; // a step cut short goes on from its target
+  }
   return true;
 }
 
 void index_feed_scroll_by_drag(IndexApp *app, int16_t offset) {
-  prv_show_bar(app);
-  prv_scroll(app, offset, false, false);
+  if (!app->bar_visible) {
+    prv_show_bar(app);
+  }
+  prv_scroll(app, offset, IndexScrollEase, 0);
+}
+
+void index_feed_stop_scroll(IndexApp *app) {
+  app->trail_count = 0;
+  prv_scroll(app, app->offset, IndexScrollEase, 0);
+}
+
+void index_feed_track(IndexApp *app, int16_t y, uint32_t ms) {
+  if (app->trail_count == INDEX_FLING_SAMPLES) {
+    memmove(app->trail, app->trail + 1, (INDEX_FLING_SAMPLES - 1) * sizeof(app->trail[0]));
+    app->trail_count--;
+  }
+  app->trail[app->trail_count++] = (IndexTouchSample){.y = y, .ms = ms};
+}
+
+void index_feed_fling(IndexApp *app, uint32_t release_ms) {
+  int16_t distance;
+  uint32_t duration;
+  if (index_fling(app->trail, app->trail_count, release_ms, app->offset, prv_max_offset(app),
+                  &distance, &duration)) {
+    prv_scroll(app, app->offset + distance, IndexScrollFling, duration);
+  }
+  app->trail_count = 0;
 }
 
 // Notices and the clock
@@ -270,11 +287,18 @@ void index_feed_show_notice(IndexApp *app, const char *text) {
 }
 
 void index_feed_refresh_time(IndexApp *app) {
-  clock_copy_time_string(app->clock, sizeof(app->clock));
+  const time_t now = sys_get_time();
+  struct pbl_tm tm;
+  sys_localtime_r(&now, &tm);
+  if (clock_is_24h_style()) {
+    snprintf(app->clock, sizeof(app->clock), "%02d:%02d", tm.tm_hour, tm.tm_min);
+  } else {
+    snprintf(app->clock, sizeof(app->clock), "%d:%02d %s", tm.tm_hour % 12 ? tm.tm_hour % 12 : 12,
+             tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+  }
   prv_dirty(app);
 }
 
-// A turn
 ////////////////////////////////////////////////////////////////////////////////
 
 bool index_feed_busy(IndexApp *app) {
@@ -292,6 +316,8 @@ static void prv_run_frames(IndexApp *app) {
 static void prv_set_idle(IndexApp *app) {
   app->phase = IndexPhaseIdle;
   app->cancellable = false;
+  app->unfold_image = nullptr;
+  app->landing_item = -1;
   if (app->cube_frame) {
     gbitmap_destroy(app->cube_frame);
     app->cube_frame = nullptr;
@@ -300,13 +326,24 @@ static void prv_set_idle(IndexApp *app) {
   index_protocol_turn_idle(app);
 }
 
-// Drops the oldest entries to leave room for a turn, keeping what is on screen in place.
+static void prv_unfold_start(IndexApp *app, GDrawCommandImage *image, int16_t cx, int16_t cy,
+                             bool unfold_only) {
+  const GSize size = gdraw_command_image_get_bounds_size(image);
+  index_unfold_init(&app->unfold, size.w, size.h, cx, cy, cx, cy);
+  app->unfold_image = image;
+  app->unfold_start_ms = prv_now();
+  app->unfold_only = unfold_only;
+  app->unfold_flying = false;
+  prv_run_frames(app);
+}
+
+// Drops the oldest entries past capacity, keeping what was on screen in place.
 static void prv_trim(IndexApp *app) {
   IndexStore *store = app->store;
-  const int drop = store->count - (INDEX_CAPACITY - 2);
-  if (drop <= 0) {
+  if (store->count < INDEX_CAPACITY) {
     return;
   }
+  const int drop = store->count - (INDEX_CAPACITY - 1);
   const int16_t before = app->content_height;
   memmove(&store->items[0], &store->items[drop], (store->count - drop) * sizeof(IndexItem));
   store->count -= drop;
@@ -316,14 +353,27 @@ static void prv_trim(IndexApp *app) {
                                    &app->metrics);
 }
 
+static int prv_push(IndexApp *app, const IndexItem *item) {
+  IndexStore *store = app->store;
+  if (store->count == (int)ARRAY_LENGTH(store->items)) {
+    memmove(&store->items[0], &store->items[1], (store->count - 1) * sizeof(IndexItem));
+    store->count--;
+  }
+  store->items[store->count] = *item;
+  return store->count++;
+}
+
 void index_feed_listen(IndexApp *app, bool recording) {
   prv_trim(app);
   app->phase = IndexPhaseListening;
   app->phase_start_ms = prv_now();
-  app->cancellable = recording;
+  app->listen_recording = recording;
+  app->cancellable = false;
+  app->open_done = false;
   app->pill_inset = recording ? X_SPACE : 0;
+  app->wave_half = -1;
   memset(app->levels, 0, sizeof(app->levels));
-  index_feed_scroll_to(app, index_layout_max_offset(app->content_height, &app->metrics), true);
+  index_feed_scroll_to(app, prv_max_offset(app), true);
   prv_run_frames(app);
 }
 
@@ -342,19 +392,10 @@ void index_feed_cancel_listening(IndexApp *app, const char *notice) {
   if (app->phase != IndexPhaseListening) {
     return;
   }
-  if (notice) {
+  if (notice && *notice) {
     index_feed_show_notice(app, notice);
   }
   prv_set_idle(app);
-}
-
-static void prv_push(IndexApp *app, const IndexItem *item) {
-  IndexStore *store = app->store;
-  if (store->count == INDEX_CAPACITY) {
-    memmove(&store->items[0], &store->items[1], (INDEX_CAPACITY - 1) * sizeof(IndexItem));
-    store->count--;
-  }
-  store->items[store->count++] = *item;
 }
 
 void index_feed_heard(IndexApp *app, const char *question) {
@@ -369,43 +410,126 @@ void index_feed_heard(IndexApp *app, const char *question) {
     index_feed_cancel_listening(app, "I didn't catch that. Try again?");
     return;
   }
+  // The question goes on the page at once, hidden while the pill lifts into its place.
   IndexItem *query = &app->store->answer; // staging: the answer slot is free until ANSWER
   query->type = IndexItemQuery;
   query->widget = IndexWidgetNone;
   index_feed_set_text(query, question);
   index_feed_size_item(app, query);
-  prv_push(app, query);
+  query->shade = 0;
+  query->text_shade = 0;
+  app->lift_item = prv_push(app, query);
   index_feed_relayout(app);
-  index_feed_scroll_to(app, index_layout_max_offset(app->content_height, &app->metrics), true);
+  const IndexItem *item = &app->store->items[app->lift_item];
+
+  const uint32_t elapsed = prv_now() - app->phase_start_ms;
+  int16_t pill[3];
+  index_dock_pill(app->open_done ? 1024 : index_open_q10(elapsed), app->pill_inset, pill);
+  const int16_t end = prv_max_offset(app);
+  const int16_t top = item->y - end;
+  app->lift = (IndexLift){
+    .x = pill[0],
+    .w = pill[1],
+    .radius = pill[2],
+    .top = BUBBLE_Y - BUBBLE_RADIUS - RAISE,
+    .bottom = BUBBLE_Y + BUBBLE_RADIUS - RAISE,
+    .half = app->wave_half,
+    .to_x = item->x,
+    .to_w = item->w,
+    .to_top = top,
+    .to_bottom = top + item->h,
+    .to_radius = PILL_RADIUS,
+  };
+  index_lift_frame(&app->lift, 0, &app->lift_frame);
+  index_feed_stop_scroll(app);
+  app->lift_scroll_from = app->offset;
+  app->lift_scroll_to = end;
   app->store->answer_ready = false;
-  app->phase = IndexPhaseThinking;
+  app->cancellable = false;
+  app->phase = IndexPhaseLifting;
   app->phase_start_ms = prv_now();
-  app->cube_stage = CubeOpening;
-  app->cube_stage_ms = app->phase_start_ms;
-  app->cube_stop = false;
-  app->cube_frame_index = -1;
   prv_run_frames(app);
 }
 
-static void prv_land_answer(IndexApp *app) {
+static void prv_start_thinking(IndexApp *app, uint64_t now) {
+  app->phase = IndexPhaseThinking;
+  app->think_start_ms = now;
+  app->cube_stage = CubeOpening;
+  app->cube_stage_ms = now;
+  app->cube_stop = false;
+  app->cube_frame_index = -1;
+}
+
+static void prv_lift_done(IndexApp *app, uint64_t now) {
+  // The bubble takes the pill's place; its words fade in as Index thinks.
+  app->store->items[app->lift_item].shade = 255;
+  app->fade_item = app->lift_item;
+  app->fade_start_ms = now;
+  prv_start_thinking(app, now);
+}
+
+static void prv_finish_turn(IndexApp *app) {
+  app->landing_item = -1;
+  app->phase = IndexPhaseRegrowing;
+  if (app->mic) {
+    prv_unfold_start(app, app->mic, DOCK_X, BUBBLE_Y, true);
+  } else {
+    prv_set_idle(app);
+  }
+}
+
+//! The answer goes under its question and rises into place as it darkens in; a flying icon
+//! lands in its cutout.
+static void prv_land_result(IndexApp *app, uint64_t now) {
   IndexStore *store = app->store;
-  store->answer_ready = false;
   index_feed_size_item(app, &store->answer);
-  prv_push(app, &store->answer);
+  store->answer.shade = 0;
+  store->answer.rise = RISE;
+  store->answer_ready = false;
+  const int index = prv_push(app, &store->answer);
   index_feed_relayout(app);
-  index_feed_scroll_to(app,
-                       index_layout_rest_offset(store->items, store->count, store->count - 1,
-                                                app->content_height, &app->metrics),
-                       false);
-  prv_set_idle(app);
+  // A jump: scrolling under the flight would move it off its target.
+  prv_scroll(app, prv_rest_offset(app, index), IndexScrollEase, 0);
+  const IndexItem *item = &store->items[index];
+  const int16_t icon_top = item->y - app->offset + item->card - 1 - ICON_ABOVE;
+  if (app->unfold_image && icon_top + ICON_SIZE > DOCK_TOP) {
+    app->unfold_image = nullptr; // a card taller than the page: no flight below it
+  }
+  if (app->unfold_image) {
+    index_unfold_retarget(&app->unfold, item->x, icon_top, ICON_SIZE, ICON_SIZE);
+    app->landing_item = index;
+  }
+  app->reveal_item = index;
+  app->reveal_start_ms = now;
+  if (!app->unfold_image) {
+    prv_finish_turn(app);
+  }
+}
+
+//! The cube has folded away: a card's icon unfolds in the dock, then flies into the card.
+static void prv_thinking_done(IndexApp *app, uint64_t now) {
+  app->phase = IndexPhaseAnswering;
+  if (app->cube_frame) {
+    gbitmap_destroy(app->cube_frame);
+    app->cube_frame = nullptr;
+  }
+  const IndexItem *answer = &app->store->answer;
+  GDrawCommandImage *dock = answer->type == IndexItemCard ? app->docks[answer->widget] : nullptr;
+  if (dock) {
+    prv_unfold_start(app, dock, DOCK_X, BUBBLE_Y, false);
+  } else {
+    prv_land_result(app, now);
+  }
 }
 
 void index_feed_answered(IndexApp *app) {
-  if (app->phase == IndexPhaseThinking) {
+  if (app->phase == IndexPhaseThinking || app->phase == IndexPhaseLifting) {
     app->store->answer_ready = true;
+    prv_run_frames(app);
   } else if (app->phase == IndexPhaseListening) {
     // No question came first: the answer lands on its own.
-    prv_land_answer(app);
+    app->phase = IndexPhaseAnswering;
+    prv_land_result(app, prv_now());
   }
 }
 
@@ -431,20 +555,40 @@ void index_feed_set_turns(IndexApp *app, bool latest) {
   for (int i = 0; i < store->count; i++) {
     index_feed_size_item(app, &store->items[i]);
   }
+  app->fade_item = app->reveal_item = app->landing_item = -1;
   index_feed_relayout(app);
-  index_feed_scroll_to(app,
-                       latest
-                           ? index_layout_rest_offset(store->items, store->count, store->count - 1,
-                                                      app->content_height, &app->metrics)
-                           : index_layout_max_offset(app->content_height, &app->metrics),
-                       false);
+  prv_scroll(app, latest ? prv_rest_offset(app, store->count - 1) : prv_max_offset(app),
+             IndexScrollEase, 0);
 }
 
-// Frames: the pill opening and the cube
+// Frames
 ////////////////////////////////////////////////////////////////////////////////
 
+static void prv_listening_tick(IndexApp *app, uint64_t now) {
+  const uint32_t elapsed = now - app->phase_start_ms;
+  if (elapsed >= INDEX_OPEN_MS) {
+    app->open_done = true;
+    app->wave_half = WAVE_HALF;
+    // The X shows while the mic records, once the pill has opened.
+    app->cancellable = app->listen_recording && app->recording;
+    return;
+  }
+  // Each bar comes in once the ripple reaches it and the pill's edge is past it.
+  int16_t pill[3];
+  index_dock_pill(index_open_q10(elapsed), app->pill_inset, pill);
+  const int16_t inside = pill[1] / 2 - REVEAL_MARGIN;
+  for (int bar = app->wave_half + 1; bar <= WAVE_HALF; bar++) {
+    if (elapsed < (uint32_t)(INDEX_RIPPLE_DELAY + bar * INDEX_RIPPLE_STAGGER) ||
+        bar * DIVIDER_PITCH + 1 > inside) {
+      break;
+    }
+    app->wave_half = bar;
+  }
+}
+
 static void prv_cube_tick(IndexApp *app, uint64_t now) {
-  if (app->store->answer_ready && now - app->phase_start_ms >= THINK_MIN_MS) {
+  // The cube turns at least THINK_MIN_MS.
+  if (app->store->answer_ready && now - app->think_start_ms >= THINK_MIN_MS) {
     app->cube_stop = true;
   }
   const uint32_t elapsed = now - app->cube_stage_ms;
@@ -453,23 +597,86 @@ static void prv_cube_tick(IndexApp *app, uint64_t now) {
     return;
   }
   if (app->cube_stage == CubeClosing) {
-    prv_land_answer(app);
+    prv_thinking_done(app, now);
     return;
   }
   app->cube_stage = app->cube_stop ? CubeClosing : CubeLoop;
   app->cube_stage_ms = now;
 }
 
-static void prv_frame(void *data) {
-  IndexApp *app = data;
-  app->frame_timer = nullptr;
-  const uint64_t now = prv_now();
+static void prv_unfold_tick(IndexApp *app, uint64_t now) {
+  const uint32_t elapsed = now - app->unfold_start_ms;
+  if (!app->unfold_only && !app->unfold_flying && elapsed >= INDEX_UNFOLD_MS + INDEX_HOLD_MS) {
+    app->unfold_flying = true;
+    prv_land_result(app, now); // may cancel the flight
+  }
+  const uint32_t total =
+      app->unfold_only ? INDEX_UNFOLD_MS : INDEX_UNFOLD_MS + INDEX_HOLD_MS + INDEX_FLY_MS;
+  if (!app->unfold_image || elapsed < total) {
+    return;
+  }
+  app->unfold_image = nullptr;
+  if (app->phase == IndexPhaseRegrowing) {
+    prv_set_idle(app);
+  } else {
+    prv_finish_turn(app);
+  }
+}
+
+static void prv_tick(IndexApp *app, uint64_t now) {
+  IndexItem *items = app->store->items;
+  if (app->phase == IndexPhaseListening && !app->open_done) {
+    prv_listening_tick(app, now);
+  }
+  if (app->phase == IndexPhaseLifting) {
+    const int32_t progress = prv_progress(app->phase_start_ms, now, INDEX_LIFT_MS);
+    index_lift_frame(&app->lift, progress, &app->lift_frame);
+    app->offset = app->lift_scroll_from +
+                  (app->lift_scroll_to - app->lift_scroll_from) * app->lift_frame.lead / NMAX;
+    if (progress >= NMAX) {
+      prv_lift_done(app, now);
+    }
+  }
+  if (app->fade_item >= 0) {
+    // In three steps.
+    const int32_t progress = prv_progress(app->fade_start_ms, now, FADE_MS);
+    items[app->fade_item].text_shade = progress < NMAX / 3       ? 85
+                                       : progress < NMAX * 2 / 3 ? 170
+                                                                 : 255;
+    if (progress >= NMAX) {
+      app->fade_item = -1;
+    }
+  }
   if (app->phase == IndexPhaseThinking) {
     prv_cube_tick(app, now);
   }
+  if (app->unfold_image) {
+    prv_unfold_tick(app, now);
+  }
+  if (app->reveal_item >= 0) {
+    const int32_t linear = prv_progress(app->reveal_start_ms, now, RISE_MS);
+    const int32_t progress = animation_timing_curve(linear, AnimationCurveEaseOut);
+    IndexItem *item = &items[app->reveal_item];
+    item->rise = RISE - RISE * progress / NMAX;
+    item->shade = progress < NMAX / 3 ? 85 : progress < NMAX * 2 / 3 ? 170 : 255;
+    if (linear >= NMAX) {
+      app->reveal_item = -1;
+    }
+  }
+}
+
+static bool prv_animating(IndexApp *app) {
+  return (app->phase == IndexPhaseListening && !app->open_done) ||
+         app->phase == IndexPhaseLifting || app->phase == IndexPhaseThinking || app->unfold_image ||
+         app->fade_item >= 0 || app->reveal_item >= 0;
+}
+
+static void prv_frame(void *data) {
+  IndexApp *app = data;
+  app->frame_timer = nullptr;
+  prv_tick(app, prv_now());
   prv_dirty(app);
-  if (app->phase == IndexPhaseThinking ||
-      (app->phase == IndexPhaseListening && now - app->phase_start_ms < OPEN_MS)) {
+  if (prv_animating(app)) {
     prv_run_frames(app);
   }
 }
@@ -477,204 +684,88 @@ static void prv_frame(void *data) {
 // Drawing
 ////////////////////////////////////////////////////////////////////////////////
 
-static void prv_text(IndexApp *app, GContext *ctx, const char *text, int16_t x, int16_t y,
-                     int16_t width) {
-  graphics_context_set_text_color(ctx, GColorBlack);
+static void prv_text(IndexApp *app, GContext *ctx, const char *text, GColor color, int16_t x,
+                     int16_t y, int16_t width) {
+  graphics_context_set_text_color(ctx, color);
   graphics_draw_text(ctx, text, app->font, GRect(x, y, width, TEXT_MAX_HEIGHT),
                      GTextOverflowModeWordWrap, GTextAlignmentLeft, nullptr);
 }
 
-static void prv_frame_top(GContext *ctx, GRect rect, int16_t radius) {
+//! A thin outline, its top edge darker.
+static void prv_frame_top(GContext *ctx, GRect rect, uint8_t shade) {
   // A PDC leaves the stroke width at its last command's.
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_context_set_stroke_color(ctx, GColorDarkGray);
-  graphics_draw_round_rect(ctx, &rect, radius);
-  graphics_context_set_stroke_color(ctx, GColorBlack);
+  graphics_context_set_stroke_color(ctx, prv_ink(MIN(shade, 170)));
+  graphics_draw_round_rect(ctx, &rect, RADIUS);
+  graphics_context_set_stroke_color(ctx, prv_ink(shade));
   graphics_draw_line(ctx, GPoint(rect.origin.x + 7, rect.origin.y),
                      GPoint(rect.origin.x + rect.size.w - 8, rect.origin.y));
 }
 
-static void prv_draw_bubble(IndexApp *app, GContext *ctx, const IndexItem *item, int16_t y,
-                            bool fill) {
-  const GRect rect = GRect(item->x, y, item->w, item->h);
-  if (fill) {
-    graphics_context_set_fill_color(ctx, GColorWhite);
-    graphics_fill_round_rect(ctx, &rect, RADIUS, GCornersAll);
-  }
-  prv_frame_top(ctx, rect, RADIUS);
-  if (item->type == IndexItemQuery) {
-    gdraw_command_image_draw(ctx, app->query_tail,
-                             GPoint(item->x + item->w - 10, y + item->h - 10));
-  } else {
-    gdraw_command_image_draw(ctx, app->tail, GPoint(item->x - 5, y + item->h - 10));
-  }
-  prv_text(app, ctx, item->text, item->x + 8, y + 1 + INDEX_BUBBLE_TEXT_GAP - app->metrics.text_top,
-           prv_text_width(item->type));
+static bool prv_recolor(GDrawCommand *command, uint32_t index, void *context) {
+  gdraw_command_set_stroke_color(command, *(GColor *)context);
+  return true;
 }
 
-static void prv_draw_card(IndexApp *app, GContext *ctx, const IndexItem *item, int16_t y) {
-  prv_frame_top(ctx, GRect(item->x, y, item->w, item->card), RADIUS);
+//! A tail in its bubble's outline colour, recoloured only when that changes.
+static void prv_draw_tail(GContext *ctx, GDrawCommandImage *tail, GColor *current, GColor color,
+                          GPoint at) {
+  if (!tail) {
+    return;
+  }
+  if (!gcolor_equal(*current, color)) {
+    gdraw_command_list_iterate(gdraw_command_image_get_command_list(tail), prv_recolor, &color);
+    *current = color;
+  }
+  gdraw_command_image_draw(ctx, tail, at);
+}
+
+static void prv_draw_bubble(IndexApp *app, GContext *ctx, const IndexItem *item, int16_t y) {
+  if (!item->shade) {
+    return;
+  }
+  const GRect rect = GRect(item->x, y, item->w, item->h);
+  prv_frame_top(ctx, rect, item->shade);
+  const GColor border = prv_ink(MIN(item->shade, 170));
+  if (item->type == IndexItemQuery) {
+    prv_draw_tail(ctx, app->query_tail, &app->query_tail_color, border,
+                  GPoint(item->x + item->w - 10, y + item->h - 10));
+  } else {
+    prv_draw_tail(ctx, app->tail, &app->tail_color, border, GPoint(item->x - 5, y + item->h - 10));
+  }
+  if (item->text_shade) {
+    prv_text(app, ctx, item->text, prv_ink(item->text_shade), item->x + 8,
+             y + 1 + INDEX_BUBBLE_TEXT_GAP - app->metrics.text_top, prv_text_width(item->type));
+  }
+}
+
+static void prv_draw_card(IndexApp *app, GContext *ctx, int index, const IndexItem *item,
+                          int16_t y) {
+  if (!item->shade) {
+    return;
+  }
+  prv_frame_top(ctx, GRect(item->x, y, item->w, item->card), item->shade);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, &GRect(item->x, y + item->card - CUT_HEIGHT, CUT_WIDTH, CUT_HEIGHT));
-  GDrawCommandImage *icon = app->icons[item->widget];
-  if (icon) {
-    gdraw_command_image_draw(ctx, icon, GPoint(item->x, y + item->card - 1 - ICON_ABOVE));
+  // Once revealed and landed. In an Up / Down step the edge facing the travel leads.
+  if (item->shade == 255 && index != app->landing_item) {
+    const int16_t rest = item->y + item->card - 1 - ICON_ABOVE;
+    int16_t span[2] = {rest - app->offset, rest - app->offset + ICON_SIZE};
+    if (app->stepping) {
+      index_icon_span(rest, ICON_SIZE, app->scroll_from, app->scroll_to, app->step_progress, span);
+    }
+    index_dock_draw_pdc(app, ctx, app->icons[item->widget],
+                        GRect(item->x, span[0], ICON_SIZE, span[1] - span[0]), -1);
   }
-  prv_text(app, ctx, item->text, item->x + CARD_TEXT_INSET,
+  prv_text(app, ctx, item->text, prv_ink(item->shade), item->x + CARD_TEXT_INSET,
            y + 1 + INDEX_CARD_TEXT_GAP - app->metrics.text_top, prv_text_width(IndexItemCard));
-}
-
-static void prv_draw_divider(GContext *ctx) {
-  graphics_context_set_fill_color(ctx, GColorDarkGray);
-  for (int i = 0; i < DIVIDER_SIDE; i++) {
-    graphics_fill_rect(ctx,
-                       &GRect(DIVIDER_LEFT + i * DIVIDER_PITCH, BAR_TOP, DIVIDER_DOT, DIVIDER_DOT));
-    graphics_fill_rect(ctx, &GRect(DIVIDER_LEFT + (DIVIDER_DOTS - 1 - i) * DIVIDER_PITCH, BAR_TOP,
-                                   DIVIDER_DOT, DIVIDER_DOT));
-  }
-}
-
-//! 0..1024 of the way open, overshooting a little (ease-out-back).
-static int32_t prv_open(IndexApp *app) {
-  const int32_t t = MIN(prv_now() - app->phase_start_ms, OPEN_MS) * 1024 / OPEN_MS;
-  const int32_t u = t - 1024;
-  return 1024 + 2 * (u * u / 1024) * u / 1024 + u * u / 1024;
-}
-
-static void prv_draw_listening(IndexApp *app, GContext *ctx) {
-  const int32_t open = prv_open(app);
-  const int16_t inset = app->pill_inset;
-  const int16_t closed_left = DOCK_X - BUBBLE_RADIUS;
-  const int16_t left = closed_left - (closed_left - DIVIDER_LEFT - inset) * open / 1024;
-  const int16_t width =
-      2 * BUBBLE_RADIUS + (DIVIDER_WIDTH - inset - 2 * BUBBLE_RADIUS) * open / 1024;
-  const int16_t radius = BUBBLE_RADIUS - (BUBBLE_RADIUS - PILL_RADIUS) * MIN(open, 1024) / 1024;
-  const int16_t y = BUBBLE_Y - RAISE;
-  if (open < 1024) {
-    prv_draw_divider(ctx);
-  }
-  graphics_context_set_fill_color(ctx, GColorVividCerulean);
-  graphics_fill_round_rect(ctx, &GRect(left, y - BUBBLE_RADIUS, width, 2 * BUBBLE_RADIUS), radius,
-                           GCornersAll);
-  if (app->cancellable && open >= 1024) {
-    graphics_context_set_fill_color(ctx, GColorDarkGray);
-    graphics_fill_circle(ctx, GPoint(X_CENTER, y), X_RADIUS);
-    graphics_context_set_stroke_color(ctx, GColorWhite);
-    graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_line(ctx, GPoint(X_CENTER - X_ARM, y - X_ARM),
-                       GPoint(X_CENTER + X_ARM, y + X_ARM));
-    graphics_draw_line(ctx, GPoint(X_CENTER - X_ARM, y + X_ARM),
-                       GPoint(X_CENTER + X_ARM, y - X_ARM));
-    graphics_context_set_stroke_width(ctx, 1);
-  }
-  // Bars come in as the pill's edge passes them.
-  const int16_t inside = width / 2 - REVEAL_MARGIN;
-  const int16_t top = BAR_TOP - RAISE;
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  for (int i = 0; i < INDEX_WAVE_BARS; i++) {
-    const int16_t x = WAVE_LEFT + i * DIVIDER_PITCH;
-    if (x < left + REVEAL_MARGIN || ABS(i - WAVE_HALF) * DIVIDER_PITCH + 1 > inside) {
-      continue;
-    }
-    const int16_t reach = BAR_REACH * app->levels[i] / 255;
-    graphics_fill_rect(ctx, &GRect(x, top - reach, BAR_WIDTH, 2 + 2 * reach));
-  }
-}
-
-//! The morph: a rounded square with a 2 px outline.
-static void prv_draw_ring(GContext *ctx, int32_t radius_q8, int32_t corner_q8) {
-  if (radius_q8 > POP_Q8) {
-    return;
-  }
-  const int16_t radius = (radius_q8 + 128) >> 8;
-  const int16_t corner = MIN(radius, (corner_q8 + 128) >> 8);
-  if (radius <= 0) {
-    return;
-  }
-  const int16_t inner = radius - 2;
-  const GPoint c = GPoint(DOCK_X, BUBBLE_Y);
-  graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_round_rect(ctx, &GRect(c.x - radius, c.y - radius, 2 * radius, 2 * radius), corner,
-                           GCornersAll);
-  if (inner > 0) {
-    graphics_context_set_fill_color(ctx, GColorWhite);
-    graphics_fill_round_rect(ctx, &GRect(c.x - inner, c.y - inner, 2 * inner, 2 * inner),
-                             MAX(0, corner - 2), GCornersAll);
-  }
-}
-
-//! Smoothstep from `start` to `end` over the morph.
-static int32_t prv_morph(int32_t start, int32_t end, uint32_t elapsed) {
-  if (elapsed >= MORPH_MS) {
-    return end;
-  }
-  const int64_t p = elapsed * 1024 / MORPH_MS;
-  const int64_t eased = (p * p * (3072 - 2 * p) + 524288) / 1048576;
-  return start + (int32_t)((end - start) * eased / 1024);
-}
-
-static void prv_draw_cube(IndexApp *app, GContext *ctx) {
-  const uint32_t elapsed = prv_now() - app->cube_stage_ms;
-  int index;
-  if (app->cube_stage == CubeOpening) {
-    if (elapsed < MORPH_MS) {
-      prv_draw_ring(ctx, prv_morph(DOT_Q8, SQUARE_Q8, elapsed), prv_morph(DOT_Q8, 0, elapsed));
-      return;
-    }
-    index = MIN(REVEAL_LAST_FRAME, (elapsed - MORPH_MS) * REVEAL_LAST_FRAME / REVEAL_MS);
-  } else if (app->cube_stage == CubeClosing) {
-    if (elapsed >= REVEAL_MS) {
-      const uint32_t t = elapsed - REVEAL_MS;
-      prv_draw_ring(ctx, prv_morph(SQUARE_Q8, DOT_Q8, t), prv_morph(0, DOT_Q8, t));
-      return;
-    }
-    index = REVEAL_LAST_FRAME - elapsed * REVEAL_LAST_FRAME / REVEAL_MS;
-  } else {
-    const uint32_t t = MIN(elapsed, LOOP_MS - 1);
-    const int step = MIN(TURN_LAST_FRAME, (t % MOVE_MS) * TURN_LAST_FRAME / TURN_MS);
-    index = REVEAL_LAST_FRAME + 1 + (t / MOVE_MS) * (TURN_LAST_FRAME + 1) + step;
-  }
-  // One frame's bitmap at a time.
-  if (index != app->cube_frame_index) {
-    if (app->cube_frame) {
-      gbitmap_destroy(app->cube_frame);
-    }
-    app->cube_frame = gbitmap_create_with_resource(RESOURCE_ID_INDEX_THINKING_00 + index);
-    app->cube_frame_index = index;
-  }
-  if (app->cube_frame) {
-    graphics_context_set_compositing_mode(ctx, GCompOpSet);
-    graphics_draw_bitmap_in_rect(
-        ctx, app->cube_frame,
-        &GRect(DOCK_X - CUBE_HALF, BUBBLE_Y - CUBE_HALF, 2 * CUBE_HALF, 2 * CUBE_HALF));
-    graphics_context_set_compositing_mode(ctx, GCompOpAssign);
-  }
-}
-
-static void prv_draw_dock(IndexApp *app, GContext *ctx) {
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_rect(ctx, &GRect(0, DOCK_TOP, WIDTH, HEIGHT - DOCK_TOP));
-  if (app->phase == IndexPhaseListening) {
-    prv_draw_listening(app, ctx);
-    return;
-  }
-  prv_draw_divider(ctx);
-  if (app->phase == IndexPhaseThinking) {
-    prv_draw_cube(app, ctx);
-    return;
-  }
-  graphics_context_set_fill_color(ctx, GColorVividCerulean);
-  graphics_fill_circle(ctx, GPoint(DOCK_X, BUBBLE_Y), BUBBLE_RADIUS);
-  if (app->mic) {
-    gdraw_command_image_draw(ctx, app->mic, GPoint(DOCK_X - 10, BUBBLE_Y - 14));
-  }
 }
 
 static void prv_draw_scroll_bar(IndexApp *app, GContext *ctx) {
   const int16_t header = app->metrics.header_height;
   const int16_t visible = DOCK_TOP - header;
   const int16_t page = app->content_height - header;
-  const int16_t max = index_layout_max_offset(app->content_height, &app->metrics);
+  const int16_t max = prv_max_offset(app);
   if (page <= visible || max <= 0) {
     return;
   }
@@ -695,16 +786,19 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 
   for (int i = 0; i < store->count; i++) {
     const IndexItem *item = &store->items[i];
-    const int16_t y = item->y - app->offset;
+    const int16_t y = item->y - app->offset + item->rise;
     if (y + item->h + TAIL_BELOW <= header || y >= DOCK_TOP) {
       continue;
     }
     if (item->type == IndexItemCard) {
-      prv_draw_card(app, ctx, item, y);
+      prv_draw_card(app, ctx, i, item, y);
     } else {
-      prv_draw_bubble(app, ctx, item, y, false);
+      prv_draw_bubble(app, ctx, item, y);
     }
   }
+
+  index_dock_draw(app, ctx);
+  index_dock_draw_over(app, ctx);
 
   // The header over the page's top
   graphics_context_set_fill_color(ctx, GColorWhite);
@@ -714,13 +808,12 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
   graphics_draw_text(ctx, app->clock, app->clock_font,
                      GRect(0, HEADER_TOP + (extra_large ? -6 : -2), WIDTH, header),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  graphics_context_set_stroke_width(ctx, 1);
   graphics_context_set_stroke_color(ctx, GColorDarkGray);
   graphics_draw_line(ctx, GPoint(LEFT + 8, header - 1), GPoint(LEFT + COLUMN - 8, header - 1));
   if (app->bar_visible) {
     prv_draw_scroll_bar(app, ctx);
   }
-
-  prv_draw_dock(app, ctx);
 
   // A notice: Index's bubble, filled, over the page's bottom.
   if (app->notice[0]) {
@@ -731,9 +824,10 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
     const GRect rect = GRect(LEFT + MARGIN, DOCK_TOP - h - MARGIN, COLUMN - BUBBLE_INSET, h);
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_round_rect(ctx, &rect, RADIUS, GCornersAll);
-    prv_frame_top(ctx, rect, RADIUS);
-    gdraw_command_image_draw(ctx, app->tail, GPoint(rect.origin.x - 5, rect.origin.y + h - 10));
-    prv_text(app, ctx, app->notice, rect.origin.x + 8,
+    prv_frame_top(ctx, rect, 255);
+    prv_draw_tail(ctx, app->tail, &app->tail_color, GColorDarkGray,
+                  GPoint(rect.origin.x - 5, rect.origin.y + h - 10));
+    prv_text(app, ctx, app->notice, GColorBlack, rect.origin.x + 8,
              rect.origin.y + 1 + INDEX_BUBBLE_TEXT_GAP - app->metrics.text_top, width);
   }
 }
@@ -742,7 +836,8 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 ////////////////////////////////////////////////////////////////////////////////
 
 bool index_feed_hit_dock(IndexApp *app, GPoint p) {
-  return p.y >= BAR_TOP || (p.y >= BUBBLE_Y - BUBBLE_RADIUS && ABS(p.x - DOCK_X) < BUBBLE_RADIUS);
+  return p.y >= BAR_TOP || (p.y >= BUBBLE_Y - BUBBLE_RADIUS && p.x >= DOCK_X - BUBBLE_RADIUS &&
+                            p.x < DOCK_X + BUBBLE_RADIUS);
 }
 
 bool index_feed_hit_cancel(IndexApp *app, GPoint p) {
@@ -752,19 +847,6 @@ bool index_feed_hit_cancel(IndexApp *app, GPoint p) {
 
 // Setup
 ////////////////////////////////////////////////////////////////////////////////
-
-static bool prv_recolor(GDrawCommand *command, uint32_t index, void *context) {
-  gdraw_command_set_stroke_color(command, GColorDarkGray);
-  return true;
-}
-
-static GDrawCommandImage *prv_tail(uint32_t resource_id) {
-  GDrawCommandImage *image = gdraw_command_image_create_with_resource(resource_id);
-  if (image) {
-    gdraw_command_list_iterate(gdraw_command_image_get_command_list(image), prv_recolor, nullptr);
-  }
-  return image;
-}
 
 void index_feed_init(IndexApp *app) {
   // A step smaller than the system's body text: more of an answer fits.
@@ -790,30 +872,35 @@ void index_feed_init(IndexApp *app) {
     .text_descender = descender,
   };
 
-  app->tail = prv_tail(RESOURCE_ID_INDEX_BUBBLE_TAIL);
-  app->query_tail = prv_tail(RESOURCE_ID_INDEX_QUERY_TAIL);
+  // The tails are recoloured to their bubble's outline before they are drawn.
+  app->tail = gdraw_command_image_create_with_resource(RESOURCE_ID_INDEX_BUBBLE_TAIL);
+  app->query_tail = gdraw_command_image_create_with_resource(RESOURCE_ID_INDEX_QUERY_TAIL);
+  app->tail_color = app->query_tail_color = GColorClear;
   app->mic = gdraw_command_image_create_with_resource(RESOURCE_ID_INDEX_MIC_SMALL);
   app->icons[IndexWidgetBeeper] =
       gdraw_command_image_create_with_resource(RESOURCE_ID_INDEX_BEEPER_MEDIUM);
   app->icons[IndexWidgetReminder] =
       gdraw_command_image_create_with_resource(RESOURCE_ID_INDEX_REMINDER_MEDIUM);
+  index_dock_init(app);
   app->cube_frame_index = -1;
+  app->fade_item = app->reveal_item = app->landing_item = app->lift_item = -1;
 
   layer_init(&app->layer, &app->window.layer.bounds);
   layer_set_update_proc(&app->layer, prv_update_proc);
   layer_add_child(&app->window.layer, &app->layer);
   index_feed_refresh_time(app);
   index_feed_relayout(app);
+  app->offset = prv_rest_offset(app, app->store->count - 1);
 }
 
 void index_feed_deinit(IndexApp *app) {
-  animation_unschedule(app->scroll);
+  Animation *scroll = app->scroll;
+  app->scroll = nullptr;
+  animation_unschedule(scroll);
   app_timer_cancel(app->frame_timer);
   app_timer_cancel(app->notice_timer);
   app_timer_cancel(app->bar_timer);
-  if (app->cube_frame) {
-    gbitmap_destroy(app->cube_frame);
-  }
+  index_dock_deinit(app);
   gdraw_command_image_destroy(app->tail);
   gdraw_command_image_destroy(app->query_tail);
   gdraw_command_image_destroy(app->mic);
