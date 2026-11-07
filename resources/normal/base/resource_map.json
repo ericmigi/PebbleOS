@@ -2661,6 +2661,446 @@
       "type": "pdc",
       "name": "WEATHER_REPORT_PAPER",
       "file": "normal/base/images/Pebble_80x80_Weather_report.svg"
+    },
+    {
+      "type": "raw",
+      "name": "INDEX_BUBBLE_TAIL",
+      "file": "normal/base/raw/index/index-bubble-tail.pdc"
+    },
+    {
+      "type": "raw",
+      "name": "INDEX_QUERY_TAIL",
+      "file": "normal/base/raw/index/index-query-tail.pdc"
+    },
+    {
+      "type": "raw",
+      "name": "INDEX_MIC_SMALL",
+      "file": "normal/base/raw/index/index-mic-small.pdc"
+    },
+    {
+      "type": "raw",
+      "name": "INDEX_BEEPER_MEDIUM",
+      "file": "normal/base/raw/index/index-widget-beeper-medium.pdc"
+    },
+    {
+      "type": "raw",
+      "name": "INDEX_BEEPER_DOCK",
+      "file": "normal/base/raw/index/index-widget-beeper-dock.pdc"
+    },
+    {
+      "type": "raw",
+      "name": "INDEX_REMINDER_MEDIUM",
+      "file": "normal/base/raw/index/index-widget-reminder-medium.pdc"
+    },
+    {
+      "type": "raw",
+      "name": "INDEX_REMINDER_DOCK",
+      "file": "normal/base/raw/index/index-widget-reminder-dock.pdc"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_00",
+      "file": "normal/base/images/index_thinking/cube-00.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_01",
+      "file": "normal/base/images/index_thinking/cube-01.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_02",
+      "file": "normal/base/images/index_thinking/cube-02.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_03",
+      "file": "normal/base/images/index_thinking/cube-03.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_04",
+      "file": "normal/base/images/index_thinking/cube-04.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_05",
+      "file": "normal/base/images/index_thinking/cube-05.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_06",
+      "file": "normal/base/images/index_thinking/cube-06.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_07",
+      "file": "normal/base/images/index_thinking/cube-07.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_08",
+      "file": "normal/base/images/index_thinking/cube-08.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_09",
+      "file": "normal/base/images/index_thinking/cube-09.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_10",
+      "file": "normal/base/images/index_thinking/cube-10.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_11",
+      "file": "normal/base/images/index_thinking/cube-11.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_12",
+      "file": "normal/base/images/index_thinking/cube-12.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_13",
+      "file": "normal/base/images/index_thinking/cube-13.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_14",
+      "file": "normal/base/images/index_thinking/cube-14.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_15",
+      "file": "normal/base/images/index_thinking/cube-15.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_16",
+      "file": "normal/base/images/index_thinking/cube-16.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_17",
+      "file": "normal/base/images/index_thinking/cube-17.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_18",
+      "file": "normal/base/images/index_thinking/cube-18.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_19",
+      "file": "normal/base/images/index_thinking/cube-19.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_20",
+      "file": "normal/base/images/index_thinking/cube-20.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_21",
+      "file": "normal/base/images/index_thinking/cube-21.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_22",
+      "file": "normal/base/images/index_thinking/cube-22.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_23",
+      "file": "normal/base/images/index_thinking/cube-23.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_24",
+      "file": "normal/base/images/index_thinking/cube-24.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_25",
+      "file": "normal/base/images/index_thinking/cube-25.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_26",
+      "file": "normal/base/images/index_thinking/cube-26.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_27",
+      "file": "normal/base/images/index_thinking/cube-27.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_28",
+      "file": "normal/base/images/index_thinking/cube-28.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_29",
+      "file": "normal/base/images/index_thinking/cube-29.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_30",
+      "file": "normal/base/images/index_thinking/cube-30.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_31",
+      "file": "normal/base/images/index_thinking/cube-31.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_32",
+      "file": "normal/base/images/index_thinking/cube-32.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_33",
+      "file": "normal/base/images/index_thinking/cube-33.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_34",
+      "file": "normal/base/images/index_thinking/cube-34.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_35",
+      "file": "normal/base/images/index_thinking/cube-35.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_36",
+      "file": "normal/base/images/index_thinking/cube-36.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_37",
+      "file": "normal/base/images/index_thinking/cube-37.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_38",
+      "file": "normal/base/images/index_thinking/cube-38.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_39",
+      "file": "normal/base/images/index_thinking/cube-39.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_40",
+      "file": "normal/base/images/index_thinking/cube-40.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_41",
+      "file": "normal/base/images/index_thinking/cube-41.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_42",
+      "file": "normal/base/images/index_thinking/cube-42.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_43",
+      "file": "normal/base/images/index_thinking/cube-43.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_44",
+      "file": "normal/base/images/index_thinking/cube-44.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_45",
+      "file": "normal/base/images/index_thinking/cube-45.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_46",
+      "file": "normal/base/images/index_thinking/cube-46.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_47",
+      "file": "normal/base/images/index_thinking/cube-47.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_48",
+      "file": "normal/base/images/index_thinking/cube-48.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_49",
+      "file": "normal/base/images/index_thinking/cube-49.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_50",
+      "file": "normal/base/images/index_thinking/cube-50.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_51",
+      "file": "normal/base/images/index_thinking/cube-51.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_52",
+      "file": "normal/base/images/index_thinking/cube-52.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_53",
+      "file": "normal/base/images/index_thinking/cube-53.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_54",
+      "file": "normal/base/images/index_thinking/cube-54.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_55",
+      "file": "normal/base/images/index_thinking/cube-55.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_56",
+      "file": "normal/base/images/index_thinking/cube-56.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_57",
+      "file": "normal/base/images/index_thinking/cube-57.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_58",
+      "file": "normal/base/images/index_thinking/cube-58.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_59",
+      "file": "normal/base/images/index_thinking/cube-59.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_60",
+      "file": "normal/base/images/index_thinking/cube-60.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_61",
+      "file": "normal/base/images/index_thinking/cube-61.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_62",
+      "file": "normal/base/images/index_thinking/cube-62.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_63",
+      "file": "normal/base/images/index_thinking/cube-63.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_64",
+      "file": "normal/base/images/index_thinking/cube-64.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_65",
+      "file": "normal/base/images/index_thinking/cube-65.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_66",
+      "file": "normal/base/images/index_thinking/cube-66.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_67",
+      "file": "normal/base/images/index_thinking/cube-67.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_68",
+      "file": "normal/base/images/index_thinking/cube-68.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_69",
+      "file": "normal/base/images/index_thinking/cube-69.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_70",
+      "file": "normal/base/images/index_thinking/cube-70.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_71",
+      "file": "normal/base/images/index_thinking/cube-71.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_72",
+      "file": "normal/base/images/index_thinking/cube-72.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_73",
+      "file": "normal/base/images/index_thinking/cube-73.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_74",
+      "file": "normal/base/images/index_thinking/cube-74.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_75",
+      "file": "normal/base/images/index_thinking/cube-75.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_76",
+      "file": "normal/base/images/index_thinking/cube-76.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_77",
+      "file": "normal/base/images/index_thinking/cube-77.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_78",
+      "file": "normal/base/images/index_thinking/cube-78.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_79",
+      "file": "normal/base/images/index_thinking/cube-79.png"
+    },
+    {
+      "type": "png",
+      "name": "INDEX_THINKING_80",
+      "file": "normal/base/images/index_thinking/cube-80.png"
     }
   ],
   "timeline": [
