@@ -342,3 +342,17 @@ void test_index__collapse_newlines(void) {
   index_layout_collapse_newlines(text);
   cl_assert_equal_s(text, "");
 }
+
+void test_index__utf8_trim_drops_a_cut_character(void) {
+  char cut[] = "ab\xE2\x82";
+  index_utf8_trim(cut);
+  cl_assert_equal_s(cut, "ab");
+
+  char whole[] = "ab\xE2\x82\xAC";
+  index_utf8_trim(whole);
+  cl_assert_equal_s(whole, "ab\xE2\x82\xAC");
+
+  char ascii[] = "abc";
+  index_utf8_trim(ascii);
+  cl_assert_equal_s(ascii, "abc");
+}

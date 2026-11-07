@@ -27,8 +27,13 @@
 #define INDEX_NOTICE_SIZE  64
 #define INDEX_WAVE_BARS    31
 
-// 8 kHz 4-bit ADPCM is 4 KB/s: 10 s and the ring's pre-roll fit.
-#define INDEX_SPOOL_SIZE (64 * 1024)
+// 8 kHz 4-bit ADPCM is 4 KB/s. The spool holds the longest recording plus the ring's pre-roll.
+#ifdef CONFIG_KERNEL_VOLATILE_HEAP
+#define INDEX_MAX_RECORDING_MS (5 * 60 * 1000)
+#else
+#define INDEX_MAX_RECORDING_MS (10 * 1000)
+#endif
+#define INDEX_SPOOL_SIZE ((INDEX_MAX_RECORDING_MS / 1000 + 2) * 4096)
 #define INDEX_CHUNK      2000
 
 // Bulk state goes in PSRAM. Without it (the emulator) the kernel heap is too small for the
@@ -117,6 +122,7 @@ typedef struct {
   int16_t feed_offset;
   int16_t page_wanted; //!< -1: none
   AppTimer *page_timer;
+  AppTimer *ready_timer;
   AppTimer *reply_timer;
   bool reply_is_spool;
 

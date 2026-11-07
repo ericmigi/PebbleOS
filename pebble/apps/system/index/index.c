@@ -154,6 +154,10 @@ static void prv_ring(IndexRingState state) {
   IndexApp *app = index_app();
   const IndexRingState previous = s_ring_state;
   s_ring_state = state;
+  if (state != IndexRingStateUp) {
+    app_timer_cancel(app->quick_timer);
+    app->quick_timer = nullptr;
+  }
   const uint64_t now = pbl_uptime_ms();
   if (state == IndexRingStateHeld) {
     // A hold asks; it never allows the call the last answer asked about.
@@ -184,7 +188,9 @@ static void prv_tick(struct pbl_tm *tick_time, TimeUnits units_changed) {
 static void prv_quick_launch(void *data) {
   IndexApp *app = data;
   app->quick_timer = nullptr;
-  index_protocol_record(app, nullptr);
+  if (!app->recording && s_ring_state == IndexRingStateUp) {
+    index_protocol_record(app, nullptr);
+  }
 }
 
 static void prv_init(void) {

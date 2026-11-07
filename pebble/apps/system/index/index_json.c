@@ -97,6 +97,18 @@ static size_t prv_utf8_length(uint8_t lead) {
   return lead < 0xC0 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
 }
 
+void index_utf8_trim(char *s) {
+  size_t len = strlen(s);
+  size_t lead = len;
+  while (lead > 0 && ((uint8_t)s[lead - 1] & 0xC0) == 0x80) {
+    lead--;
+  }
+  if (lead > 0 && (uint8_t)s[lead - 1] >= 0xC0 &&
+      len - (lead - 1) < prv_utf8_length((uint8_t)s[lead - 1])) {
+    s[lead - 1] = '\0';
+  }
+}
+
 //! A string, unescaped into `buf` (NUL-terminated) unless it is NULL.
 static bool prv_string(Cursor *c, char *buf, size_t size) {
   if (!prv_take(c, '"')) {

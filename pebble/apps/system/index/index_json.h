@@ -23,6 +23,9 @@ typedef struct {
   int32_t rid; //!< The recording the call belongs to
 } IndexCard;
 
+//! Drops a UTF-8 character cut short at the end of `s`.
+void index_utf8_trim(char *s);
+
 //! Parses a card. Fills `text` and `confirm`, which the caller points at its buffers.
 //! @return false on malformed JSON or a card without a string "text".
 bool index_json_parse_card(const char *json, size_t len, IndexCard *card);

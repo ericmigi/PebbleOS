@@ -41,13 +41,13 @@ enum {
 
 #define INBOX_SIZE       1024
 #define OUTBOX_SIZE      (INDEX_CHUNK * 4 / 3 + 64)
-#define MAX_RECORDING_MS 10000
 #define POLL_MS          70
 #define END_RETRY_MS     1500
 // Past these the phone is taken as gone: until it has the whole recording, then per step.
 #define SPOOL_MS 60000
 #define REPLY_MS 35000
 #define PAGE_MS  5000
+#define READY_RETRY_MS 3000
 
 static uint64_t prv_now(void) {
   return pbl_uptime_ms();
@@ -273,7 +273,7 @@ void index_protocol_record(IndexApp *app, const char *gesture) {
     return;
   }
   index_feed_listen(app, true);
-  app->record_timer = app_timer_register(MAX_RECORDING_MS, prv_record_timeout, app);
+  app->record_timer = app_timer_register(INDEX_MAX_RECORDING_MS, prv_record_timeout, app);
   app->poll_timer = app_timer_register(POLL_MS, prv_poll, app);
 }
 
@@ -372,9 +372,12 @@ static void prv_feed_turn(IndexApp *app, int32_t index, int32_t count, const cha
     store->staged_pending = false;
   }
   // Oldest first: the page keeps the latest INDEX_FEED_TURNS.
+  if (index < 0 || index >= count) {
+    return;
+  }
   const int32_t keep = MIN(count, INDEX_FEED_TURNS);
   const int32_t slot = index - (count - keep);
-  if (slot < 0 || index >= count) {
+  if (slot < 0 || slot >= INDEX_FEED_TURNS) {
     return;
   }
   IndexItem *question = &store->staged[2 * slot];
@@ -438,6 +441,7 @@ static int32_t prv_tuple_int(const Tuple *t) {
 static void prv_received(DictionaryIterator *iter, void *context) {
   IndexApp *app = context;
   app->ready = true;
+  prv_cancel(&app->ready_timer);
   const Tuple *cmd_tuple = dict_find(iter, KEY_CMD);
   if (!cmd_tuple) {
     index_protocol_pump(app); // the handshake's answer
@@ -469,7 +473,7 @@ static void prv_received(DictionaryIterator *iter, void *context) {
     case CMD_ACK:
       break; // one RAM spool: nothing to let go early
     case CMD_RESEND:
-      if (app->spool) {
+      if (app->spool && seq >= 0 && seq <= app->spool_len) {
         app->spool_sent = MIN(app->spool_sent, seq);
       }
       break;
@@ -528,6 +532,21 @@ static void prv_failed(DictionaryIterator *iter, AppMessageResult reason, void *
   prv_sent(iter, context);
 }
 
+// Nothing else goes until the phone answers this; resent until it does.
+static void prv_send_ready(void *context) {
+  IndexApp *app = context;
+  app->ready_timer = nullptr;
+  if (app->ready) {
+    return;
+  }
+  DictionaryIterator *iter;
+  if (!app->outbox_busy && app_message_outbox_begin(&iter) == APP_MSG_OK) {
+    prv_int(iter, KEY_READY, 1);
+    prv_send(app);
+  }
+  app->ready_timer = app_timer_register(READY_RETRY_MS, prv_send_ready, app);
+}
+
 void index_protocol_init(IndexApp *app) {
   app->next_request = 1 + rand() % 30000;
   app->page_wanted = -1;
@@ -537,17 +556,13 @@ void index_protocol_init(IndexApp *app) {
   app_message_register_outbox_sent(prv_sent);
   app_message_register_outbox_failed(prv_failed);
   app_message_open(INBOX_SIZE, OUTBOX_SIZE);
-  // Nothing else goes until the phone answers this.
-  DictionaryIterator *iter;
-  if (app_message_outbox_begin(&iter) == APP_MSG_OK) {
-    prv_int(iter, KEY_READY, 1);
-    prv_send(app);
-  }
+  prv_send_ready(app);
 }
 
 void index_protocol_deinit(IndexApp *app) {
   prv_end_request(app);
   prv_cancel(&app->page_timer);
+  prv_cancel(&app->ready_timer);
   app_message_deregister_callbacks();
 }
 

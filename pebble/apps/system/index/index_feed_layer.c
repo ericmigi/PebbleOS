@@ -26,6 +26,8 @@
 // taller dock, so it sits in the circle's inscribed square.
 #define WIDTH  PBL_DISPLAY_WIDTH
 #define HEIGHT PBL_DISPLAY_HEIGHT
+// Tall enough for the longest reply the phone sends.
+#define TEXT_MAX_HEIGHT 4000
 #if PBL_ROUND
 #define COLUMN        220
 #define HEADER_TOP    20
@@ -129,7 +131,7 @@ static int16_t prv_text_width(IndexItemType type) {
 }
 
 static GSize prv_measure(IndexApp *app, const char *text, int16_t width) {
-  return app_graphics_text_layout_get_content_size(text, app->font, GRect(0, 0, width, 4000),
+  return app_graphics_text_layout_get_content_size(text, app->font, GRect(0, 0, width, TEXT_MAX_HEIGHT),
                                                    GTextOverflowModeWordWrap, GTextAlignmentLeft);
 }
 
@@ -417,6 +419,7 @@ void index_feed_failed(IndexApp *app, const char *message) {
   answer->widget = IndexWidgetNone;
   snprintf(answer->text, sizeof(answer->text), "Sorry, %s.",
            (message && *message) ? message : "something went wrong");
+  index_utf8_trim(answer->text);
   index_feed_answered(app);
 }
 
@@ -477,7 +480,7 @@ static void prv_frame(void *data) {
 static void prv_text(IndexApp *app, GContext *ctx, const char *text, int16_t x, int16_t y,
                      int16_t width) {
   graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, text, app->font, GRect(x, y, width, HEIGHT * 4),
+  graphics_draw_text(ctx, text, app->font, GRect(x, y, width, TEXT_MAX_HEIGHT),
                      GTextOverflowModeWordWrap, GTextAlignmentLeft, nullptr);
 }
 
