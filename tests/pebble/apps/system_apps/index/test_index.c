@@ -5,9 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <applib/ui/animation.h>
 #include <apps/system/index/index_codec.h>
+#include <apps/system/index/index_history.h>
 #include <apps/system/index/index_json.h>
 #include <apps/system/index/index_layout.h>
+#include <apps/system/index/index_motion.h>
 #include <clar.h>
 
 // JSON
@@ -355,4 +358,218 @@ void test_index__utf8_trim_drops_a_cut_character(void) {
   char ascii[] = "abc";
   index_utf8_trim(ascii);
   cl_assert_equal_s(ascii, "abc");
+}
+
+// Motion
+////////////////////////////////////////////////////////////////////////////////
+
+#define NMAX ANIMATION_NORMALIZED_MAX
+
+void test_index__moook(void) {
+  cl_assert_equal_i(index_moook(0, 100, 200), 100);
+  cl_assert_equal_i(index_moook(NMAX, 100, 200), 200);
+  cl_assert_equal_i(index_moook(NMAX / 2, 100, 100), 100);
+  // The wind-up: 1 then 20 px towards the target, in 33 ms frames.
+  cl_assert_equal_i(index_moook(NMAX / 10, 100, 200), 101);
+  cl_assert_equal_i(index_moook(2 * NMAX / 10, 100, 200), 120);
+  cl_assert_equal_i(index_moook(2 * NMAX / 10, 200, 100), 180);
+  // The overshoot: past the target, settling back.
+  cl_assert_equal_i(index_moook(6 * NMAX / 10, 100, 200), 204);
+  cl_assert_equal_i(index_moook(7 * NMAX / 10, 100, 200), 202);
+  cl_assert_equal_i(index_moook(9 * NMAX / 10 + 100, 100, 200), 200);
+  cl_assert_equal_i(index_moook(6 * NMAX / 10, 200, 100), 96);
+  // Linear in the middle.
+  const int32_t mid = index_moook(NMAX / 2, 100, 200);
+  cl_assert(mid > 120 && mid < 204);
+}
+
+void test_index__ease_out_cubic(void) {
+  cl_assert_equal_i(index_ease_out_cubic(0), 0);
+  cl_assert_equal_i(index_ease_out_cubic(NMAX), NMAX);
+  cl_assert_equal_i(index_ease_out_cubic(NMAX / 2), NMAX - NMAX / 8 - 1);
+}
+
+void test_index__fling(void) {
+  int16_t d;
+  uint32_t ms;
+  // A fast upward flick: the page coasts forward (the offset grows).
+  const IndexTouchSample up[] = {{200, 1000}, {150, 1030}, {100, 1060}};
+  cl_assert(index_fling(up, 3, 1070, 100, 1000, &d, &ms));
+  // 100 px in 60 ms is 1666 px/s: 400 px ahead in 240 ms.
+  cl_assert_equal_i(d, 1666 * 240 / 1000);
+  cl_assert_equal_i(ms, 3000 * d / 1666);
+  // Downward, clamped at the top.
+  const IndexTouchSample down[] = {{100, 1000}, {150, 1030}, {200, 1060}};
+  cl_assert(index_fling(down, 3, 1070, 50, 1000, &d, &ms));
+  cl_assert_equal_i(d, -50);
+  cl_assert_equal_i(ms, 100);
+  // Faster than the maximum: 3600 px/s.
+  const IndexTouchSample fast[] = {{500, 1000}, {0, 1050}};
+  cl_assert(index_fling(fast, 2, 1050, 0, 5000, &d, &ms));
+  cl_assert_equal_i(d, 3600 * 240 / 1000);
+  // A long, gentle drag: the duration tops out at 720 ms.
+  const IndexTouchSample gentle[] = {{100, 1000}, {70, 1100}};
+  cl_assert(index_fling(gentle, 2, 1100, 0, 5000, &d, &ms));
+  cl_assert_equal_i(d, 300 * 240 / 1000);
+  cl_assert_equal_i(ms, 720);
+  // No fling: too slow, held still before letting go, one sample, or at the end already.
+  const IndexTouchSample slow[] = {{100, 1000}, {95, 1050}};
+  cl_assert(!index_fling(slow, 2, 1050, 0, 1000, &d, &ms));
+  cl_assert(!index_fling(up, 3, 1200, 100, 1000, &d, &ms));
+  cl_assert(!index_fling(up, 1, 1070, 100, 1000, &d, &ms));
+  cl_assert(!index_fling(up, 3, 1070, 1000, 1000, &d, &ms));
+  // Only the last 100 ms count: an old fast stretch doesn't.
+  const IndexTouchSample stale[] = {{900, 800}, {101, 1000}, {100, 1060}};
+  cl_assert(!index_fling(stale, 3, 1060, 100, 1000, &d, &ms));
+}
+
+void test_index__lift(void) {
+  const IndexLift lift = {
+    .x = 50,
+    .w = 160,
+    .radius = 12,
+    .top = 200,
+    .bottom = 236,
+    .half = 15,
+    .to_x = 100,
+    .to_w = 120,
+    .to_top = 120,
+    .to_bottom = 160,
+    .to_radius = 7,
+  };
+  IndexLiftFrame f;
+  index_lift_frame(&lift, 0, &f);
+  cl_assert_equal_i(f.top, 200);
+  cl_assert_equal_i(f.bottom, 236);
+  cl_assert_equal_i(f.x, 50);
+  cl_assert_equal_i(f.half, 15);
+  cl_assert_equal_i(f.lead, 0);
+  index_lift_frame(&lift, NMAX / 2, &f);
+  // The top leads: further along than the bottom.
+  cl_assert((200 - f.top) * 76 > (236 - f.bottom) * 80);
+  cl_assert_equal_i(f.half, -1);
+  index_lift_frame(&lift, NMAX / 5, &f);
+  cl_assert(f.half > 0 && f.half < 15);
+  index_lift_frame(&lift, NMAX, &f);
+  cl_assert_equal_i(f.top, 120);
+  cl_assert_equal_i(f.bottom, 160);
+  cl_assert_equal_i(f.x, 100);
+  cl_assert_equal_i(f.w, 120);
+  cl_assert_equal_i(f.radius, 7);
+  cl_assert_equal_i(f.lead, NMAX);
+}
+
+void test_index__unfold(void) {
+  IndexUnfold u;
+  index_unfold_init(&u, 44, 44, 130, 223, 130, 223);
+  int16_t x[2], y[2];
+  // Out of the dot.
+  index_unfold_span(&u, 0, 0, x);
+  cl_assert_equal_i(x[0], 130);
+  cl_assert_equal_i(x[1], 130);
+  cl_assert_equal_i(index_unfold_stroke(&u, 2, 0), u.dot_stroke);
+  // Past its size, then holding on it.
+  index_unfold_span(&u, 0, 250, x);
+  cl_assert(x[1] - x[0] > 30);
+  index_unfold_span(&u, 0, 600, x);
+  index_unfold_span(&u, 1, 600, y);
+  cl_assert_equal_i(x[0], 108);
+  cl_assert_equal_i(x[1], 152);
+  cl_assert_equal_i(y[0], 201);
+  cl_assert_equal_i(y[1], 245);
+  cl_assert_equal_i(index_unfold_stroke(&u, 2, 200), 2);
+  cl_assert_equal_i(index_unfold_stroke(&u, 0, 0), 0);
+  // Not retargeted: it flies onto itself.
+  index_unfold_span(&u, 1, 1100, y);
+  cl_assert_equal_i(y[0], 201);
+  cl_assert_equal_i(y[1], 245);
+  // Into a card's cutout up and to the left: it lands there, stretched on the way.
+  index_unfold_retarget(&u, 26, 100, 36, 36);
+  index_unfold_span(&u, 1, 950, y);
+  cl_assert(y[1] - y[0] > 44);
+  index_unfold_span(&u, 0, 1100, x);
+  index_unfold_span(&u, 1, 1100, y);
+  cl_assert_equal_i(x[0], 26);
+  cl_assert_equal_i(x[1], 62);
+  cl_assert_equal_i(y[0], 100);
+  cl_assert_equal_i(y[1], 136);
+}
+
+void test_index__icon_span(void) {
+  int16_t s[2];
+  index_icon_span(300, 36, 0, 100, 0, s);
+  cl_assert_equal_i(s[0], 300);
+  cl_assert_equal_i(s[1], 336);
+  index_icon_span(300, 36, 0, 100, NMAX, s);
+  cl_assert_equal_i(s[0], 200);
+  cl_assert_equal_i(s[1], 236);
+  // Moving up the screen, the top leads: the icon stretches.
+  index_icon_span(300, 36, 0, 100, NMAX / 3, s);
+  cl_assert(s[1] - s[0] > 36);
+}
+
+void test_index__listening_open(void) {
+  cl_assert_equal_i(index_open_q10(0), 0);
+  cl_assert_equal_i(index_open_q10(INDEX_EXPAND_MS), 1024);
+  cl_assert_equal_i(index_open_q10(1000), 1024);
+  cl_assert(index_open_q10(200) > 1024); // overshoots, then back
+  cl_assert_equal_i(index_squash_q10(0), 0);
+  cl_assert_equal_i(index_squash_q10(75), 256);
+  cl_assert_equal_i(index_squash_q10(150), 1024);
+  cl_assert_equal_i(index_ripple_bump(0, 50), 0);
+  cl_assert_equal_i(index_ripple_bump(0, 50 + 120), 10);
+  cl_assert_equal_i(index_ripple_bump(4, 50 + 64 + 120), 8);
+  cl_assert_equal_i(index_ripple_bump(0, 50 + 240), 0);
+  cl_assert_equal_i(index_ripple_bump(15, 100), 0);
+}
+
+// History
+////////////////////////////////////////////////////////////////////////////////
+
+static IndexItem s_saved[4];
+static IndexItem s_loaded[4];
+static uint8_t s_blob[INDEX_HISTORY_MAX];
+
+void test_index__history_round_trip(void) {
+  s_saved[0] = (IndexItem){.type = IndexItemQuery};
+  strcpy(s_saved[0].text, "What's on today?");
+  s_saved[1] = (IndexItem){.type = IndexItemCard, .widget = IndexWidgetReminder};
+  strcpy(s_saved[1].text, "Dentist at 3\nBring the forms");
+  s_saved[2] = (IndexItem){.type = IndexItemQuery};
+  memset(s_saved[2].text, 'x', INDEX_TEXT_SIZE - 1);
+  s_saved[2].text[INDEX_TEXT_SIZE - 1] = '\0';
+  s_saved[3] = (IndexItem){.type = IndexItemReply};
+  const size_t len = index_history_encode(s_saved, 4, s_blob, sizeof(s_blob));
+  cl_assert(len > 0);
+  cl_assert_equal_i(index_history_decode(s_blob, len, s_loaded, 4), 4);
+  for (int i = 0; i < 4; i++) {
+    cl_assert_equal_i(s_loaded[i].type, s_saved[i].type);
+    cl_assert_equal_i(s_loaded[i].widget, s_saved[i].widget);
+    cl_assert_equal_s(s_loaded[i].text, s_saved[i].text);
+  }
+  // Too small a buffer: nothing.
+  cl_assert_equal_i(index_history_encode(s_saved, 4, s_blob, 100), 0);
+  // Room for fewer than saved: whole turns only.
+  index_history_encode(s_saved, 4, s_blob, sizeof(s_blob));
+  cl_assert_equal_i(index_history_decode(s_blob, len, s_loaded, 3), 2);
+}
+
+void test_index__history_malformed(void) {
+  s_saved[0] = (IndexItem){.type = IndexItemQuery};
+  strcpy(s_saved[0].text, "q");
+  s_saved[1] = (IndexItem){.type = IndexItemReply};
+  strcpy(s_saved[1].text, "a");
+  const size_t len = index_history_encode(s_saved, 2, s_blob, sizeof(s_blob));
+  cl_assert_equal_i(index_history_decode(s_blob, 0, s_loaded, 4), 0);
+  // Cut short: the turn it cuts is dropped.
+  cl_assert_equal_i(index_history_decode(s_blob, len - 1, s_loaded, 4), 0);
+  // An unknown version or type.
+  s_blob[0] = 9;
+  cl_assert_equal_i(index_history_decode(s_blob, len, s_loaded, 4), 0);
+  s_blob[0] = 1;
+  s_blob[2] = 7;
+  cl_assert_equal_i(index_history_decode(s_blob, len, s_loaded, 4), 0);
+  // An empty history.
+  cl_assert_equal_i(index_history_encode(s_saved, 0, s_blob, sizeof(s_blob)), 2);
+  cl_assert_equal_i(index_history_decode(s_blob, 2, s_loaded, 4), 0);
 }
