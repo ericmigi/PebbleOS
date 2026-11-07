@@ -504,7 +504,7 @@ typedef struct PBL_PACKED { // 1 byte
 } PebbleBacklightEvent;
 
 typedef struct PBL_PACKED { // 1 byte
-  bool pressed;
+  uint8_t state;   // IndexRingState
 } PebbleIndexRingEvent;
 
 typedef enum {

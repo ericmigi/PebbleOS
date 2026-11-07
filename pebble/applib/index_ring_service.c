@@ -13,7 +13,7 @@
 static void prv_do_handle(PebbleEvent *e, void *context) {
   IndexRingServiceState *state = app_state_get_index_ring_service_state();
   if (state->handler != nullptr) {
-    state->handler(e->index_ring.pressed);
+    state->handler((IndexRingState)e->index_ring.state);
   }
 }
 
@@ -29,11 +29,11 @@ void index_ring_service_unsubscribe(void) {
   state->handler = nullptr;
 }
 
-bool index_ring_service_peek(void) {
+IndexRingState index_ring_service_peek(void) {
 #ifdef CONFIG_SERVICE_INDEX_RING
-  return sys_index_ring_is_pressed();
+  return (IndexRingState)sys_index_ring_get_state();
 #else
-  return false;
+  return IndexRingStateUp;
 #endif
 }
 

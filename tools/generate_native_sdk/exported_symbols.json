@@ -465,6 +465,10 @@
               "exports": [
                 {
                   "type": "type",
+                  "name": "IndexRingState",
+                  "addedRevision": "114"
+                }, {
+                  "type": "type",
                   "name": "IndexRingHandler",
                   "addedRevision": "114"
                 }, {
@@ -481,7 +485,7 @@
                   "type": "function",
                   "name": "index_ring_service_peek",
                   "addedRevision": "114",
-                  "stubReturn": "false"
+                  "stubReturn": "IndexRingStateUp"
                 }
               ]
             }, {

@@ -107,7 +107,7 @@ uint32_t sys_mic_capture_read(uint32_t session, int16_t *samples);
 void sys_mic_capture_stop(uint32_t session);
 bool sys_mic_capture_is_active(uint32_t session);
 
-bool sys_index_ring_is_pressed(void);
+uint8_t sys_index_ring_get_state(void);
 
 //! Streams the app's microphone to the phone. See mic_stream.h.
 uint8_t sys_mic_stream_start(uint32_t *stream_id);
