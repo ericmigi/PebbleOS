@@ -539,7 +539,8 @@ void test_index__history_round_trip(void) {
   memset(s_saved[2].text, 'x', INDEX_TEXT_SIZE - 1);
   s_saved[2].text[INDEX_TEXT_SIZE - 1] = '\0';
   s_saved[3] = (IndexItem){.type = IndexItemReply};
-  const size_t len = index_history_encode(s_saved, 4, s_blob, sizeof(s_blob));
+  const int turns[] = {0, 2};
+  const size_t len = index_history_encode(s_saved, turns, 2, s_blob, sizeof(s_blob));
   cl_assert(len > 0);
   cl_assert_equal_i(index_history_decode(s_blob, len, s_loaded, 4), 4);
   for (int i = 0; i < 4; i++) {
@@ -548,9 +549,9 @@ void test_index__history_round_trip(void) {
     cl_assert_equal_s(s_loaded[i].text, s_saved[i].text);
   }
   // Too small a buffer: nothing.
-  cl_assert_equal_i(index_history_encode(s_saved, 4, s_blob, 100), 0);
+  cl_assert_equal_i(index_history_encode(s_saved, turns, 2, s_blob, 100), 0);
   // Room for fewer than saved: whole turns only.
-  index_history_encode(s_saved, 4, s_blob, sizeof(s_blob));
+  index_history_encode(s_saved, turns, 2, s_blob, sizeof(s_blob));
   cl_assert_equal_i(index_history_decode(s_blob, len, s_loaded, 3), 2);
 }
 
@@ -559,7 +560,8 @@ void test_index__history_malformed(void) {
   strcpy(s_saved[0].text, "q");
   s_saved[1] = (IndexItem){.type = IndexItemReply};
   strcpy(s_saved[1].text, "a");
-  const size_t len = index_history_encode(s_saved, 2, s_blob, sizeof(s_blob));
+  const int turn[] = {0};
+  const size_t len = index_history_encode(s_saved, turn, 1, s_blob, sizeof(s_blob));
   cl_assert_equal_i(index_history_decode(s_blob, 0, s_loaded, 4), 0);
   // Cut short: the turn it cuts is dropped.
   cl_assert_equal_i(index_history_decode(s_blob, len - 1, s_loaded, 4), 0);
@@ -570,6 +572,38 @@ void test_index__history_malformed(void) {
   s_blob[2] = 7;
   cl_assert_equal_i(index_history_decode(s_blob, len, s_loaded, 4), 0);
   // An empty history.
-  cl_assert_equal_i(index_history_encode(s_saved, 0, s_blob, sizeof(s_blob)), 2);
+  cl_assert_equal_i(index_history_encode(s_saved, turn, 0, s_blob, sizeof(s_blob)), 2);
   cl_assert_equal_i(index_history_decode(s_blob, 2, s_loaded, 4), 0);
+}
+
+static IndexItem s_page[8];
+
+static void prv_page(const char *types) {
+  for (int i = 0; types[i]; i++) {
+    s_page[i] = (IndexItem){.type = types[i] == 'q' ? IndexItemQuery : IndexItemReply};
+  }
+}
+
+void test_index__history_turns_skip_unmatched(void) {
+  int q[4];
+  // An answer that came without a question, between whole turns.
+  prv_page("qaaqa");
+  cl_assert_equal_i(index_history_turns(s_page, 5, q, 4), 2);
+  cl_assert_equal_i(q[0], 0);
+  cl_assert_equal_i(q[1], 3);
+  // A trimmed page starting with an answer, and a question still waiting for its answer.
+  prv_page("aqaqaq");
+  cl_assert_equal_i(index_history_turns(s_page, 6, q, 4), 2);
+  cl_assert_equal_i(q[0], 1);
+  cl_assert_equal_i(q[1], 3);
+  // Two answers in a row at the end still leave the turn before them.
+  prv_page("qaa");
+  cl_assert_equal_i(index_history_turns(s_page, 3, q, 4), 1);
+  cl_assert_equal_i(q[0], 0);
+  // Only the latest `max`.
+  prv_page("qaqaqaqa");
+  cl_assert_equal_i(index_history_turns(s_page, 8, q, 2), 2);
+  cl_assert_equal_i(q[0], 4);
+  cl_assert_equal_i(q[1], 6);
+  cl_assert_equal_i(index_history_turns(s_page, 0, q, 4), 0);
 }

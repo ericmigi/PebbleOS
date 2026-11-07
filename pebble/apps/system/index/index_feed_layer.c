@@ -39,10 +39,13 @@
 #define RISE         40
 #define THINK_MIN_MS 800
 
-// The saved turns: their length and CRC, then the bytes 256 at a time.
-#define HISTORY_KEY_LENGTH 0x49445800
-#define HISTORY_KEY_CRC    (HISTORY_KEY_LENGTH + 1)
-#define HISTORY_KEY_CHUNK  (HISTORY_KEY_LENGTH + 2)
+// The saved turns, in one of two banks so the last good copy survives a failed write: the
+// active bank, then per bank its length, CRC and the bytes 256 at a time.
+#define HISTORY_KEY_BANK     0x49445800
+#define HISTORY_KEY(bank, n) (HISTORY_KEY_BANK + 0x100 * ((bank) + 1) + (n))
+#define HISTORY_LENGTH       0
+#define HISTORY_CRC          1
+#define HISTORY_CHUNK        2
 
 static uint64_t prv_now(void) {
   return pbl_uptime_ms();
@@ -313,34 +316,36 @@ void index_feed_refresh_time(IndexApp *app) {
 //! The last turns on the page, unless they are what was saved last.
 static void prv_save_history(IndexApp *app) {
   const IndexStore *store = app->store;
-  int first = store->count;
-  int pairs = 0;
-  while (pairs < INDEX_HISTORY_TURNS && first >= 2 &&
-         store->items[first - 2].type == IndexItemQuery &&
-         store->items[first - 1].type != IndexItemQuery) {
-    first -= 2;
-    pairs++;
-  }
+  int queries[INDEX_HISTORY_TURNS];
+  const int turns = index_history_turns(store->items, store->count, queries, INDEX_HISTORY_TURNS);
   uint8_t *buf = index_bulk_alloc(INDEX_HISTORY_MAX);
   if (!buf) {
     return;
   }
-  const size_t len = index_history_encode(&store->items[first], 2 * pairs, buf, INDEX_HISTORY_MAX);
+  const size_t len = index_history_encode(store->items, queries, turns, buf, INDEX_HISTORY_MAX);
   const uint32_t crc = pbl_crc32(0, buf, len);
   if (len && crc != app->history_crc) {
-    for (size_t at = 0; at < len; at += PERSIST_DATA_MAX_LENGTH) {
-      persist_write_data(HISTORY_KEY_CHUNK + at / PERSIST_DATA_MAX_LENGTH, buf + at,
-                         MIN(PERSIST_DATA_MAX_LENGTH, len - at));
+    // Into the other bank, which becomes the active one only once it is whole.
+    const int bank = !persist_read_int(HISTORY_KEY_BANK);
+    bool ok = true;
+    for (size_t at = 0; at < len && ok; at += PERSIST_DATA_MAX_LENGTH) {
+      const int n = MIN(PERSIST_DATA_MAX_LENGTH, len - at);
+      ok = persist_write_data(HISTORY_KEY(bank, HISTORY_CHUNK + at / PERSIST_DATA_MAX_LENGTH),
+                              buf + at, n) == n;
     }
-    persist_write_int(HISTORY_KEY_CRC, crc);
-    persist_write_int(HISTORY_KEY_LENGTH, len);
-    app->history_crc = crc;
+    ok = ok && persist_write_int(HISTORY_KEY(bank, HISTORY_CRC), crc) >= 0 &&
+         persist_write_int(HISTORY_KEY(bank, HISTORY_LENGTH), len) >= 0 &&
+         persist_write_int(HISTORY_KEY_BANK, bank) >= 0;
+    if (ok) {
+      app->history_crc = crc;
+    }
   }
   index_bulk_free(buf);
 }
 
 static void prv_load_history(IndexApp *app) {
-  const int32_t len = persist_read_int(HISTORY_KEY_LENGTH);
+  const int bank = persist_read_int(HISTORY_KEY_BANK) ? 1 : 0;
+  const int32_t len = persist_read_int(HISTORY_KEY(bank, HISTORY_LENGTH));
   if (len < 2 || len > INDEX_HISTORY_MAX) {
     return;
   }
@@ -351,10 +356,11 @@ static void prv_load_history(IndexApp *app) {
   bool whole = true;
   for (int32_t at = 0; at < len && whole; at += PERSIST_DATA_MAX_LENGTH) {
     const int n = MIN(PERSIST_DATA_MAX_LENGTH, len - at);
-    whole = persist_read_data(HISTORY_KEY_CHUNK + at / PERSIST_DATA_MAX_LENGTH, buf + at, n) == n;
+    whole = persist_read_data(HISTORY_KEY(bank, HISTORY_CHUNK + at / PERSIST_DATA_MAX_LENGTH),
+                              buf + at, n) == n;
   }
   const uint32_t crc = pbl_crc32(0, buf, len);
-  if (whole && crc == (uint32_t)persist_read_int(HISTORY_KEY_CRC)) {
+  if (whole && crc == (uint32_t)persist_read_int(HISTORY_KEY(bank, HISTORY_CRC))) {
     IndexStore *store = app->store;
     store->count = index_history_decode(buf, len, store->items, 2 * INDEX_HISTORY_TURNS);
     for (int i = 0; i < store->count; i++) {

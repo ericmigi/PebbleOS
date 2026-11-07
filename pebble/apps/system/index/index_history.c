@@ -5,29 +5,57 @@
 
 #include "index_history.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #define VERSION 1
 
-size_t index_history_encode(const IndexItem *items, int count, uint8_t *buf, size_t size) {
+int index_history_turns(const IndexItem *items, int count, int *queries, int max) {
+  int found = 0;
+  for (int i = count - 1; i >= 1 && found < max;) {
+    if (items[i - 1].type == IndexItemQuery && items[i].type != IndexItemQuery) {
+      queries[found++] = i - 1;
+      i -= 2;
+    } else {
+      i--;
+    }
+  }
+  for (int a = 0, b = found - 1; a < b; a++, b--) {
+    const int swap = queries[a];
+    queries[a] = queries[b];
+    queries[b] = swap;
+  }
+  return found;
+}
+
+static bool prv_put(const IndexItem *item, uint8_t *buf, size_t size, size_t *at) {
+  const size_t len = strnlen(item->text, INDEX_TEXT_SIZE - 1);
+  if (*at + 4 + len > size) {
+    return false;
+  }
+  buf[*at] = item->type;
+  buf[*at + 1] = item->widget;
+  buf[*at + 2] = len & 0xFF;
+  buf[*at + 3] = len >> 8;
+  memcpy(&buf[*at + 4], item->text, len);
+  *at += 4 + len;
+  return true;
+}
+
+size_t index_history_encode(const IndexItem *items, const int *queries, int turns, uint8_t *buf,
+                            size_t size) {
   if (size < 2) {
     return 0;
   }
   size_t at = 2;
-  for (int i = 0; i < count; i++) {
-    const size_t len = strnlen(items[i].text, INDEX_TEXT_SIZE - 1);
-    if (at + 4 + len > size) {
+  for (int i = 0; i < turns; i++) {
+    if (!prv_put(&items[queries[i]], buf, size, &at) ||
+        !prv_put(&items[queries[i] + 1], buf, size, &at)) {
       return 0;
     }
-    buf[at] = items[i].type;
-    buf[at + 1] = items[i].widget;
-    buf[at + 2] = len & 0xFF;
-    buf[at + 3] = len >> 8;
-    memcpy(&buf[at + 4], items[i].text, len);
-    at += 4 + len;
   }
   buf[0] = VERSION;
-  buf[1] = count;
+  buf[1] = 2 * turns;
   return at;
 }
 
