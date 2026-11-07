@@ -4,11 +4,13 @@
 #ifdef CONFIG_APP_INDEX
 
 #include "index_geometry.h"
+#include "index_history.h"
 #include "index_private.h"
 
 #include <stdio.h>
 #include <string.h>
 
+#include <pbl/crc/crc.h>
 #include <pbl/kernel/time.h>
 #include <pbl/services/clock.h>
 #include <pbl/util/math.h>
@@ -18,6 +20,7 @@
 #include <applib/graphics/gdraw_command_list.h>
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/text.h>
+#include <applib/persist.h>
 #include <applib/preferred_content_size.h>
 #include <applib/ui/animation_timing.h>
 #include <resource/resource_ids.auto.h>
@@ -35,6 +38,11 @@
 #define RISE_MS      300
 #define RISE         40
 #define THINK_MIN_MS 800
+
+// The saved turns: their length and CRC, then the bytes 256 at a time.
+#define HISTORY_KEY_LENGTH 0x49445800
+#define HISTORY_KEY_CRC    (HISTORY_KEY_LENGTH + 1)
+#define HISTORY_KEY_CHUNK  (HISTORY_KEY_LENGTH + 2)
 
 static uint64_t prv_now(void) {
   return pbl_uptime_ms();
@@ -299,6 +307,65 @@ void index_feed_refresh_time(IndexApp *app) {
   prv_dirty(app);
 }
 
+// Saved turns
+////////////////////////////////////////////////////////////////////////////////
+
+//! The last turns on the page, unless they are what was saved last.
+static void prv_save_history(IndexApp *app) {
+  const IndexStore *store = app->store;
+  int first = store->count;
+  int pairs = 0;
+  while (pairs < INDEX_HISTORY_TURNS && first >= 2 &&
+         store->items[first - 2].type == IndexItemQuery &&
+         store->items[first - 1].type != IndexItemQuery) {
+    first -= 2;
+    pairs++;
+  }
+  uint8_t *buf = index_bulk_alloc(INDEX_HISTORY_MAX);
+  if (!buf) {
+    return;
+  }
+  const size_t len = index_history_encode(&store->items[first], 2 * pairs, buf, INDEX_HISTORY_MAX);
+  const uint32_t crc = pbl_crc32(0, buf, len);
+  if (len && crc != app->history_crc) {
+    for (size_t at = 0; at < len; at += PERSIST_DATA_MAX_LENGTH) {
+      persist_write_data(HISTORY_KEY_CHUNK + at / PERSIST_DATA_MAX_LENGTH, buf + at,
+                         MIN(PERSIST_DATA_MAX_LENGTH, len - at));
+    }
+    persist_write_int(HISTORY_KEY_CRC, crc);
+    persist_write_int(HISTORY_KEY_LENGTH, len);
+    app->history_crc = crc;
+  }
+  index_bulk_free(buf);
+}
+
+static void prv_load_history(IndexApp *app) {
+  const int32_t len = persist_read_int(HISTORY_KEY_LENGTH);
+  if (len < 2 || len > INDEX_HISTORY_MAX) {
+    return;
+  }
+  uint8_t *buf = index_bulk_alloc(len);
+  if (!buf) {
+    return;
+  }
+  bool whole = true;
+  for (int32_t at = 0; at < len && whole; at += PERSIST_DATA_MAX_LENGTH) {
+    const int n = MIN(PERSIST_DATA_MAX_LENGTH, len - at);
+    whole = persist_read_data(HISTORY_KEY_CHUNK + at / PERSIST_DATA_MAX_LENGTH, buf + at, n) == n;
+  }
+  const uint32_t crc = pbl_crc32(0, buf, len);
+  if (whole && crc == (uint32_t)persist_read_int(HISTORY_KEY_CRC)) {
+    IndexStore *store = app->store;
+    store->count = index_history_decode(buf, len, store->items, 2 * INDEX_HISTORY_TURNS);
+    for (int i = 0; i < store->count; i++) {
+      index_feed_size_item(app, &store->items[i]);
+    }
+    app->history_crc = crc;
+  }
+  index_bulk_free(buf);
+}
+
+// A turn: listen, lift, think, land the result under the question, regrow the mic
 ////////////////////////////////////////////////////////////////////////////////
 
 bool index_feed_busy(IndexApp *app) {
@@ -501,6 +568,7 @@ static void prv_land_result(IndexApp *app, uint64_t now) {
   }
   app->reveal_item = index;
   app->reveal_start_ms = now;
+  prv_save_history(app);
   if (!app->unfold_image) {
     prv_finish_turn(app);
   }
@@ -559,6 +627,7 @@ void index_feed_set_turns(IndexApp *app, bool latest) {
   index_feed_relayout(app);
   prv_scroll(app, latest ? prv_rest_offset(app, store->count - 1) : prv_max_offset(app),
              IndexScrollEase, 0);
+  prv_save_history(app);
 }
 
 // Frames
@@ -889,6 +958,8 @@ void index_feed_init(IndexApp *app) {
   layer_set_update_proc(&app->layer, prv_update_proc);
   layer_add_child(&app->window.layer, &app->layer);
   index_feed_refresh_time(app);
+  // The page as it was, until the phone's feed replaces it.
+  prv_load_history(app);
   index_feed_relayout(app);
   app->offset = prv_rest_offset(app, app->store->count - 1);
 }

@@ -152,6 +152,8 @@ typedef struct {
   bool unfold_flying;
   int landing_item; //!< -1: none; its icon is the one flying
 
+  uint32_t history_crc; //!< of the turns last saved
+
   char notice[INDEX_NOTICE_SIZE];
   AppTimer *notice_timer;
   char clock[12];
