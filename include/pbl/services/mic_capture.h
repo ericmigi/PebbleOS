@@ -17,6 +17,11 @@ size_t mic_capture_service_read(PebbleTask task, uint32_t session, int16_t *samp
 bool mic_capture_service_is_active(PebbleTask task, uint32_t session);
 void mic_capture_service_stop(PebbleTask task, uint32_t session);
 void mic_capture_service_stop_for_task(PebbleTask task);
+//! KernelMain: starts capturing for an app that is not running yet, buffering ~1.5 s until its
+//! mic_capture_service_start() claims the session. Same return as mic_capture_service_start().
+int32_t mic_capture_service_preroll_start(const Uuid *app_uuid);
+//! Stops pre-roll `session` if it is still unclaimed, or claimed too if `claimed_too`.
+void mic_capture_service_preroll_cancel(uint32_t session, bool claimed_too);
 void mic_capture_service_handle_focus_lost(void);
 //! The app's microphone grant changed. A null uuid means every app's.
 void mic_capture_service_handle_permission_changed(const Uuid *uuid, bool granted);

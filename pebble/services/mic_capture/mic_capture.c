@@ -14,10 +14,18 @@
 #include <process_management/app_manager.h>
 #include <process_management/pebble_process_md.h>
 
+// A pre-roll keeps frames at 8 kHz (each the mean of a 16 kHz pair) until the app claims it;
+// reads give each back twice, which an app averaging pairs undoes exactly.
+#define PREROLL_SAMPLES (MIC_CAPTURE_FRAME_SAMPLES / 2)
+// ponytail: 1.5 s (24 KB of kernel heap, held until the capture stops) covers the app's launch;
+// raise it if launches get slower.
+#define PREROLL_FRAMES 75
+
 // Kernel heap, so the driver never writes into an app's heap. Freed once the mic is stopped.
 typedef struct {
   int16_t driver_frame[MIC_CAPTURE_FRAME_SAMPLES];
   int16_t frames[2][MIC_CAPTURE_FRAME_SAMPLES];
+  int16_t preroll[][PREROLL_SAMPLES];   // PREROLL_FRAMES of them for a pre-roll, else none
 } MicCaptureBuffers;
 
 static PBL_MUTEX_DEFINE(s_lock);
@@ -31,6 +39,11 @@ static struct {
   MicCaptureBuffers *buffers;
   unsigned head;
   unsigned count;
+  //! A pre-roll: started by the system before its app runs, kept until that app claims it.
+  bool preroll;
+  bool unclaimed;
+  unsigned preroll_head;
+  unsigned preroll_count;
 } s_state;
 static uint32_t s_next_session;
 //! A start runs its checks unlocked; these let it tell that a revocation of its app or a focus
@@ -60,6 +73,9 @@ static bool prv_stop_locked(MicCaptureBuffers **buffers) {
   s_state.buffers = nullptr;
   s_state.count = 0;
   s_state.event_pending = false;
+  s_state.preroll = false;
+  s_state.unclaimed = false;
+  s_state.preroll_count = 0;
   return true;
 }
 
@@ -89,7 +105,19 @@ static void prv_data(int16_t *samples, size_t count, void *unused) {
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   bool post = false;
   const uint32_t session = s_state.session;
-  if (s_state.active && count == MIC_CAPTURE_FRAME_SAMPLES && s_state.count < 2) {
+  if (s_state.active && count == MIC_CAPTURE_FRAME_SAMPLES && s_state.preroll) {
+    // Full: the app never came; the frames after are dropped until the system cancels it.
+    if (s_state.preroll_count < PREROLL_FRAMES) {
+      int16_t *out = s_state.buffers->preroll[(s_state.preroll_head + s_state.preroll_count) %
+                                              PREROLL_FRAMES];
+      for (unsigned i = 0; i < PREROLL_SAMPLES; i++) {
+        out[i] = (samples[2 * i] + samples[2 * i + 1]) >> 1;
+      }
+      s_state.preroll_count++;
+      post = !s_state.unclaimed && !s_state.event_pending;
+      s_state.event_pending |= post;
+    }
+  } else if (s_state.active && count == MIC_CAPTURE_FRAME_SAMPLES && s_state.count < 2) {
     const unsigned index = (s_state.head + s_state.count) % 2;
     memcpy(s_state.buffers->frames[index], samples, sizeof(s_state.buffers->frames[index]));
     s_state.count++;
@@ -137,6 +165,20 @@ int32_t mic_capture_service_start(PebbleTask task) {
   const PebbleProcessMd *md = app_manager_get_current_app_md();
   if (!md)
     return -MicCaptureStartErrNotForeground;
+
+  // This app's pre-roll: carry on with it, from the frames it already holds.
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (s_state.active && s_state.unclaimed && uuid_equal(&md->uuid, &s_state.app_uuid)) {
+    s_state.unclaimed = false;
+    const uint32_t session = s_state.session;
+    const bool post = s_state.preroll_count != 0;
+    s_state.event_pending = post;
+    pbl_mutex_unlock(&s_lock);
+    if (post)
+      prv_post(MicCaptureEventData, session, 0);
+    return (int32_t)session;
+  }
+  pbl_mutex_unlock(&s_lock);
 
   // The flash lookup and the allocation run unlocked, so stops never wait on them
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
@@ -202,7 +244,18 @@ static bool prv_owned(PebbleTask task, uint32_t session) {
 size_t mic_capture_service_read(PebbleTask task, uint32_t session, int16_t *samples) {
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   size_t count = 0;
-  if (samples && prv_owned(task, session) && s_state.count) {
+  if (samples && prv_owned(task, session) && s_state.preroll) {
+    if (s_state.preroll_count) {
+      const int16_t *in = s_state.buffers->preroll[s_state.preroll_head];
+      for (unsigned i = 0; i < PREROLL_SAMPLES; i++) {
+        samples[2 * i] = samples[2 * i + 1] = in[i];
+      }
+      s_state.preroll_head = (s_state.preroll_head + 1) % PREROLL_FRAMES;
+      s_state.preroll_count--;
+      count = MIC_CAPTURE_FRAME_SAMPLES;
+    }
+    s_state.event_pending = s_state.preroll_count != 0;
+  } else if (samples && prv_owned(task, session) && s_state.count) {
     memcpy(samples, s_state.buffers->frames[s_state.head], sizeof(s_state.buffers->frames[0]));
     s_state.head = (s_state.head + 1) % 2;
     s_state.count--;
@@ -238,7 +291,8 @@ void mic_capture_service_stop_for_task(PebbleTask task) {
     return;
   MicCaptureBuffers *buffers;
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
-  const bool stopped = prv_stop_locked(&buffers);
+  // An unclaimed pre-roll belongs to the app on its way in, not the one leaving.
+  const bool stopped = !s_state.unclaimed && prv_stop_locked(&buffers);
   pbl_mutex_unlock(&s_lock);
   if (stopped)
     prv_release(buffers);
@@ -265,4 +319,72 @@ void mic_capture_service_handle_permission_changed(const Uuid *uuid, bool grante
     return;
   prv_release(buffers);
   prv_post(MicCaptureEventStopped, session, MicCaptureStopReasonPermissionRevoked);
+}
+
+int32_t mic_capture_service_preroll_start(const Uuid *app_uuid) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const bool busy = s_state.active;
+  pbl_mutex_unlock(&s_lock);
+  if (busy)
+    return -MicCaptureStartErrBusy;
+  if (!app_db_microphone_granted(app_uuid))
+    return -MicCaptureStartErrPermissionDenied;
+  MicCaptureBuffers *buffers =
+      pbl_malloc(sizeof(*buffers) + PREROLL_FRAMES * sizeof(buffers->preroll[0]));
+  if (!buffers)
+    return -MicCaptureStartErrNoMemory;
+
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (s_state.active) {
+    pbl_mutex_unlock(&s_lock);
+    pbl_free(buffers);
+    return -MicCaptureStartErrBusy;
+  }
+  s_next_session = s_next_session >= INT32_MAX ? 1 : s_next_session + 1;
+  const uint32_t session = s_next_session;
+  s_state.session = session;
+  s_state.app_uuid = *app_uuid;
+  s_state.head = 0;
+  s_state.count = 0;
+  s_state.event_pending = false;
+  s_state.buffers = buffers;
+  s_state.preroll = true;
+  s_state.unclaimed = true;
+  s_state.preroll_head = 0;
+  s_state.preroll_count = 0;
+  s_state.starting = true;
+  s_state.active = true;
+  pbl_mutex_unlock(&s_lock);
+
+  const bool acquired =
+      mic_manager_acquire(MicClientAppCapture, prv_data, nullptr, buffers->driver_frame,
+                          MIC_CAPTURE_FRAME_SAMPLES, prv_preempted, nullptr);
+
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const bool ours = s_state.active && (s_state.session == session);
+  s_state.starting = false;
+  if (ours && !acquired) {
+    s_state.active = false;
+    s_state.buffers = nullptr;
+    s_state.preroll = false;
+    s_state.unclaimed = false;
+  }
+  pbl_mutex_unlock(&s_lock);
+
+  if (ours && acquired)
+    return (int32_t)session;
+  prv_release(buffers);
+  return -MicCaptureStartErrBusy;
+}
+
+void mic_capture_service_preroll_cancel(uint32_t session, bool claimed_too) {
+  MicCaptureBuffers *buffers;
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const bool stopped = s_state.active && s_state.preroll && s_state.session == session &&
+                       (s_state.unclaimed || claimed_too) && prv_stop_locked(&buffers);
+  pbl_mutex_unlock(&s_lock);
+  if (!stopped)
+    return;
+  prv_release(buffers);
+  prv_post(MicCaptureEventStopped, session, MicCaptureStopReasonInterrupted);
 }
