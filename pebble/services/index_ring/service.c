@@ -90,7 +90,7 @@ static void prv_timer_kernel(void *data) {
     return;
   }
   if (s_state == IndexRingStateDown) {
-    PBL_LOG_DBG("Ring hold");
+    PBL_LOG_INFO("Ring hold");
     prv_set_state(IndexRingStateHeld);
     prv_start_timer(CLAIM_MS - HOLD_MS);
   } else {
@@ -109,14 +109,14 @@ static void prv_handle_report(void *data) {
   if (pressed == (s_state != IndexRingStateUp) || (pressed && !index_ring_get_scan_enabled())) {
     return;
   }
-  PBL_LOG_DBG("Ring button %s", pressed ? "down" : "up");
+  PBL_LOG_INFO("Ring button %s", pressed ? "down" : "up");
 
   if (pressed) {
     // Busy if Index is already recording (e.g. from Select): the press then changes nothing.
     const int32_t session = mic_capture_service_preroll_start(&s_index_app_uuid);
     s_preroll = session > 0 ? (uint32_t)session : 0;
     if (session <= 0) {
-      PBL_LOG_DBG("Ring pre-roll not started: %d", (int)-session);
+      PBL_LOG_INFO("Ring pre-roll not started: %d", (int)-session);
     }
     s_launched = !prv_index_app_is_current();
     prv_set_state(IndexRingStateDown);
