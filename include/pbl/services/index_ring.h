@@ -26,3 +26,7 @@ void index_ring_handle_prefs_changed(void);
 
 //! Implemented by the Bluetooth subsystem: start or stop the ring scan.
 void pbl_bt_index01_scan_set(bool enabled);
+
+//! Implemented by the Bluetooth subsystem: scan continuously for the next minute (on), so a
+//! press is heard at once, or go back to the idle scan (off).
+void pbl_bt_index01_boost(bool on);

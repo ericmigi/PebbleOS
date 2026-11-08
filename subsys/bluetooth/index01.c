@@ -26,13 +26,16 @@ static const ble_uuid128_t s_index01_uuid = BLE_UUID128_INIT(
 // Scan tuning: duty cycle = window / interval. See tools/index01_bench/README.md.
 #define INDEX01_SCAN_ITVL_MS     480
 #define INDEX01_SCAN_WIN_MS      60
+// Listen all the time while a ring is held (so a hold isn't cut short) and for a while after
+// Index opens or answers (so a follow-up press is heard). It costs ~2.8 mA over the idle scan.
+#define INDEX01_FAST_ITVL_MS     60
+#define INDEX01_BOOST_MS         60000
 #define INDEX01_SCAN_FILTER_DUPS 0
 #define INDEX01_SCAN_PASSIVE     1
-// A held ring not heard for this long counts as released: its release adverts can all fall
-// between scan windows, or it can rotate its address mid-press, and either would leave the
-// button held for good.
-// ponytail: a hold heard this sparsely ends early; raise it if weak links cut holds short.
-#define INDEX01_STALE_MS         2500
+// A held ring not heard for this long counts as released, in case it rotates its address
+// mid-press. A weak ring can go unheard for seconds while held, so this matches Index's
+// longest recording; the release adverts are caught by the continuous scan.
+#define INDEX01_STALE_MS         (2 * 60 * 1000)
 #define INDEX01_STALE_CHECK_MS   500
 
 typedef struct {
@@ -53,6 +56,11 @@ static uint32_t s_table_gen;
 static volatile uint32_t s_gen;
 static volatile bool s_scan_wanted;
 static volatile bool s_host_up;
+static volatile uint32_t s_boost_until;
+static volatile bool s_boosted;
+static uint32_t s_itvl_ms;
+static struct ble_npl_callout s_speed_timer;
+static bool s_speed_timer_ready;
 
 static Index01Ring *prv_find_ring(const ble_addr_t *addr) {
   for (int i = 0; i < s_num_rings; i++) {
@@ -82,6 +90,17 @@ static bool prv_any_recording(void) {
 }
 
 static int prv_index_scan_event(struct ble_gap_event *event, void *arg);
+static void prv_request_speed(void);
+static void prv_sync_scan(struct ble_npl_event *ev);
+
+static int32_t prv_boost_left(void) {
+  return s_boosted ? (int32_t)(s_boost_until - ble_npl_time_get()) : 0;
+}
+
+static uint32_t prv_wanted_itvl_ms(void) {
+  return (prv_any_recording() || prv_boost_left() > 0) ? INDEX01_FAST_ITVL_MS
+                                                       : INDEX01_SCAN_ITVL_MS;
+}
 
 static struct ble_npl_callout s_stale_timer;
 static bool s_stale_timer_ready;
@@ -97,6 +116,7 @@ static void prv_set_recording(Index01Ring *ring, bool recording) {
     ring->heard = ble_npl_time_get();
     ble_npl_callout_reset(&s_stale_timer, ble_npl_time_ms_to_ticks32(INDEX01_STALE_CHECK_MS));
   }
+  prv_request_speed();
 }
 
 // Host task, every INDEX01_STALE_CHECK_MS while a ring is held.
@@ -106,7 +126,7 @@ static void prv_stale_check(struct ble_npl_event *ev) {
     Index01Ring *ring = &s_rings[i];
     if (ring->recording &&
         now - ring->heard >= ble_npl_time_ms_to_ticks32(INDEX01_STALE_MS)) {
-      PBL_LOG_DBG("Index 01 #%d not heard while held: released", i);
+      PBL_LOG_INFO("Index 01 #%d not heard while held: released", i);
       prv_set_recording(ring, false);
     }
   }
@@ -115,7 +135,7 @@ static void prv_stale_check(struct ble_npl_event *ev) {
   }
 }
 
-static int prv_start_scan(void) {
+static int prv_start_scan(uint32_t itvl_ms) {
   uint8_t own_addr_type;
   int rc = ble_hs_id_infer_auto(0, &own_addr_type);
   if (rc != 0) {
@@ -123,7 +143,7 @@ static int prv_start_scan(void) {
   }
 
   const struct ble_gap_disc_params params = {
-    .itvl = BLE_GAP_SCAN_ITVL_MS(INDEX01_SCAN_ITVL_MS),
+    .itvl = BLE_GAP_SCAN_ITVL_MS(itvl_ms),
     .window = BLE_GAP_SCAN_WIN_MS(INDEX01_SCAN_WIN_MS),
     .filter_duplicates = INDEX01_SCAN_FILTER_DUPS,
     .passive = INDEX01_SCAN_PASSIVE,
@@ -135,8 +155,9 @@ static int prv_index_scan_event(struct ble_gap_event *event, void *arg) {
   if (event->type == BLE_GAP_EVENT_DISC_COMPLETE) {
     // The host ends discovery when it preempts GAP, e.g. to update the
     // resolving list after bonding; resume it.
-    int rc = (s_scan_wanted && s_host_up) ? prv_start_scan() : 0;
-    PBL_LOG_DBG("Index 01 scan ended reason=%d, restart rc=%d", event->disc_complete.reason, rc);
+    PBL_LOG_INFO("Index 01 scan ended reason=%d", event->disc_complete.reason);
+    s_itvl_ms = 0;
+    prv_sync_scan(nullptr);
     return 0;
   }
   if (event->type != BLE_GAP_EVENT_DISC || !s_host_up || !s_scan_wanted) {
@@ -201,38 +222,91 @@ static int prv_index_scan_event(struct ble_gap_event *event, void *arg) {
   }
   bool recording = (f.mfg_data[7] & INDEX01_FLAG_RECORDING) != 0;
   if (recording && ring->recording) {
-    ring->heard = ble_npl_time_get();
+    const ble_npl_time_t now = ble_npl_time_get();
+    if (now - ring->heard >= ble_npl_time_ms_to_ticks32(1000)) {
+      PBL_LOG_INFO("Index 01 #%d heard after %d ms", (int)(ring - s_rings),
+                   (int)ble_npl_time_ticks_to_ms32(now - ring->heard));
+    }
+    ring->heard = now;
   }
   if (recording != ring->recording) {
     prv_set_recording(ring, recording);
-    PBL_LOG_DBG("Index 01 #%d '%s' button %s rssi=%d flags=0x%02x", (int)(ring - s_rings),
+    PBL_LOG_INFO("Index 01 #%d '%s' button %s rssi=%d flags=0x%02x", (int)(ring - s_rings),
                 ring->name, recording ? "DOWN" : "UP", event->disc.rssi, f.mfg_data[7]);
   }
   return 0;
+}
+
+// Host task, the only place discovery starts or stops: brings it in line with what's wanted.
+// s_itvl_ms is the running scan's interval, 0 when stopped.
+static void prv_sync_scan(struct ble_npl_event *ev) {
+  const int32_t boost_left = prv_boost_left();
+  if (boost_left > 0) {
+    ble_npl_callout_reset(&s_speed_timer, (ble_npl_time_t)boost_left);
+  }
+  if (!s_host_up) {
+    return;
+  }
+  const uint32_t want = s_scan_wanted ? prv_wanted_itvl_ms() : 0;
+  if (want == s_itvl_ms) {
+    return;
+  }
+  int rc = 0;
+  if (s_itvl_ms != 0) {
+    // The cancel ends discovery without a DISC_COMPLETE event.
+    rc = ble_gap_disc_cancel();
+    if (rc == 0 || rc == BLE_HS_EALREADY) {
+      s_itvl_ms = 0;
+      rc = 0;
+    }
+  }
+  if (rc == 0 && want != 0) {
+    rc = prv_start_scan(want);
+    if (rc == 0) {
+      s_itvl_ms = want;
+    }
+  }
+  PBL_LOG_INFO("Index 01 scan every %d ms rc=%d", (int)s_itvl_ms, rc);
+  if (rc != 0) {
+    ble_npl_callout_reset(&s_speed_timer, ble_npl_time_ms_to_ticks32(1000));
+  }
+}
+
+// Any task, also scan callbacks: the restart runs on the host task.
+static void prv_request_speed(void) {
+  if (s_speed_timer_ready) {
+    ble_npl_callout_reset(&s_speed_timer, 0);
+  }
+}
+
+void pbl_bt_index01_boost(bool on) {
+  s_boost_until = ble_npl_time_get() + ble_npl_time_ms_to_ticks32(INDEX01_BOOST_MS);
+  s_boosted = on;
+  prv_request_speed();
 }
 
 void pbl_bt_index01_scan_set(bool enabled) {
   if (enabled == s_scan_wanted) {
     return;
   }
-  s_scan_wanted = enabled;
-  if (enabled) {
-    int rc = prv_start_scan();
-    PBL_LOG_INFO("Index 01 scan started rc=%d", rc);
-    return;
+  if (!enabled) {
+    s_gen++;
   }
-  s_gen++;
-  int rc = ble_gap_disc_cancel();
-  PBL_LOG_INFO("Index 01 scan stopped rc=%d", rc);
+  s_scan_wanted = enabled;
+  prv_request_speed();
 }
 
 void pbl_bt_index01_handle_host_synced(void) {
-  s_host_up = true;
-  if (s_scan_wanted || index_ring_get_scan_enabled()) {
-    s_scan_wanted = true;
-    int rc = prv_start_scan();
-    PBL_LOG_INFO("Index 01 scan started rc=%d", rc);
+  if (!s_speed_timer_ready) {
+    ble_npl_callout_init(&s_speed_timer, nimble_port_get_dflt_eventq(), prv_sync_scan, nullptr);
+    s_speed_timer_ready = true;
   }
+  s_host_up = true;
+  s_itvl_ms = 0;
+  if (index_ring_get_scan_enabled()) {
+    s_scan_wanted = true;
+  }
+  prv_sync_scan(nullptr);
 }
 
 // Before the host stops: no restart on its DISC_COMPLETE, no reports from late advertisements.
@@ -243,6 +317,7 @@ void pbl_bt_index01_handle_host_stopping(void) {
 // Once no scan callback can run any more.
 void pbl_bt_index01_handle_host_stopped(void) {
   s_host_up = false;
+  s_itvl_ms = 0;
   s_gen++;
   index_ring_report(false);
 }
