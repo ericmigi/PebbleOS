@@ -10,6 +10,8 @@
 
 #include "index_private.h"
 
+#include <pbl/services/index_ring.h>
+
 #include <string.h>
 
 #include <pbl/kernel/assert.h>
@@ -205,7 +207,7 @@ static void prv_init(void) {
   IndexApp *app = app_zalloc_check(sizeof(*app));
   app_state_set_user_data(app);
   // All bulk state is one block in the volatile heap, freed on exit.
-  app->store = index_bulk_alloc(sizeof(*app->store));
+  app->store = app_malloc(sizeof(*app->store));
   PBL_ASSERTN(app->store);
   memset(app->store, 0, sizeof(*app->store));
 
@@ -223,6 +225,9 @@ static void prv_init(void) {
 
   s_ring_state = index_ring_service_peek();
   index_ring_service_subscribe(prv_ring);
+#ifdef CONFIG_SERVICE_INDEX_RING
+  pbl_bt_index01_boost(true);
+#endif
   if (s_ring_state == IndexRingStateHeld) {
     // Opened by a ring press, already a hold: the pre-roll is running.
     s_ring_state = IndexRingStateDown;
@@ -235,6 +240,9 @@ static void prv_init(void) {
 static void prv_deinit(void) {
   IndexApp *app = index_app();
   index_ring_service_unsubscribe();
+#ifdef CONFIG_SERVICE_INDEX_RING
+  pbl_bt_index01_boost(false);
+#endif
 #ifdef CONFIG_TOUCH
   touch_service_unsubscribe();
 #endif
@@ -242,7 +250,7 @@ static void prv_deinit(void) {
   app_timer_cancel(app->quick_timer);
   index_protocol_deinit(app);
   index_feed_deinit(app);
-  index_bulk_free(app->store);
+  app_free(app->store);
   app->store = nullptr;
 }
 

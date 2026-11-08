@@ -318,7 +318,7 @@ static void prv_save_history(IndexApp *app) {
   const IndexStore *store = app->store;
   int queries[INDEX_HISTORY_TURNS];
   const int turns = index_history_turns(store->items, store->count, queries, INDEX_HISTORY_TURNS);
-  uint8_t *buf = index_bulk_alloc(INDEX_HISTORY_MAX);
+  uint8_t *buf = app_malloc(INDEX_HISTORY_MAX);
   if (!buf) {
     return;
   }
@@ -340,7 +340,7 @@ static void prv_save_history(IndexApp *app) {
       app->history_crc = crc;
     }
   }
-  index_bulk_free(buf);
+  app_free(buf);
 }
 
 static void prv_load_history(IndexApp *app) {
@@ -349,7 +349,7 @@ static void prv_load_history(IndexApp *app) {
   if (len < 2 || len > INDEX_HISTORY_MAX) {
     return;
   }
-  uint8_t *buf = index_bulk_alloc(len);
+  uint8_t *buf = app_malloc(len);
   if (!buf) {
     return;
   }
@@ -368,7 +368,7 @@ static void prv_load_history(IndexApp *app) {
     }
     app->history_crc = crc;
   }
-  index_bulk_free(buf);
+  app_free(buf);
 }
 
 // A turn: listen, lift, think, land the result under the question, regrow the mic

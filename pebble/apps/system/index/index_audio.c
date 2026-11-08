@@ -9,6 +9,14 @@
 
 #include <applib/mic_capture.h>
 
+static uint8_t *prv_spool_take(void) {
+  return app_malloc(INDEX_SPOOL_SIZE);
+}
+
+static void prv_spool_give(uint8_t *spool) {
+  app_free(spool);
+}
+
 static void prv_data(const int16_t *samples, size_t count, void *context) {
   IndexApp *app = context;
   if (!app->recording || !app->spool) {
@@ -34,7 +42,7 @@ static void prv_stopped(MicCaptureStopReason reason, void *context) {
 
 int index_audio_start(IndexApp *app) {
   if (!app->spool) {
-    app->spool = index_bulk_alloc(INDEX_SPOOL_SIZE);
+    app->spool = prv_spool_take();
     if (!app->spool) {
       return MicCaptureStartErrNoMemory;
     }
@@ -53,7 +61,7 @@ void index_audio_stop(IndexApp *app) {
 void index_audio_free(IndexApp *app) {
   mic_capture_stop();
   if (app->spool) {
-    index_bulk_free(app->spool);
+    prv_spool_give(app->spool);
     app->spool = nullptr;
   }
   app->spool_len = 0;

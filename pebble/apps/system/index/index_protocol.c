@@ -16,6 +16,7 @@
 #include <applib/app_light.h>
 #include <applib/app_message/app_message.h>
 #include <applib/mic_capture.h>
+#include <pbl/services/index_ring.h>
 
 // The Index watchapp's AppMessage protocol, shared with CoreApp's IndexWatchCompanion.
 #define KEY_CMD  10000
@@ -440,6 +441,9 @@ static int32_t prv_tuple_int(const Tuple *t) {
 
 static void prv_received(DictionaryIterator *iter, void *context) {
   IndexApp *app = context;
+  if (!app->ready) {
+    PBL_LOG_INFO("Phone ready");
+  }
   app->ready = true;
   prv_cancel(&app->ready_timer);
   const Tuple *cmd_tuple = dict_find(iter, KEY_CMD);
@@ -501,6 +505,9 @@ static void prv_received(DictionaryIterator *iter, void *context) {
     case CMD_ANSWER:
       prv_end_request(app);
       app_light_enable_interaction();
+#ifdef CONFIG_SERVICE_INDEX_RING
+      pbl_bt_index01_boost(true);
+#endif
       prv_card_item(text, len, &store->answer, app->confirm, sizeof(app->confirm),
                     &app->confirm_rid);
       index_feed_answered(app);
@@ -508,6 +515,9 @@ static void prv_received(DictionaryIterator *iter, void *context) {
     case CMD_ERROR:
       prv_end_request(app);
       app_light_enable_interaction();
+#ifdef CONFIG_SERVICE_INDEX_RING
+      pbl_bt_index01_boost(true);
+#endif
       index_feed_failed(app, text);
       break;
     default:
@@ -528,7 +538,7 @@ static void prv_sent(DictionaryIterator *iter, void *context) {
 }
 
 static void prv_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
-  PBL_LOG_DBG("Outbox failed: %d", (int)reason);
+  PBL_LOG_WRN("Outbox failed: %d", (int)reason);
   prv_sent(iter, context);
 }
 
