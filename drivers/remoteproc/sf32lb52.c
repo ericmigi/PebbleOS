@@ -10,10 +10,12 @@
 #include <pbl/devicetree.h>
 #include <pbl/drivers/remoteproc/sf32lb52.h>
 #include <pbl/kernel/delay.h>
+#include <pbl/kernel/mmio.h>
 #include <pbl/util/bits.h>
 #include <pbl/util/misc.h>
 #include <pbl/util/size.h>
 
+#include <hardware/sf32lb52_patch.h>
 #include <lpsys.h>
 #include <revid.h>
 
@@ -45,6 +47,13 @@
 #define CONFIG_A4_BT_KE_BUF     128U
 #define CONFIG_A4_BT_CONFIG     172U
 #define CONFIG_A4_HCPU_TX_QUEUE 200U
+#ifdef CONFIG_REMOTEPROC_SF32LB52_SCAN_CH37
+// llm_scan_start() in the rev7 LCPU ROM: "movw r2, #0x8027" sets the scan's hop control to
+// hopping from channel 39. Replaced with "movw r2, #0x0025": no hopping, channel 37.
+#define SCAN_HOPCNTL_ADDR  0x000480A8UL
+#define SCAN_HOPCNTL_CH37  0x0225F240UL
+#endif
+
 
 #define LXT32_HZ 32768U
 
@@ -156,6 +165,24 @@ static int prv_load_clocks(const struct pbl_rproc_sf32lb52 *lcpu) {
   return ret;
 }
 
+#ifdef CONFIG_REMOTEPROC_SF32LB52_SCAN_CH37
+static void prv_patch_scan_ch37(const struct pbl_rproc_sf32lb52 *lcpu) {
+  const uintptr_t base = lcpu->patch_base;
+  const uint32_t used = pbl_readl(base + SF32LB52_PATCH_CER_OFFSET);
+  const int ch = 32 - __builtin_clz(used);
+
+  if (ch >= (int)SF32LB52_PATCH_NUM_CHANNELS) {
+    return;
+  }
+
+  pbl_writel(SCAN_HOPCNTL_ADDR & PATCH_CH_ADDR_MASK, base + SF32LB52_PATCH_CH_OFFSET(ch));
+  pbl_writel(PBL_BIT(ch), base + SF32LB52_PATCH_CSR_OFFSET);
+  pbl_writel(SCAN_HOPCNTL_CH37, base + SF32LB52_PATCH_CDR_OFFSET);
+  pbl_writel(0U, base + SF32LB52_PATCH_CSR_OFFSET);
+  pbl_writel(used | PBL_BIT(ch), base + SF32LB52_PATCH_CER_OFFSET);
+}
+#endif
+
 static int prv_start(const struct pbl_rproc *rproc) {
   const struct pbl_rproc_sf32lb52 *lcpu = prv_lcpu(rproc);
   const uint32_t *vectors = (const uint32_t *)(lcpu->sram.base + LCPU_CODE_OFFSET);
@@ -191,6 +218,9 @@ static int prv_start(const struct pbl_rproc *rproc) {
 
   memset((void *)(lcpu->sram.base + LCPU_CODE_OFFSET), 0, LCPU_CODE_SIZE);
   pbl_rproc_sf32lb52__patch_install(lcpu);
+#ifdef CONFIG_REMOTEPROC_SF32LB52_SCAN_CH37
+  prv_patch_scan_ch37(lcpu);
+#endif
   tx_pwr = pbl_rproc_sf32lb52__rf_cal(&rf);
   memcpy(config + CONFIG_BT_TX_PWR, &tx_pwr, sizeof(tx_pwr));
   // calibration leaves data in the exchange memory

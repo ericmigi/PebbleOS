@@ -19,6 +19,14 @@ config REMOTEPROC_SF32LB52
       The SF32LB52 low-power CPU, running the Bluetooth controller from
       ROM: configuration, ROM patches and radio calibration on boot.
 
+config REMOTEPROC_SF32LB52_SCAN_CH37
+    bool "Scan on advertising channel 37 only"
+    depends on REMOTEPROC_SF32LB52
+    help
+      Patches the LCPU ROM so scanning stays on channel 37 instead of
+      rotating through 37, 38 and 39. Advertising and connections are
+      unchanged. For rings that advertise on channel 37 only.
+
 config REMOTEPROC_SHELL
     bool "Remote processor shell commands"
     default DRIVER_SHELL
