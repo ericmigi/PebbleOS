@@ -47,14 +47,6 @@
 #define WAVE_HALF     (INDEX_WAVE_BARS / 2)
 #define WAVE_LEFT     (DIVIDER_LEFT + ((DIVIDER_DOTS - INDEX_WAVE_BARS) / 2) * DIVIDER_PITCH)
 #define REVEAL_MARGIN 9
-// The X left of the pill drops the recording; the pill gives up its room, and the bars there.
-#define X_RADIUS 14
-#define X_SPACE  (2 * X_RADIUS + 8)
-#define X_CENTER (DIVIDER_LEFT + X_RADIUS)
-#define X_ARM    5
-#define TAP_SLOP 8
-#define FIRST_BAR \
-  ((X_SPACE + REVEAL_MARGIN - (WAVE_LEFT - DIVIDER_LEFT) + DIVIDER_PITCH - 1) / DIVIDER_PITCH)
 
 // Entries: replies at the left with a tail, questions at the right with theirs.
 #define MARGIN       12

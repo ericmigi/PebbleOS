@@ -45,7 +45,6 @@ typedef enum {
 typedef enum {
   IndexScrollEase,  //!< a ScrollLayer's animated offset
   IndexScrollMoook, //!< Up / Down: card icons stretch along
-  IndexScrollFling, //!< a drag let go fast
 } IndexScrollKind;
 
 //! Bulk state, on the app heap.
@@ -97,18 +96,14 @@ typedef struct {
   int32_t step_progress; //!< its linear progress
   AppTimer *bar_timer;
   bool bar_visible;
-  IndexTouchSample trail[INDEX_FLING_SAMPLES];
-  int trail_count;
 
   // The turn. Every animation runs off one frame timer, stopped when none is left.
   IndexPhase phase;
   uint64_t phase_start_ms;
   AppTimer *frame_timer;
   // Listening
-  bool listen_recording; //!< the mic records: the X shows once the pill is open
-  bool cancellable;      //!< the X shows
+  bool listen_recording; //!< the mic records
   bool open_done;
-  int16_t pill_inset; //!< the pill leaves room for the X, from the start of a recording
   int8_t wave_half;   //!< bars revealed either side of the middle, -1 none
   uint8_t levels[INDEX_WAVE_BARS];
   // Lift
@@ -210,10 +205,9 @@ void index_feed_relayout(IndexApp *app);
 void index_feed_scroll_to(IndexApp *app, int16_t offset, bool animated);
 //! Up / Down to the next stop; false at the end of the page.
 bool index_feed_step(IndexApp *app, bool down);
-void index_feed_scroll_by_drag(IndexApp *app, int16_t offset);
 void index_feed_show_notice(IndexApp *app, const char *text);
 void index_feed_refresh_time(IndexApp *app);
-//! Opens the dock's pill; `recording` shows the X.
+//! Opens the dock's pill; `recording` when the mic records.
 void index_feed_listen(IndexApp *app, bool recording);
 void index_feed_push_level(IndexApp *app, uint8_t level);
 void index_feed_recording_stopped(IndexApp *app);
@@ -228,20 +222,13 @@ void index_feed_failed(IndexApp *app, const char *message);
 //! Replaces the page with the staged feed.
 void index_feed_set_turns(IndexApp *app, bool latest);
 bool index_feed_busy(IndexApp *app);
-//! A drag let go: the page coasts on.
-void index_feed_fling(IndexApp *app, uint32_t release_ms);
-//! The finger's position for a fling.
-void index_feed_track(IndexApp *app, int16_t y, uint32_t ms);
 void index_feed_stop_scroll(IndexApp *app);
-//! Hit tests, in screen coordinates.
-bool index_feed_hit_dock(IndexApp *app, GPoint point);
-bool index_feed_hit_cancel(IndexApp *app, GPoint point);
 
 // index_dock.c
 void index_dock_init(IndexApp *app);
 void index_dock_deinit(IndexApp *app);
 //! The pill `open` (0..1024+) of the way from the mic's bubble to the divider: left, width, radius.
-void index_dock_pill(int32_t open, int16_t inset, int16_t out[3]);
+void index_dock_pill(int32_t open, int16_t out[3]);
 //! The dock: the divider and on it the pill, the cube, or the mic in its bubble.
 void index_dock_draw(IndexApp *app, GContext *ctx);
 //! What rises over the page: the lift's bubble and the flying icon.

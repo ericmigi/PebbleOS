@@ -218,14 +218,10 @@ static void prv_scroll(IndexApp *app, int16_t offset, IndexScrollKind kind, uint
   animation_set_implementation(animation, &s_scroll_impl);
   animation_set_handlers(animation, (AnimationHandlers){.stopped = prv_scroll_stopped}, app);
   animation_set_duration(animation, duration_ms);
-  if (kind == IndexScrollFling) {
-    animation_set_custom_curve(animation, index_ease_out_cubic);
-  } else {
-    // A ScrollLayer eases out when it interrupts another scroll.
-    animation_set_curve(animation, kind == IndexScrollMoook ? AnimationCurveLinear
-                                   : running                ? AnimationCurveEaseOut
-                                                            : AnimationCurveEaseInOut);
-  }
+  // A ScrollLayer eases out when it interrupts another scroll.
+  animation_set_curve(animation, kind == IndexScrollMoook ? AnimationCurveLinear
+                                 : running                ? AnimationCurveEaseOut
+                                                          : AnimationCurveEaseInOut);
   app->scroll = animation;
   animation_schedule(animation);
 }
@@ -249,34 +245,8 @@ bool index_feed_step(IndexApp *app, bool down) {
   return true;
 }
 
-void index_feed_scroll_by_drag(IndexApp *app, int16_t offset) {
-  if (!app->bar_visible) {
-    prv_show_bar(app);
-  }
-  prv_scroll(app, offset, IndexScrollEase, 0);
-}
-
 void index_feed_stop_scroll(IndexApp *app) {
-  app->trail_count = 0;
   prv_scroll(app, app->offset, IndexScrollEase, 0);
-}
-
-void index_feed_track(IndexApp *app, int16_t y, uint32_t ms) {
-  if (app->trail_count == INDEX_FLING_SAMPLES) {
-    memmove(app->trail, app->trail + 1, (INDEX_FLING_SAMPLES - 1) * sizeof(app->trail[0]));
-    app->trail_count--;
-  }
-  app->trail[app->trail_count++] = (IndexTouchSample){.y = y, .ms = ms};
-}
-
-void index_feed_fling(IndexApp *app, uint32_t release_ms) {
-  int16_t distance;
-  uint32_t duration;
-  if (index_fling(app->trail, app->trail_count, release_ms, app->offset, prv_max_offset(app),
-                  &distance, &duration)) {
-    prv_scroll(app, app->offset + distance, IndexScrollFling, duration);
-  }
-  app->trail_count = 0;
 }
 
 // Notices and the clock
@@ -388,7 +358,6 @@ static void prv_run_frames(IndexApp *app) {
 
 static void prv_set_idle(IndexApp *app) {
   app->phase = IndexPhaseIdle;
-  app->cancellable = false;
   app->unfold_image = nullptr;
   app->landing_item = -1;
   if (app->cube_frame) {
@@ -452,9 +421,7 @@ void index_feed_listen(IndexApp *app, bool recording) {
   app->phase = IndexPhaseListening;
   app->phase_start_ms = prv_now();
   app->listen_recording = recording;
-  app->cancellable = false;
   app->open_done = false;
-  app->pill_inset = recording ? X_SPACE : 0;
   app->wave_half = -1;
   memset(app->levels, 0, sizeof(app->levels));
   index_feed_scroll_to(app, prv_max_offset(app), true);
@@ -468,7 +435,6 @@ void index_feed_push_level(IndexApp *app, uint8_t level) {
 }
 
 void index_feed_recording_stopped(IndexApp *app) {
-  app->cancellable = false;
   prv_dirty(app);
 }
 
@@ -508,7 +474,7 @@ void index_feed_heard(IndexApp *app, const char *question) {
 
   const uint32_t elapsed = prv_now() - app->phase_start_ms;
   int16_t pill[3];
-  index_dock_pill(app->open_done ? 1024 : index_open_q10(elapsed), app->pill_inset, pill);
+  index_dock_pill(app->open_done ? 1024 : index_open_q10(elapsed), pill);
   const int16_t end = prv_max_offset(app);
   const int16_t top = item->y - end;
   app->lift = (IndexLift){
@@ -529,7 +495,6 @@ void index_feed_heard(IndexApp *app, const char *question) {
   app->lift_scroll_from = app->offset;
   app->lift_scroll_to = end;
   app->store->answer_ready = false;
-  app->cancellable = false;
   app->phase = IndexPhaseLifting;
   app->phase_start_ms = prv_now();
   prv_run_frames(app);
@@ -655,13 +620,11 @@ static void prv_listening_tick(IndexApp *app, uint64_t now) {
   if (elapsed >= INDEX_OPEN_MS) {
     app->open_done = true;
     app->wave_half = WAVE_HALF;
-    // The X shows while the mic records, once the pill has opened.
-    app->cancellable = app->listen_recording && app->recording;
     return;
   }
   // Each bar comes in once the ripple reaches it and the pill's edge is past it.
   int16_t pill[3];
-  index_dock_pill(index_open_q10(elapsed), app->pill_inset, pill);
+  index_dock_pill(index_open_q10(elapsed), pill);
   const int16_t inside = pill[1] / 2 - REVEAL_MARGIN;
   for (int bar = app->wave_half + 1; bar <= WAVE_HALF; bar++) {
     if (elapsed < (uint32_t)(INDEX_RIPPLE_DELAY + bar * INDEX_RIPPLE_STAGGER) ||
@@ -928,19 +891,6 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
     prv_text(app, ctx, app->notice, GColorBlack, rect.origin.x + 8,
              rect.origin.y + 1 + INDEX_BUBBLE_TEXT_GAP - app->metrics.text_top, width);
   }
-}
-
-// Hit tests
-////////////////////////////////////////////////////////////////////////////////
-
-bool index_feed_hit_dock(IndexApp *app, GPoint p) {
-  return p.y >= BAR_TOP || (p.y >= BUBBLE_Y - BUBBLE_RADIUS && p.x >= DOCK_X - BUBBLE_RADIUS &&
-                            p.x < DOCK_X + BUBBLE_RADIUS);
-}
-
-bool index_feed_hit_cancel(IndexApp *app, GPoint p) {
-  return app->cancellable && ABS(p.x - X_CENTER) <= X_RADIUS + TAP_SLOP &&
-         ABS(p.y - (BUBBLE_Y - RAISE)) <= X_RADIUS + TAP_SLOP;
 }
 
 // Setup

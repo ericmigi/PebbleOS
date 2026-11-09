@@ -76,11 +76,11 @@ static void prv_draw_unfold(IndexApp *app, GContext *ctx) {
 // The pill and the waveform
 ////////////////////////////////////////////////////////////////////////////////
 
-void index_dock_pill(int32_t open, int16_t inset, int16_t out[3]) {
+void index_dock_pill(int32_t open, int16_t out[3]) {
   const int16_t left = DOCK_X - BUBBLE_RADIUS;
   const int16_t size = 2 * BUBBLE_RADIUS;
-  out[0] = left - (left - DIVIDER_LEFT - inset) * open / 1024;
-  out[1] = size + (DIVIDER_WIDTH - inset - size) * open / 1024;
+  out[0] = left - (left - DIVIDER_LEFT) * open / 1024;
+  out[1] = size + (DIVIDER_WIDTH - size) * open / 1024;
   out[2] = BUBBLE_RADIUS - (BUBBLE_RADIUS - PILL_RADIUS) * open / 1024;
 }
 
@@ -97,9 +97,8 @@ static void prv_draw_divider(GContext *ctx) {
 //! Bars from the middle out to `half` either side, on rows `top` and `top + 1`, growing up and
 //! down; `elapsed` >= 0 adds the opening ripple.
 static void prv_draw_bars(IndexApp *app, GContext *ctx, int16_t top, int half, int32_t elapsed) {
-  const int first = app->listen_recording ? FIRST_BAR : 0;
   graphics_context_set_fill_color(ctx, GColorWhite);
-  for (int i = MAX(first, WAVE_HALF - half); i <= WAVE_HALF + half; i++) {
+  for (int i = WAVE_HALF - half; i <= WAVE_HALF + half; i++) {
     const int16_t bump = elapsed >= 0 ? index_ripple_bump(ABS(i - WAVE_HALF), elapsed) : 0;
     const int16_t reach = MIN(BAR_REACH, BAR_REACH * app->levels[i] / 255 + bump);
     graphics_fill_rect(
@@ -111,7 +110,7 @@ static void prv_draw_listening(IndexApp *app, GContext *ctx) {
   const uint32_t elapsed = prv_elapsed(app->phase_start_ms);
   const int32_t open = app->open_done ? 1024 : index_open_q10(elapsed);
   int16_t pill[3];
-  index_dock_pill(open, app->pill_inset, pill);
+  index_dock_pill(open, pill);
   const int16_t y = BUBBLE_Y - RAISE;
   if (open < 1024) {
     prv_draw_divider(ctx);
@@ -119,17 +118,6 @@ static void prv_draw_listening(IndexApp *app, GContext *ctx) {
   graphics_context_set_fill_color(ctx, GColorVividCerulean);
   graphics_fill_round_rect(ctx, &GRect(pill[0], y - BUBBLE_RADIUS, pill[1], 2 * BUBBLE_RADIUS),
                            pill[2], GCornersAll);
-  if (app->cancellable) {
-    graphics_context_set_fill_color(ctx, GColorDarkGray);
-    graphics_fill_circle(ctx, GPoint(X_CENTER, y), X_RADIUS);
-    graphics_context_set_stroke_color(ctx, GColorWhite);
-    graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_line(ctx, GPoint(X_CENTER - X_ARM, y - X_ARM),
-                       GPoint(X_CENTER + X_ARM, y + X_ARM));
-    graphics_draw_line(ctx, GPoint(X_CENTER - X_ARM, y + X_ARM),
-                       GPoint(X_CENTER + X_ARM, y - X_ARM));
-    graphics_context_set_stroke_width(ctx, 1);
-  }
   if (app->wave_half >= 0) {
     prv_draw_bars(app, ctx, BAR_TOP - RAISE, app->wave_half,
                   app->open_done ? -1 : (int32_t)elapsed);

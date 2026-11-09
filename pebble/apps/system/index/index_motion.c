@@ -52,50 +52,6 @@ int32_t index_moook(int32_t progress, int32_t from, int32_t to) {
   return to + direction * s_moook_out[frame - 3 - MOOOK_MID];
 }
 
-int32_t index_ease_out_cubic(int32_t progress) {
-  const int64_t rest = NMAX - progress;
-  return NMAX - (int32_t)(rest * rest * rest / ((int64_t)NMAX * NMAX));
-}
-
-// Fling
-////////////////////////////////////////////////////////////////////////////////
-
-#define VELOCITY_MS  100
-#define FLING_MIN    250
-#define FLING_MAX    3600
-#define FLING_TAU_MS 240
-
-bool index_fling(const IndexTouchSample *trail, int count, uint32_t release_ms, int16_t from,
-                 int16_t max, int16_t *distance, uint32_t *duration_ms) {
-  if (count <= 0) {
-    return false;
-  }
-  const IndexTouchSample *last = &trail[count - 1];
-  const IndexTouchSample *first = last;
-  for (int i = 0; i < count; i++) {
-    if (last->ms - trail[i].ms <= VELOCITY_MS) {
-      first = &trail[i];
-      break;
-    }
-  }
-  if (release_ms - last->ms > VELOCITY_MS || last->ms == first->ms) {
-    return false;
-  }
-  const int32_t speed = (first->y - last->y) * 1000 / (int32_t)(last->ms - first->ms);
-  if (ABS(speed) < FLING_MIN) {
-    return false;
-  }
-  const int32_t velocity = CLIP(speed, -FLING_MAX, FLING_MAX);
-  const int32_t d = CLIP(from + velocity * FLING_TAU_MS / 1000, 0, max) - from;
-  if (ABS(d) < 3) {
-    return false;
-  }
-  *distance = d;
-  // Launched at the finger's speed: the curve starts at slope 3.
-  *duration_ms = CLIP(3000 * ABS(d) / ABS(velocity), 100, 3 * FLING_TAU_MS);
-  return true;
-}
-
 // Lift
 ////////////////////////////////////////////////////////////////////////////////
 

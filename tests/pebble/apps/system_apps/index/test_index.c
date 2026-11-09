@@ -383,46 +383,6 @@ void test_index__moook(void) {
   cl_assert(mid > 120 && mid < 204);
 }
 
-void test_index__ease_out_cubic(void) {
-  cl_assert_equal_i(index_ease_out_cubic(0), 0);
-  cl_assert_equal_i(index_ease_out_cubic(NMAX), NMAX);
-  cl_assert_equal_i(index_ease_out_cubic(NMAX / 2), NMAX - NMAX / 8 - 1);
-}
-
-void test_index__fling(void) {
-  int16_t d;
-  uint32_t ms;
-  // A fast upward flick: the page coasts forward (the offset grows).
-  const IndexTouchSample up[] = {{200, 1000}, {150, 1030}, {100, 1060}};
-  cl_assert(index_fling(up, 3, 1070, 100, 1000, &d, &ms));
-  // 100 px in 60 ms is 1666 px/s: 400 px ahead in 240 ms.
-  cl_assert_equal_i(d, 1666 * 240 / 1000);
-  cl_assert_equal_i(ms, 3000 * d / 1666);
-  // Downward, clamped at the top.
-  const IndexTouchSample down[] = {{100, 1000}, {150, 1030}, {200, 1060}};
-  cl_assert(index_fling(down, 3, 1070, 50, 1000, &d, &ms));
-  cl_assert_equal_i(d, -50);
-  cl_assert_equal_i(ms, 100);
-  // Faster than the maximum: 3600 px/s.
-  const IndexTouchSample fast[] = {{500, 1000}, {0, 1050}};
-  cl_assert(index_fling(fast, 2, 1050, 0, 5000, &d, &ms));
-  cl_assert_equal_i(d, 3600 * 240 / 1000);
-  // A long, gentle drag: the duration tops out at 720 ms.
-  const IndexTouchSample gentle[] = {{100, 1000}, {70, 1100}};
-  cl_assert(index_fling(gentle, 2, 1100, 0, 5000, &d, &ms));
-  cl_assert_equal_i(d, 300 * 240 / 1000);
-  cl_assert_equal_i(ms, 720);
-  // No fling: too slow, held still before letting go, one sample, or at the end already.
-  const IndexTouchSample slow[] = {{100, 1000}, {95, 1050}};
-  cl_assert(!index_fling(slow, 2, 1050, 0, 1000, &d, &ms));
-  cl_assert(!index_fling(up, 3, 1200, 100, 1000, &d, &ms));
-  cl_assert(!index_fling(up, 1, 1070, 100, 1000, &d, &ms));
-  cl_assert(!index_fling(up, 3, 1070, 1000, 1000, &d, &ms));
-  // Only the last 100 ms count: an old fast stretch doesn't.
-  const IndexTouchSample stale[] = {{900, 800}, {101, 1000}, {100, 1060}};
-  cl_assert(!index_fling(stale, 3, 1060, 100, 1000, &d, &ms));
-}
-
 void test_index__lift(void) {
   const IndexLift lift = {
     .x = 50,

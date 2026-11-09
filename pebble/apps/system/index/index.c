@@ -24,7 +24,6 @@
 #include <applib/app_malloc.h>
 #include <applib/index_ring_service.h>
 #include <applib/tick_timer_service.h>
-#include <applib/touch_service.h>
 #include <applib/ui/app_window_stack.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
@@ -35,11 +34,6 @@
 #define QUICK_LAUNCH_DELAY_MS     300
 // A ring click this soon before a hold makes it the double click & hold.
 #define RING_CLICK_GAP_MS 1500
-// Touch, as the system's recognizers: a swipe right is Back.
-#define SWIPE_MIN_PX 30
-#define SWIPE_MS     300
-#define TAP_SLOP_PX  8
-#define DRAG_MIN_PX  3
 
 IndexApp *index_app(void) {
   return app_state_get_user_data();
@@ -73,86 +67,23 @@ static void prv_down(ClickRecognizerRef recognizer, void *context) {
   prv_scroll(context, true);
 }
 
+//! Back drops a recording and keeps Index open; otherwise it exits.
+static void prv_back(ClickRecognizerRef recognizer, void *context) {
+  IndexApp *app = context;
+  if (app->recording) {
+    index_protocol_cancel_recording(app);
+  } else {
+    app_window_stack_pop_all(true);
+  }
+}
+
 static void prv_click_config(void *context) {
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_back);
   window_single_click_subscribe(BUTTON_ID_SELECT, prv_select);
   window_multi_click_subscribe(BUTTON_ID_SELECT, 2, 2, 0, true, prv_select_double);
   window_single_repeating_click_subscribe(BUTTON_ID_UP, SCROLL_REPEAT_MS, prv_up);
   window_single_repeating_click_subscribe(BUTTON_ID_DOWN, SCROLL_REPEAT_MS, prv_down);
 }
-
-// Touch
-////////////////////////////////////////////////////////////////////////////////
-
-#ifdef CONFIG_TOUCH
-typedef struct {
-  bool down;
-  bool dragging;
-  GPoint start;
-  GPoint last;
-  uint64_t start_ms;
-  int16_t start_offset;
-} TouchState;
-
-static TouchState s_touch;
-
-static void prv_touch(const TouchEvent *event, void *context) {
-  IndexApp *app = context;
-  TouchState *t = &s_touch;
-  const GPoint point = GPoint(event->x, event->y);
-  if (event->type == TouchEvent_Touchdown) {
-    if (!index_feed_busy(app)) {
-      index_feed_stop_scroll(app);
-    }
-    *t = (TouchState){
-      .down = true,
-      .start = point,
-      .last = point,
-      .start_ms = pbl_uptime_ms(),
-      .start_offset = app->offset,
-    };
-    return;
-  }
-  if (!t->down) {
-    return;
-  }
-  const int16_t dx = point.x - t->start.x;
-  const int16_t dy = point.y - t->start.y;
-  if (event->type == TouchEvent_PositionUpdate) {
-    t->last = point;
-    index_feed_track(app, point.y, pbl_uptime_ms());
-    // Mostly sideways is a swipe, not a drag.
-    if (!index_feed_busy(app) && (t->dragging || (ABS(dy) > DRAG_MIN_PX && ABS(dy) >= ABS(dx)))) {
-      t->dragging = true;
-      index_feed_scroll_by_drag(app, t->start_offset - dy);
-    }
-    return;
-  }
-  // Liftoff
-  t->down = false;
-  if (dx >= SWIPE_MIN_PX && 2 * ABS(dy) < dx && pbl_uptime_ms() - t->start_ms <= SWIPE_MS) {
-    app_window_stack_pop_all(true);
-    return;
-  }
-  if (t->dragging) {
-    index_feed_fling(app, pbl_uptime_ms());
-    return;
-  }
-  const bool tap = ABS(dx) <= TAP_SLOP_PX && ABS(dy) <= TAP_SLOP_PX;
-  if (!tap) {
-    return;
-  }
-  if (app->phase == IndexPhaseListening) {
-    // While recording, the X drops it; a tap anywhere else ends it.
-    if (index_feed_hit_cancel(app, t->start)) {
-      index_protocol_cancel_recording(app);
-    } else {
-      index_protocol_record(app, nullptr);
-    }
-  } else if (!index_feed_busy(app) && index_feed_hit_dock(app, t->start)) {
-    index_protocol_record(app, nullptr);
-  }
-}
-#endif
 
 // Ring
 ////////////////////////////////////////////////////////////////////////////////
@@ -218,10 +149,6 @@ static void prv_init(void) {
   app_window_stack_push(&app->window, true);
   tick_timer_service_subscribe(MINUTE_UNIT, prv_tick);
 
-#ifdef CONFIG_TOUCH
-  app_touch_navigation_enable(false);
-  touch_service_subscribe(prv_touch, app);
-#endif
 
   s_ring_state = index_ring_service_peek();
   index_ring_service_subscribe(prv_ring);
@@ -242,9 +169,6 @@ static void prv_deinit(void) {
   index_ring_service_unsubscribe();
 #ifdef CONFIG_SERVICE_INDEX_RING
   pbl_bt_index01_boost(false);
-#endif
-#ifdef CONFIG_TOUCH
-  touch_service_unsubscribe();
 #endif
   tick_timer_service_unsubscribe();
   app_timer_cancel(app->quick_timer);

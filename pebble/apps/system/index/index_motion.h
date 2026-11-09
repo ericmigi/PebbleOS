@@ -13,23 +13,6 @@
 #define INDEX_MOOOK_MS 330
 int32_t index_moook(int32_t progress, int32_t from, int32_t to);
 
-//! A touch fling's coast: 1 - (1 - t)^3.
-int32_t index_ease_out_cubic(int32_t progress);
-
-//! A finger sample.
-typedef struct {
-  int16_t y;
-  uint32_t ms;
-} IndexTouchSample;
-
-#define INDEX_FLING_SAMPLES 3
-
-//! The coast after a drag let go at `release_ms`, from the finger's speed over its last 100 ms
-//! (the system's ScrollLayer constants). `from` is the page offset, `max` its largest.
-//! @return false when there is no fling
-bool index_fling(const IndexTouchSample *trail, int count, uint32_t release_ms, int16_t from,
-                 int16_t max, int16_t *distance, uint32_t *duration_ms);
-
 //! The lift: the dock's pill becomes the question's bubble. Top edge leads, bottom follows 1/6
 //! behind; the waveform is gone 2/5 of the way up.
 typedef struct {
