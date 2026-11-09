@@ -24,6 +24,7 @@ import sys
 import time
 
 import numpy as np
+from bumble import hci
 from bumble.core import AdvertisingData
 from bumble.device import Device
 from bumble.hci import Address, OwnAddressType
@@ -52,11 +53,6 @@ def adv_data(flags):
             ]
         )
     )
-
-
-SCAN_RSP = bytes(
-    AdvertisingData([(AdvertisingData.COMPLETE_LOCAL_NAME, b"Pebble Index 071")])
-)
 
 
 def phone_connected_since(t_wall):
@@ -120,33 +116,104 @@ def trace_origin(start_call, stop_call, duration_s):
     return (lo + hi) / 2, (hi - lo) / 2
 
 
+async def run_burst_presses(port, args, rng):
+    """Presses from the burst-ring dongle (ring-burst firmware): 'd'/'u' each send one 486 ms
+    channel-37 burst, like the patched ring ROM."""
+    events = []
+    for _ in range(args.presses):
+        await asyncio.sleep(rng.uniform(args.gap_min_s, args.gap_max_s))
+        t_down = time.monotonic()
+        port.write(b"d")
+        await asyncio.sleep(args.press_s)
+        t_up = time.monotonic()
+        port.write(b"u")
+        await asyncio.sleep(args.release_s)
+        events.append((t_down, t_up))
+    await asyncio.sleep(2)
+    return events
+
+
+async def start_advertising(ring, flags, args):
+    """Legacy ADV_IND on --chmap's channels (bit 0 = 37), so a single-channel ring can be faked."""
+    await ring.send_command(
+        hci.HCI_LE_Set_Random_Address_Command(random_address=Address(RING_ADDR))
+    )
+    await ring.send_command(
+        hci.HCI_LE_Set_Advertising_Parameters_Command(
+            advertising_interval_min=round(args.adv_ms / 0.625),
+            advertising_interval_max=round(args.adv_ms / 0.625),
+            advertising_type=0,
+            own_address_type=OwnAddressType.RANDOM,
+            peer_address_type=0,
+            peer_address=Address.ANY,
+            advertising_channel_map=args.chmap,
+            advertising_filter_policy=0,
+        )
+    )
+    await ring.send_command(
+        hci.HCI_LE_Set_Advertising_Data_Command(advertising_data=adv_data(flags))
+    )
+    await ring.send_command(
+        hci.HCI_LE_Set_Advertising_Enable_Command(advertising_enable=1)
+    )
+
+
+async def stop_advertising(ring):
+    await ring.send_command(
+        hci.HCI_LE_Set_Advertising_Enable_Command(advertising_enable=0)
+    )
+
+
 async def run_presses(ring, args, rng):
     events = []
     for _ in range(args.presses):
         await asyncio.sleep(rng.uniform(args.gap_min_s, args.gap_max_s))
         t_down = time.monotonic()
-        await ring.start_advertising(
-            own_address_type=OwnAddressType.RANDOM,
-            advertising_data=adv_data(RECORDING),
-            scan_response_data=SCAN_RSP,
-            advertising_interval_min=args.adv_ms,
-            advertising_interval_max=args.adv_ms,
-        )
+        await start_advertising(ring, RECORDING, args)
         await asyncio.sleep(args.press_s)
-        await ring.stop_advertising()
+        await stop_advertising(ring)
         t_up = time.monotonic()
-        await ring.start_advertising(
-            own_address_type=OwnAddressType.RANDOM,
-            advertising_data=adv_data(0),
-            scan_response_data=SCAN_RSP,
-            advertising_interval_min=args.adv_ms,
-            advertising_interval_max=args.adv_ms,
-        )
+        await start_advertising(ring, 0, args)
         await asyncio.sleep(args.release_s)
-        await ring.stop_advertising()
+        await stop_advertising(ring)
         events.append((t_down, t_up))
     await asyncio.sleep(2)
     return events
+
+
+async def run_double_clicks(ring, args, rng):
+    """Human double-clicks: two presses of 70-130 ms, 100-200 ms apart. RECORDING is advertised
+    only while pressed. Returns per double-click (first press, last release) times."""
+    groups = []
+    for _ in range(args.presses):
+        await asyncio.sleep(rng.uniform(args.gap_min_s, args.gap_max_s))
+        t_first = time.monotonic()
+        for k in range(2):
+            if k:
+                await asyncio.sleep(rng.uniform(0.10, 0.20))
+                await stop_advertising(ring)
+            await start_advertising(ring, RECORDING, args)
+            await asyncio.sleep(rng.uniform(0.07, 0.13))
+            await stop_advertising(ring)
+            await start_advertising(ring, 0, args)
+        t_last = time.monotonic()
+        await asyncio.sleep(args.release_s)
+        await stop_advertising(ring)
+        groups.append((t_first, t_last))
+    await asyncio.sleep(2)
+    return groups
+
+
+def count_clicks(groups, t0, edges, args):
+    """Motor pulses (one per press the watch registered) starting within each double-click."""
+    return [
+        sum(
+            1
+            for on, _ in edges
+            if (a - t0) * 1000 - args.match_slack_ms <= on <= (b - t0) * 1000 + 1000
+        )
+        for a, b in groups
+    ]
 
 
 async def sniff_real_presses(dongle, args):
@@ -230,6 +297,7 @@ async def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--presses", type=int, default=12)
     ap.add_argument("--adv-ms", type=float, default=50)
+    ap.add_argument("--chmap", type=int, default=7, help="advertising channels, bit 0 = 37")
     ap.add_argument("--press-s", type=float, default=2.0)
     ap.add_argument("--release-s", type=float, default=3.0)
     ap.add_argument("--gap-min-s", type=float, default=4.0)
@@ -255,9 +323,13 @@ async def main():
         help="time N presses of the real ring (dongle sniffs)",
     )
     ap.add_argument("--real-timeout-s", type=float, default=180)
+    ap.add_argument(
+        "--double", action="store_true", help="human double-clicks (needs a pulse build)"
+    )
+    ap.add_argument("--burst", help="serial port of a ring-burst dongle to press with")
     args = ap.parse_args()
     rng = random.Random(args.name)
-    result = {"name": args.name, "adv_ms": args.adv_ms}
+    result = {"name": args.name, "adv_ms": args.adv_ms, "chmap": args.chmap}
 
     os.makedirs(args.out, exist_ok=True)
     try:
@@ -285,35 +357,52 @@ async def main():
         print(f"idle: mean {idle['mean_ua']} uA", flush=True)
 
         if args.presses or args.real:
-            async with await open_transport(DONGLE) as (source, sink):
-                ring = Device.with_hci("ring", Address(RING_ADDR), source, sink)
-                await ring.power_on()
-                name = f"{args.name}-presses"
-                start_call = (time.monotonic(), None)
-                pbl("start", "--name", name)
-                start_call = (start_call[0], time.monotonic())
-                try:
-                    if args.real:
-                        events, gaps = await sniff_real_presses(ring, args)
-                        args.presses = len(events)
-                        gaps = [g for g in gaps if g < 1000]
-                        result.update(
-                            real=True,
-                            ring_adv_gap_ms_p10=pct(gaps, 10),
-                            ring_adv_gap_ms_p50=pct(gaps, 50),
-                            ring_adv_gap_ms_p90=pct(gaps, 90),
-                        )
-                        print(
-                            f"real ring: {len(events)} presses, advert gap p10/p50/p90 "
-                            f"{pct(gaps, 10)}/{pct(gaps, 50)}/{pct(gaps, 90)} ms",
-                            flush=True,
-                        )
-                    else:
-                        events = await run_presses(ring, args, rng)
-                finally:
-                    stop_call = (time.monotonic(), None)
-                    pbl("stop", "--save", args.out)
-                    stop_call = (stop_call[0], time.monotonic())
+            if args.burst:
+                import serial
+
+                with serial.Serial(args.burst, 115200, timeout=0) as port:
+                    name = f"{args.name}-presses"
+                    start_call = (time.monotonic(), None)
+                    pbl("start", "--name", name)
+                    start_call = (start_call[0], time.monotonic())
+                    try:
+                        events = await run_burst_presses(port, args, rng)
+                    finally:
+                        stop_call = (time.monotonic(), None)
+                        pbl("stop", "--save", args.out)
+                        stop_call = (stop_call[0], time.monotonic())
+            else:
+                async with await open_transport(DONGLE) as (source, sink):
+                    ring = Device.with_hci("ring", Address(RING_ADDR), source, sink)
+                    await ring.power_on()
+                    name = f"{args.name}-presses"
+                    start_call = (time.monotonic(), None)
+                    pbl("start", "--name", name)
+                    start_call = (start_call[0], time.monotonic())
+                    try:
+                        if args.real:
+                            events, gaps = await sniff_real_presses(ring, args)
+                            args.presses = len(events)
+                            gaps = [g for g in gaps if g < 1000]
+                            result.update(
+                                real=True,
+                                ring_adv_gap_ms_p10=pct(gaps, 10),
+                                ring_adv_gap_ms_p50=pct(gaps, 50),
+                                ring_adv_gap_ms_p90=pct(gaps, 90),
+                            )
+                            print(
+                                f"real ring: {len(events)} presses, advert gap p10/p50/p90 "
+                                f"{pct(gaps, 10)}/{pct(gaps, 50)}/{pct(gaps, 90)} ms",
+                                flush=True,
+                            )
+                        elif args.double:
+                            events = await run_double_clicks(ring, args, rng)
+                        else:
+                            events = await run_presses(ring, args, rng)
+                    finally:
+                        stop_call = (time.monotonic(), None)
+                        pbl("stop", "--save", args.out)
+                        stop_call = (stop_call[0], time.monotonic())
             ms = (
                 np.loadtxt(
                     os.path.join(args.out, f"{name}.csv"), delimiter=",", skiprows=1
@@ -334,6 +423,22 @@ async def main():
                 ),
             )
             os.remove(os.path.join(args.out, f"{name}.csv"))
+            if args.double:
+                counts = count_clicks(events, t0, edges, args)
+                result.update(
+                    double_clicks=args.presses,
+                    pulses_per_double=counts,
+                    both_heard=counts.count(2),
+                    one_heard=counts.count(1),
+                    none_heard=counts.count(0),
+                )
+                print(
+                    f"double-clicks: both {counts.count(2)}, one {counts.count(1)}, "
+                    f"none {counts.count(0)}, other {sum(c > 2 for c in counts)} "
+                    f"of {args.presses}",
+                    flush=True,
+                )
+                events = []
             rows = latencies(events, t0, edges, args)
             downs = [r["down_ms"] for r in rows]
             ups = [r["up_ms"] for r in rows]
