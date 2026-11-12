@@ -162,7 +162,7 @@ void mic_capture_service_init(void) {
   s_state.event_pending = false;
 }
 
-// Runs on the app task only, so starts never overlap.
+// Runs on the app task; a pre-roll can start on KernelMain meanwhile.
 int32_t mic_capture_service_start(PebbleTask task) {
   // Taken before the focus check, so a loss right after it is caught below
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
@@ -210,6 +210,11 @@ int32_t mic_capture_service_start(PebbleTask task) {
     return -MicCaptureStartErrNoMemory;
 
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (s_state.active) {
+    pbl_mutex_unlock(&s_lock);
+    pbl_free(buffers);
+    return -MicCaptureStartErrBusy;
+  }
   if ((s_revocations != revocations) || (s_focus_losses != focus_losses)) {
     const bool revoked = (s_revocations != revocations);
     pbl_mutex_unlock(&s_lock);

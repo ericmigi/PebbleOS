@@ -71,6 +71,18 @@ void mic_source_stop(void) {
   s_handler = nullptr;
 }
 
+// Set to start a pre-roll from inside the app's start, while it runs unlocked.
+static bool s_preroll_race;
+static int32_t s_preroll_session;
+
+AppInstallId app_manager_get_current_app_id(void) {
+  if (s_preroll_race) {
+    s_preroll_race = false;
+    s_preroll_session = mic_capture_service_preroll_start(&s_app);
+  }
+  return 0;
+}
+
 static void prv_deliver(int16_t value) {
   cl_assert(s_running);
   for (size_t i = 0; i < s_buffer_len; i++)
@@ -139,6 +151,8 @@ void test_mic_capture__initialize(void) {
   s_running = false;
   s_driver_fails = false;
   s_starts = 0;
+  s_preroll_race = false;
+  s_preroll_session = 0;
   app_db_init();
   s_install_callbacks = 0;
   mic_manager_init();
@@ -366,5 +380,18 @@ void test_mic_capture__driver_failure_leaves_no_active_capture(void) {
   s_driver_fails = true;
   cl_assert_equal_i(-MicCaptureStartErrUnavailable, mic_capture_service_start(PebbleTask_App));
   cl_assert_equal_i(MicClientNone, mic_manager_get_owner());
+  cl_assert(!s_running);
+}
+
+void test_mic_capture__a_preroll_started_during_an_app_start_keeps_its_buffers(void) {
+  prv_snapshot(&s_app, nullptr);
+  s_preroll_race = true;
+  cl_assert_equal_i(mic_capture_service_start(PebbleTask_App), -MicCaptureStartErrBusy);
+  cl_assert(s_preroll_session > 0);
+  cl_assert(s_running);
+
+  // The app then claims the pre-roll as its own.
+  cl_assert_equal_i(mic_capture_service_start(PebbleTask_App), s_preroll_session);
+  mic_capture_service_stop(PebbleTask_App, (uint32_t)s_preroll_session);
   cl_assert(!s_running);
 }
