@@ -108,6 +108,8 @@ static void prv_handle_report(void *data) {
 
   if (pressed) {
     // Busy if Index is already recording (e.g. from Select): the press then changes nothing.
+    // An earlier press's pre-roll that Index never claimed goes; this press starts afresh.
+    prv_cancel_preroll(false);
     const int32_t session = mic_capture_service_preroll_start(&s_index_app_uuid);
     s_preroll = session > 0 ? (uint32_t)session : 0;
     if (session <= 0) {
