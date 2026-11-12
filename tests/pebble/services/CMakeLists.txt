@@ -482,7 +482,7 @@ pbl_clar_test(test_mic_capture
 )
 
 pbl_clar_test(test_voice_speex
-  SOURCES fw/services/voice/voice_speex.c
+  SOURCES pebble/services/voice/voice_speex.c
   LIBS speex
   INCLUDES third_party/speex third_party/speex/speex/include
   OVERRIDES dummy_board

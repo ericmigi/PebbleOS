@@ -5,10 +5,10 @@
 #include <string.h>
 
 #include <pbl/kernel/syscall.h>
+#include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
 #include <pbl/services/index_ring.h>
 #include <pbl/services/mic_capture.h>
-#include <pbl/services/new_timer/new_timer.h>
 #include <pbl/util/uuid.h>
 
 #include <applib/index_ring_service.h>
@@ -38,7 +38,6 @@ static const Uuid s_index_app_uuid = UuidMake(0xf7, 0x7f, 0xce, 0x2d, 0x60, 0x16
 static IndexRingState s_state;
 static bool s_launched;          // this press opened Index: a click goes back to the watchface
 static uint32_t s_preroll;       // the press's mic session, 0 if none
-static TimerID s_timer = TIMER_INVALID_ID;
 static uint32_t s_timer_gen;     // a timer callback from before the last restart is stale
 
 static bool prv_index_app_is_current(void) {
@@ -68,14 +67,12 @@ static void prv_set_state(IndexRingState state) {
   event_put(&e);
 }
 
-static void prv_timer_fired(void *data);
+static void prv_timer_fired(struct pbl_work *work);
+static PBL_DELAYED_WORK_DEFINE(s_timer, prv_timer_fired);
 
 static void prv_start_timer(uint32_t ms) {
-  if (s_timer == TIMER_INVALID_ID) {
-    s_timer = new_timer_create();
-  }
   s_timer_gen++;
-  new_timer_start(s_timer, ms, prv_timer_fired, (void *)(uintptr_t)s_timer_gen, 0);
+  pbl_delayed_work_reschedule(&pbl_sys_workq_high, &s_timer, PBL_MSEC(ms));
 }
 
 static void prv_cancel_preroll(bool claimed_too) {
@@ -99,8 +96,8 @@ static void prv_timer_kernel(void *data) {
   }
 }
 
-static void prv_timer_fired(void *data) {
-  launcher_task_add_callback(prv_timer_kernel, data);
+static void prv_timer_fired(struct pbl_work *work) {
+  launcher_task_add_callback(prv_timer_kernel, (void *)(uintptr_t)s_timer_gen);
 }
 
 static void prv_handle_report(void *data) {
@@ -132,9 +129,7 @@ static void prv_handle_report(void *data) {
   }
   // A click: none of it was for Index.
   s_timer_gen++;
-  if (s_timer != TIMER_INVALID_ID) {
-    new_timer_stop(s_timer);
-  }
+  pbl_delayed_work_cancel(&s_timer);
   prv_cancel_preroll(true);
   prv_set_state(IndexRingStateUp);
   if (s_launched) {

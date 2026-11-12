@@ -153,7 +153,7 @@ typedef struct {
   AppTimer *reply_timer;
   bool reply_is_spool;
 
-  // Recording and its spool (volatile heap, while a request holds it)
+  // Recording and its spool (app heap, while a request holds it)
   uint8_t *spool;
   int32_t spool_len;
   int32_t spool_sent;

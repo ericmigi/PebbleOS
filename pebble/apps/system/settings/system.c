@@ -20,7 +20,6 @@
 #include <pbl/kernel/work.h>
 #include <pbl/services/blob_db/api.h>
 #include <pbl/services/bluetooth/local_id.h>
-#include <pbl/services/i18n/i18n.h>
 #ifdef CONFIG_SERVICE_INDEX_RING
 #include <pbl/services/index_ring.h>
 #endif
@@ -1323,7 +1322,7 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       break;
 #ifdef CONFIG_SERVICE_INDEX_RING
     case SystemMenuItemIndexScanToggle:
-      subtitle = index_ring_get_scan_enabled() ? i18n_get("On", data) : i18n_get("Off", data);
+      subtitle = index_ring_get_scan_enabled() ? pbl_i18n_get("On", data) : pbl_i18n_get("Off", data);
       break;
 #endif
     case SystemMenuItemShutDown:

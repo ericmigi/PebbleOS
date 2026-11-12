@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <pbl/drivers/mic.h>
 #include <pbl/services/voice/voice_speex.h>
 
 #include <clar.h>
@@ -35,12 +34,6 @@ void pbl_free(void *ptr) {
     s_live_allocations--;
   }
   free(ptr);
-}
-
-MicDevice *const MIC = NULL;
-
-uint32_t mic_get_channels(MicDevice *this) {
-  return 1;
 }
 
 static void prv_fill_frame(int16_t *frame, int n) {
