@@ -5,8 +5,8 @@
 #include <string.h>
 
 #include <pbl/kernel/syscall.h>
-#include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
+#include <pbl/services/evented_timer.h>
 #include <pbl/services/index_ring.h>
 #include <pbl/services/mic_capture.h>
 #include <pbl/util/uuid.h>
@@ -38,7 +38,7 @@ static const Uuid s_index_app_uuid = UuidMake(0xf7, 0x7f, 0xce, 0x2d, 0x60, 0x16
 static IndexRingState s_state;
 static bool s_launched;          // this press opened Index: a click goes back to the watchface
 static uint32_t s_preroll;       // the press's mic session, 0 if none
-static uint32_t s_timer_gen;     // a timer callback from before the last restart is stale
+static EventedTimerID s_timer = EVENTED_TIMER_INVALID_ID;
 
 static bool prv_index_app_is_current(void) {
   const PebbleProcessMd *md = app_manager_get_current_app_md();
@@ -67,12 +67,16 @@ static void prv_set_state(IndexRingState state) {
   event_put(&e);
 }
 
-static void prv_timer_fired(struct pbl_work *work);
-static PBL_DELAYED_WORK_DEFINE(s_timer, prv_timer_fired);
+static void prv_timer_fired(void *data);
+
+static void prv_stop_timer(void) {
+  evented_timer_cancel(s_timer);
+  s_timer = EVENTED_TIMER_INVALID_ID;
+}
 
 static void prv_start_timer(uint32_t ms) {
-  s_timer_gen++;
-  pbl_delayed_work_reschedule(&pbl_sys_workq_high, &s_timer, PBL_MSEC(ms));
+  prv_stop_timer();
+  s_timer = evented_timer_register(ms, false, prv_timer_fired, nullptr);
 }
 
 static void prv_cancel_preroll(bool claimed_too) {
@@ -82,10 +86,8 @@ static void prv_cancel_preroll(bool claimed_too) {
   }
 }
 
-static void prv_timer_kernel(void *data) {
-  if ((uint32_t)(uintptr_t)data != s_timer_gen) {
-    return;
-  }
+static void prv_timer_fired(void *data) {
+  s_timer = EVENTED_TIMER_INVALID_ID;
   if (s_state == IndexRingStateDown) {
     PBL_LOG_INFO("Ring hold");
     prv_set_state(IndexRingStateHeld);
@@ -94,10 +96,6 @@ static void prv_timer_kernel(void *data) {
     // Index never took the mic (not installed, or it failed): don't leave it on.
     prv_cancel_preroll(false);
   }
-}
-
-static void prv_timer_fired(struct pbl_work *work) {
-  launcher_task_add_callback(prv_timer_kernel, (void *)(uintptr_t)s_timer_gen);
 }
 
 static void prv_handle_report(void *data) {
@@ -128,8 +126,7 @@ static void prv_handle_report(void *data) {
     return;
   }
   // A click: none of it was for Index.
-  s_timer_gen++;
-  pbl_delayed_work_cancel(&s_timer);
+  prv_stop_timer();
   prv_cancel_preroll(true);
   prv_set_state(IndexRingStateUp);
   if (s_launched) {
