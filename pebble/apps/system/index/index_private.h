@@ -166,6 +166,7 @@ typedef struct {
   IndexAdpcm adpcm;
   uint32_t loudest; //!< mean square of the loudest frame since the last poll
   int32_t peak_db10;
+  IndexEndpoint endpoint;
 
   // Ring
   bool ring_recording; //!< the recording is the ring's: its release sends it
@@ -192,8 +193,8 @@ void index_protocol_turn_idle(IndexApp *app);
 int index_audio_start(IndexApp *app);
 void index_audio_stop(IndexApp *app);
 void index_audio_free(IndexApp *app);
-//! The waveform's level since the last call, 0..255.
-uint8_t index_audio_level(IndexApp *app);
+//! RMS of the loudest frame since the last call.
+uint32_t index_audio_take_rms(IndexApp *app);
 
 // index_feed_layer.c
 void index_feed_init(IndexApp *app);

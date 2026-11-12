@@ -204,16 +204,19 @@ static void prv_record_timeout(void *data) {
   index_protocol_end_recording(app);
 }
 
-//! Every POLL_MS while recording: a waveform bar, and more to spool.
+//! Every POLL_MS while recording: a waveform bar, more to spool, and listening for the end.
 static void prv_poll(void *data) {
   IndexApp *app = data;
   app->poll_timer = nullptr;
   if (!app->recording) {
     return;
   }
-  index_feed_push_level(app, index_audio_level(app));
-  // Stopped by the system or a full spool: what was recorded still goes.
-  if (!mic_capture_is_active()) {
+  const uint32_t rms = index_audio_take_rms(app);
+  index_feed_push_level(app, index_level_update(&app->peak_db10, rms));
+  // Stopped by the system, a full spool or a pause after speaking: what was recorded still goes.
+  // The ring's release ends its own recordings.
+  if (!mic_capture_is_active() ||
+      (!app->ring_recording && index_endpoint_update(&app->endpoint, rms, POLL_MS))) {
     index_protocol_end_recording(app);
     return;
   }

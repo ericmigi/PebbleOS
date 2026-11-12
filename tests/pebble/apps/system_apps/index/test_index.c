@@ -250,6 +250,102 @@ void test_index__level_mapping(void) {
   cl_assert(second >= first && first > 0 && first < 255);
 }
 
+//! Frames of `rms` until the endpoint ends the question; how long that took, or -1 if it didn't.
+static int32_t prv_endpoint_run(IndexEndpoint *ep, uint32_t rms, int32_t ms) {
+  for (int32_t t = 0; t < ms; t += 70) {
+    if (index_endpoint_update(ep, rms, 70)) {
+      return t + 70;
+    }
+  }
+  return -1;
+}
+
+//! Talking: syllables and the dips between them.
+static int32_t prv_endpoint_talk(IndexEndpoint *ep, int32_t ms) {
+  for (int32_t t = 0; t < ms; t += 140) {
+    if (index_endpoint_update(ep, 3000, 70) || index_endpoint_update(ep, 1000, 70)) {
+      return t + 140;
+    }
+  }
+  return -1;
+}
+
+void test_index__endpoint_ends_after_a_pause(void) {
+  IndexEndpoint ep = {};
+  cl_assert_equal_i(prv_endpoint_run(&ep, 40, 700), -1);
+  cl_assert_equal_i(prv_endpoint_talk(&ep, 2000), -1);
+  cl_assert(ep.heard);
+  cl_assert_equal_i(prv_endpoint_run(&ep, 40, 700), -1); // a pause between words
+  cl_assert_equal_i(prv_endpoint_talk(&ep, 700), -1);
+  const int32_t end = prv_endpoint_run(&ep, 40, 3000);
+  cl_assert(end >= 1150 && end < 1400);
+}
+
+void test_index__endpoint_talking_from_the_first_frame(void) {
+  IndexEndpoint ep = {};
+  cl_assert_equal_i(prv_endpoint_talk(&ep, 2100), -1);
+  cl_assert(ep.heard);
+  const int32_t end = prv_endpoint_run(&ep, 40, 3000);
+  cl_assert(end >= 1150 && end < 1400);
+}
+
+void test_index__endpoint_keeps_listening_through_long_speech(void) {
+  IndexEndpoint ep = {};
+  cl_assert_equal_i(prv_endpoint_run(&ep, 40, 700), -1);
+  cl_assert_equal_i(prv_endpoint_talk(&ep, 20000), -1);
+  const int32_t end = prv_endpoint_run(&ep, 40, 3000);
+  cl_assert(end >= 1150 && end < 1400);
+}
+
+void test_index__endpoint_a_click_is_not_speech(void) {
+  // The warm-up ignores the mic's start-up; one loud frame is under the onset time, two aren't.
+  IndexEndpoint ep = {};
+  cl_assert_equal_i(prv_endpoint_run(&ep, 30000, 210), -1);
+  cl_assert_equal_i(prv_endpoint_run(&ep, 40, 700), -1);
+  cl_assert_equal_i(prv_endpoint_run(&ep, 3000, 70), -1);
+  cl_assert_equal_i(prv_endpoint_run(&ep, 40, 2000), -1);
+  cl_assert(!ep.heard);
+  cl_assert_equal_i(prv_endpoint_run(&ep, 3000, 140), -1);
+  cl_assert(ep.heard);
+}
+
+void test_index__endpoint_nothing_said(void) {
+  // A quiet room, or a silent input then faint hiss: the no-speech limit ends it.
+  IndexEndpoint ep = {};
+  int32_t end = prv_endpoint_run(&ep, 40, 20000);
+  cl_assert(!ep.heard);
+  cl_assert(end >= 8000 && end < 8100);
+  ep = (IndexEndpoint){};
+  cl_assert_equal_i(prv_endpoint_run(&ep, 0, 1000), -1);
+  end = prv_endpoint_run(&ep, 20, 20000);
+  cl_assert(!ep.heard);
+  cl_assert(end > 0);
+}
+
+void test_index__endpoint_noise_becomes_the_floor(void) {
+  // Steady noise loud enough to pass for speech, from the start or later: once it is the floor
+  // it is quiet, and the question ends.
+  IndexEndpoint ep = {};
+  int32_t end = prv_endpoint_run(&ep, 2000, 20000);
+  cl_assert(end > 0 && end < 4000);
+  ep = (IndexEndpoint){};
+  cl_assert_equal_i(prv_endpoint_run(&ep, 40, 700), -1);
+  cl_assert_equal_i(prv_endpoint_talk(&ep, 1000), -1);
+  end = prv_endpoint_run(&ep, 200, 20000);
+  cl_assert(end > 0 && end <= 6 * 1300 + 1300 + 1200);
+}
+
+void test_index__endpoint_forgets_a_dropout(void) {
+  // A moment of digital silence mid-question: the hiss after it ends the question in time.
+  IndexEndpoint ep = {};
+  cl_assert_equal_i(prv_endpoint_run(&ep, 40, 700), -1);
+  cl_assert_equal_i(prv_endpoint_talk(&ep, 1000), -1);
+  cl_assert_equal_i(prv_endpoint_run(&ep, 0, 140), -1);
+  cl_assert_equal_i(prv_endpoint_talk(&ep, 1000), -1);
+  const int32_t end = prv_endpoint_run(&ep, 40, 20000);
+  cl_assert(end > 0 && end <= 6 * 1300 + 1300 + 1200);
+}
+
 // Layout
 ////////////////////////////////////////////////////////////////////////////////
 

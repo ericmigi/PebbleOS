@@ -51,6 +51,7 @@ int index_audio_start(IndexApp *app) {
   app->adpcm = (IndexAdpcm){};
   app->loudest = 0;
   app->peak_db10 = INDEX_LEVEL_PEAK_START;
+  app->endpoint = (IndexEndpoint){};
   return mic_capture_start((MicCaptureHandlers){.data = prv_data, .stopped = prv_stopped}, app);
 }
 
@@ -67,10 +68,10 @@ void index_audio_free(IndexApp *app) {
   app->spool_len = 0;
 }
 
-uint8_t index_audio_level(IndexApp *app) {
+uint32_t index_audio_take_rms(IndexApp *app) {
   const uint32_t rms = integer_sqrt(app->loudest);
   app->loudest = 0;
-  return index_level_update(&app->peak_db10, rms);
+  return rms;
 }
 
 #endif

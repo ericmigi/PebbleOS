@@ -88,4 +88,50 @@ uint8_t index_level_update(int32_t *peak_db10, uint32_t rms) {
   return CLIP((db - QUIET_DB10) * 255 / (*peak_db10 - QUIET_DB10), 0, 255);
 }
 
+// Calibration: SILENCE_MS is the pause that ends a question. Speech starts SPEECH_DB10 above the
+// floor and lasts while it stays PAUSE_DB10 above it; nothing under the waveform's QUIET_DB10 is
+// speech. Until the room is measured it is taken to be quiet, so talking at once counts. A frame
+// or two can hold the mic's start-up.
+#define EP_WARMUP_MS    210
+#define EP_ONSET_MS     140
+#define EP_SILENCE_MS   1200
+#define EP_NO_SPEECH_MS 8000
+#define EP_SPEECH_DB10  120
+#define EP_PAUSE_DB10   60
+#define EP_MIN_DB10     (QUIET_DB10 - EP_PAUSE_DB10)
+// ponytail: noise that jumps SPEECH_DB10 reads as speech until it is the floor, about 8 s.
+#define EP_BLOCK_MS     1300
+#define EP_NO_FRAMES    INT32_MAX
+
+bool index_endpoint_update(IndexEndpoint *ep, uint32_t rms, int32_t ms) {
+  const bool first = ep->elapsed_ms <= EP_WARMUP_MS;
+  ep->elapsed_ms += ms;
+  if (ep->elapsed_ms <= EP_WARMUP_MS) {
+    return false;
+  }
+  if (first) {
+    for (int i = 0; i < INDEX_ENDPOINT_BLOCKS; i++) {
+      ep->block_min_db10[i] = EP_NO_FRAMES;
+    }
+  } else if (ep->block_ms >= EP_BLOCK_MS) {
+    ep->block = (ep->block + 1) % INDEX_ENDPOINT_BLOCKS;
+    ep->block_min_db10[ep->block] = EP_NO_FRAMES;
+    ep->block_ms = 0;
+  }
+  ep->block_ms += ms;
+  const int32_t db = MAX(index_level_db10(rms), EP_MIN_DB10);
+  ep->block_min_db10[ep->block] = MIN(ep->block_min_db10[ep->block], db);
+  int32_t floor_db10 = ep->elapsed_ms <= EP_WARMUP_MS + EP_BLOCK_MS ? EP_MIN_DB10 : EP_NO_FRAMES;
+  for (int i = 0; i < INDEX_ENDPOINT_BLOCKS; i++) {
+    floor_db10 = MIN(floor_db10, ep->block_min_db10[i]);
+  }
+  ep->loud_ms = db >= floor_db10 + EP_SPEECH_DB10 ? ep->loud_ms + ms : 0;
+  ep->quiet_ms = db >= floor_db10 + EP_PAUSE_DB10 ? 0 : ep->quiet_ms + ms;
+  ep->heard = ep->heard || ep->loud_ms >= EP_ONSET_MS;
+  if (!ep->heard) {
+    return ep->elapsed_ms >= EP_NO_SPEECH_MS;
+  }
+  return ep->quiet_ms >= EP_SILENCE_MS;
+}
+
 #endif
