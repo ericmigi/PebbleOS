@@ -197,13 +197,13 @@ Picco is outside the prerelease build matrix and hardware testing is still open.
 
 ## Pebble MobileApp and JSON device profiles
 
-Install a build from the [MobileApp `codex/eink-devices` branch](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices) to use the profile importer. The companion connects over Bluetooth LE.
+Install a build from the [MobileApp `eink-devices` branch](https://github.com/ericmigi/mobileapp/tree/eink-devices) to use the profile importer. The companion connects over Bluetooth LE.
 
 ### Import a device profile
 
 1. Save the device's `.json` profile to Files or Downloads on your phone. For
    the LilyGO T-Deck Pro, download
-   [mobile-profile.json](https://raw.githubusercontent.com/ericmigi/PebbleOS/codex/eink-devices/extras/t-deck-pro/mobile-profile.json).
+   [mobile-profile.json](https://raw.githubusercontent.com/ericmigi/PebbleOS/eink-devices/extras/t-deck-pro/mobile-profile.json).
 2. In the Pebble app, open **Devices** and tap **Import profile** in the top
    bar. Choose the JSON file. The app confirms the import with the device name
    and keeps the profile on that phone.
@@ -242,7 +242,7 @@ import it without rebuilding the companion app.
 The app offers Flint store downloads on the X4 Pro. Install a JDK and Android SDK Platform 37. The Android build derives its version from a numeric Git tag, so use a full clone with tags. For local development the public repository supplies a sample Firebase configuration.
 
 ```sh
-git clone --branch codex/eink-devices https://github.com/ericmigi/mobileapp.git
+git clone --branch eink-devices https://github.com/ericmigi/mobileapp.git
 cd mobileapp
 export ANDROID_HOME="$HOME/Library/Android/sdk"   # Linux default: $HOME/Android/Sdk
 cp androidApp/src/google-services-dummy.json androidApp/src/google-services.json
@@ -256,7 +256,7 @@ Install `androidApp/build/outputs/apk/debug/androidApp-debug.apk` on Android and
 Use a full-history checkout so the firmware version and frozen SDK headers can be derived from Git history. To reproduce a release, check out its tag before initializing the pinned submodules. The branch below tracks ongoing development.
 
 ```sh
-git clone --branch codex/eink-devices https://github.com/ericmigi/PebbleOS.git
+git clone --branch eink-devices https://github.com/ericmigi/PebbleOS.git
 cd PebbleOS
 git submodule update --init --recursive
 python3 -m venv .venv

@@ -2,7 +2,7 @@ name: E-ink devices prerelease
 
 on:
   push:
-    branches: [codex/eink-devices]
+    branches: [eink-devices]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'ericmigi/PebbleOS' && github.ref == 'refs/heads/codex/eink-devices'
+    if: github.repository == 'ericmigi/PebbleOS' && github.ref == 'refs/heads/eink-devices'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/coredevices/pebbleos-docker:v17
