@@ -355,7 +355,7 @@ static int prv_cmd_speaker_test(const struct pbl_shell *sh, size_t argc, char **
     0,   0,   2,   0,   16, 0, 'd', 'a', 't', 'a',  0,    0,   0,   0,
   };
   enum {
-    Frames = 4000,
+    Frames = 16000,
     ClipBytes = sizeof(header) + Frames * sizeof(int16_t)
   };
   uint8_t *clip = pbl_malloc(ClipBytes);
@@ -366,8 +366,10 @@ static int prv_cmd_speaker_test(const struct pbl_shell *sh, size_t argc, char **
   pbl_put_le32(ClipBytes - 8, clip + 4);
   pbl_put_le32(Frames * sizeof(int16_t), clip + 40);
   int16_t *samples = (int16_t *)(clip + sizeof(header));
+  static const int16_t cycle[] = {0, 22273, 31500, 22273, 0, -22273, -31500, -22273};
   for (unsigned i = 0; i < Frames; ++i) {
-    samples[i] = i % 8 < 4 ? 4500 : -4500;
+    // Two audible pulses a second apart make the test easy to recognize.
+    samples[i] = i % 8000 < 4400 ? cycle[i % PBL_ARRAY_SIZE(cycle)] : 0;
   }
   atomic_store(&s_speaker_test_status, -EINPROGRESS);
   const int ret = pbl_audio_a7682e_play_wav(clip, ClipBytes, prv_speaker_test_done, clip);

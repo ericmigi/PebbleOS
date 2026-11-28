@@ -23,7 +23,6 @@
 enum {
   RATE = MIC_CAPTURE_SAMPLE_RATE / 2,
   MAX_SECONDS = 4,
-  MAX_SAMPLES = RATE * MAX_SECONDS,
   WAV_HEADER_SIZE = 44,
   SAMPLE_BYTES = sizeof(int16_t),
 };
@@ -31,8 +30,10 @@ enum {
 typedef struct {
   atomic_uint references;
   atomic_int playback_result;
+  size_t capacity;
   size_t samples;
-  uint8_t wav[WAV_HEADER_SIZE + MAX_SAMPLES * SAMPLE_BYTES];
+  bool leveled;
+  uint8_t wav[];
 } RecorderClip;
 
 typedef struct {
@@ -74,7 +75,7 @@ static void prv_stop(RecorderApp *app) {
 static void prv_data(const int16_t *samples, size_t count, void *context) {
   RecorderApp *app = context;
   RecorderClip *clip = app->clip;
-  const size_t pairs = PBL_MIN(count / 2, MAX_SAMPLES - clip->samples);
+  const size_t pairs = PBL_MIN(count / 2, clip->capacity - clip->samples);
   uint8_t *out = clip->wav + WAV_HEADER_SIZE + clip->samples * SAMPLE_BYTES;
   // Average pairs before decimating to the modem's 8 kHz playback format.
   for (size_t i = 0; i < pairs; i++) {
@@ -82,7 +83,7 @@ static void prv_data(const int16_t *samples, size_t count, void *context) {
     pbl_put_le16((uint16_t)average, out + i * SAMPLE_BYTES);
   }
   clip->samples += pairs;
-  if (clip->samples == MAX_SAMPLES) {
+  if (clip->samples == clip->capacity) {
     prv_stop(app);
   }
 }
@@ -91,6 +92,21 @@ static void prv_interrupted(MicCaptureStopReason reason, void *context) {
   RecorderApp *app = context;
   app->recording = false;
   prv_status(app, app->clip->samples ? "Interrupted. Clip available." : "Recording interrupted");
+}
+
+static RecorderClip *prv_allocate_clip(void) {
+  for (unsigned seconds = MAX_SECONDS; seconds > 0; --seconds) {
+    const size_t samples = seconds * RATE;
+    RecorderClip *clip = pbl_malloc(sizeof(*clip) + WAV_HEADER_SIZE + samples * SAMPLE_BYTES);
+    if (clip) {
+      atomic_init(&clip->references, 1);
+      atomic_init(&clip->playback_result, 0);
+      clip->capacity = samples;
+      clip->samples = 0;
+      return clip;
+    }
+  }
+  return NULL;
 }
 
 static void prv_record(RecorderApp *app) {
@@ -102,14 +118,11 @@ static void prv_record(RecorderApp *app) {
     return;
   }
   if (!app->clip) {
-    app->clip = pbl_malloc(sizeof(*app->clip));
+    app->clip = prv_allocate_clip();
     if (!app->clip) {
       prv_status(app, "Not enough memory");
       return;
     }
-    atomic_init(&app->clip->references, 1);
-    atomic_init(&app->clip->playback_result, 0);
-    app->clip->samples = 0;
   }
   const MicCaptureHandlers handlers = {.data = prv_data, .stopped = prv_interrupted};
   const MicCaptureStartResult result = mic_capture_start(handlers, app);
@@ -118,8 +131,11 @@ static void prv_record(RecorderApp *app) {
     return;
   }
   app->clip->samples = 0;
+  app->clip->leveled = false;
   app->recording = true;
-  prv_status(app, "Recording up to 4 seconds");
+  snprintf(app->status_text, sizeof(app->status_text), "Recording up to %u s",
+           (unsigned)(app->clip->capacity / RATE));
+  prv_status(app, app->status_text);
 }
 
 static void prv_write_wav_header(RecorderClip *clip) {
@@ -137,6 +153,35 @@ static void prv_write_wav_header(RecorderClip *clip) {
   pbl_put_le16(SAMPLE_BYTES * 8, wav + 34);
   memcpy(wav + 36, "data", 4);
   pbl_put_le32(bytes, wav + 40);
+}
+
+static void prv_level_clip(RecorderClip *clip) {
+  if (clip->leveled) {
+    return;
+  }
+  clip->leveled = true;
+  uint8_t *samples = clip->wav + WAV_HEADER_SIZE;
+  int32_t total = 0;
+  for (size_t i = 0; i < clip->samples; i++) {
+    total += (int16_t)pbl_get_le16(samples + i * SAMPLE_BYTES);
+  }
+  const int32_t mean = total / (int32_t)clip->samples;
+  int32_t peak = 0;
+  for (size_t i = 0; i < clip->samples; i++) {
+    const int32_t sample = (int16_t)pbl_get_le16(samples + i * SAMPLE_BYTES) - mean;
+    peak = PBL_MAX(peak, sample < 0 ? -sample : sample);
+  }
+  if (!peak) {
+    return;
+  }
+  // Leave headroom and cap the boost at about 18 dB for very quiet clips.
+  const int32_t target = 31500;
+  const int32_t divisor = PBL_MAX(peak, target / 8);
+  for (size_t i = 0; i < clip->samples; i++) {
+    uint8_t *p = samples + i * SAMPLE_BYTES;
+    const int32_t sample = (int16_t)pbl_get_le16(p) - mean;
+    pbl_put_le16((uint16_t)(sample * target / divisor), p);
+  }
 }
 
 static void prv_playback_done(int result, void *context) {
@@ -166,6 +211,7 @@ static void prv_play(RecorderApp *app) {
     return;
   }
   RecorderClip *clip = app->clip;
+  prv_level_clip(clip);
   prv_write_wav_header(clip);
   atomic_store(&clip->playback_result, -EINPROGRESS);
   atomic_fetch_add(&clip->references, 1);

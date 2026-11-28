@@ -88,13 +88,17 @@ static void prv_send(const void *data, size_t size) {
   pbl_uart_flush(&dt_uart1);
 }
 
+static void prv_read_reply(char response[sizeof(s_rx)]) {
+  const unsigned count = atomic_load_explicit(&s_rx_count, memory_order_acquire);
+  memcpy(response, s_rx, count);
+  response[count] = '\0';
+}
+
 static int prv_wait(const char *expected, unsigned timeout_ms) {
   const uint64_t deadline = pbl_uptime_ms() + timeout_ms;
   char response[sizeof(s_rx)];
   do {
-    const unsigned count = atomic_load_explicit(&s_rx_count, memory_order_acquire);
-    memcpy(response, s_rx, count);
-    response[count] = '\0';
+    prv_read_reply(response);
     if (strstr(response, expected)) {
       return 0;
     }
@@ -160,6 +164,21 @@ static void prv_remove_clip(void) {
   }
 }
 
+static void prv_max_output_gain(void) {
+  char response[sizeof(s_rx)];
+  // Gain is saved by the modem. Avoid writing its settings again when already at maximum.
+  if (prv_command("AT+COUTGAIN?\r", "\r\nOK", 1000) == 0) {
+    prv_read_reply(response);
+    if (strstr(response, "+COUTGAIN: 7")) {
+      return;
+    }
+  }
+  const int ret = prv_command("AT+COUTGAIN=7\r", "\r\nOK", 1000);
+  if (ret != 0) {
+    PBL_LOG_WRN("A7682E could not set maximum output gain (%d)", ret);
+  }
+}
+
 static int prv_play(const struct playback *job) {
   int ret = pbl_pinctrl_select_state(&s_uart_pinctrl, PBL_PINCTRL_STATE_DEFAULT);
   if (ret == 0) {
@@ -184,6 +203,7 @@ static int prv_play(const struct playback *job) {
     PBL_LOG_WRN("A7682E did not initialize for audio (%d)", ret);
   }
   if (ret == 0) {
+    prv_max_output_gain();
     // The modem rejects an upload when the file survived an interrupted playback.
     prv_remove_clip();
     char command[64];
