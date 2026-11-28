@@ -134,7 +134,7 @@ its serial device explicitly. The normal firmware must be running with
 the console Pebble protocol enabled. Close other clients of that port first.
 
 ```shell
-python tools/install_xteink_pbw.py --port /dev/cu.usbmodemEXAMPLE build-app/my-app.pbw
+python tools/install_eink_pbw.py --port /dev/cu.usbmodemEXAMPLE build-app/my-app.pbw
 ```
 
 To install on Espressif's QEMU, put its `qemu-system-xtensa` on `PATH`
@@ -148,7 +148,7 @@ pbl run -b build-pro-qemu --console-port 12345
 ```
 
 ```shell
-python tools/install_xteink_pbw.py --port socket://127.0.0.1:12345 build-app/my-app.pbw
+python tools/install_eink_pbw.py --port socket://127.0.0.1:12345 build-app/my-app.pbw
 ```
 
 ### Ship a native and ARM variant together

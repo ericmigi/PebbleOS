@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Core Devices LLC
 # SPDX-License-Identifier: Apache-2.0
 
-"""Install one or more compatible PBWs over the Xteink or T-Deck Pro firmware console."""
+"""Install one or more compatible PBWs over an e-ink device’s firmware console."""
 
 import argparse
 import zipfile

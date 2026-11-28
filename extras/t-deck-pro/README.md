@@ -46,12 +46,12 @@ On the cellular hardware variant, the A7682E modem drives the speaker. Run `audi
 
 ## Apps and the phone
 
-Download [mobile-profile.json](mobile-profile.json) to the phone and import it with **Devices → Import profile**. Then pair in **Devices → Add Watch** in the [public MobileApp fork](https://github.com/ericmigi/mobileapp/tree/codex/xteink-pro-companion). It identifies the device as **LilyGO T-Deck Pro** and selects the `tdeckpro` binary from compatible PBWs. Export the SDK with `pbl sdk 4.47-tdeckpro --board t_deck_pro --tarball -b build-t-deck-sdk`. Use `tdeckpro` in the app’s `targetPlatforms` and build with that SDK.
+Download [mobile-profile.json](https://raw.githubusercontent.com/ericmigi/PebbleOS/codex/eink-devices/extras/t-deck-pro/mobile-profile.json) to the phone and import it with **Devices → Import profile**. Then pair in **Devices → Add Watch** in the [public MobileApp fork](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices#e-ink-devices). It identifies the device as **LilyGO T-Deck Pro** and selects the `tdeckpro` binary from compatible PBWs. Export the SDK with `pbl sdk 4.47-tdeckpro --board t_deck_pro --tarball -b build-t-deck-sdk`. Use `tdeckpro` in the app’s `targetPlatforms` and build with that SDK.
 
 For USB app installation, run:
 
 ```sh
-python tools/install_xteink_pbw.py --board t_deck_pro --port "$PORT" path/to/app.pbw
+python tools/install_eink_pbw.py --board t_deck_pro --port "$PORT" path/to/app.pbw
 ```
 
 ### My Simple Analog watchface

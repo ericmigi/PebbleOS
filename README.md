@@ -8,13 +8,11 @@
   <a href="https://forum.repebble.com/"><img src="https://img.shields.io/discourse/posts?server=https%3A%2F%2Fforum.repebble.com&label=forum"></a>
 </p>
 
-## Xteink X4 and X4 Pro
+## E-ink devices
 
-[Xteink installation, watchfaces, emulator and contributor guide](extras/xteink/README.md)
-
-## LilyGO T-Deck Pro
-
-[T-Deck Pro setup, flashing, watchfaces and app development](extras/t-deck-pro/README.md)
+- [Xteink X4 and X4 Pro](extras/xteink/README.md)
+- [LilyGO T-Deck Pro](extras/t-deck-pro/README.md)
+- [Pebble mobile app and JSON device profiles](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices#e-ink-devices)
 
 ## Resources
 

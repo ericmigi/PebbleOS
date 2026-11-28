@@ -5,7 +5,7 @@
 | X4 | `xteink_x4` | `xteinkx4` | Native RISC-V |
 | X4 Pro | `xteink_x4_pro` | `xteinkx4pro` | Native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa |
 
-Both readers have a 480 × 800 physical panel and a 240 × 400 native app canvas. The [firmware releases](https://github.com/ericmigi/PebbleOS/releases) include a matched firmware and resource pair for each board, the SDK and a collection of 34 Pro watchfaces. The [public Android companion source](https://github.com/ericmigi/mobileapp/tree/codex/xteink-pro-companion) includes support for the Pro.
+Both readers have a 480 × 800 physical panel and a 240 × 400 native app canvas. The [firmware releases](https://github.com/ericmigi/PebbleOS/releases) include a matched firmware and resource pair for each board, the SDK and a collection of 34 Pro watchfaces. The [public Android companion source](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices) includes support for the Pro.
 
 ## Flash a release over USB
 
@@ -70,8 +70,8 @@ node extras/xteink/install-phone.mjs ws://127.0.0.1:9000/ face-original-x4-phone
 Activate the repository’s Python environment and install its dependencies as below. Use the reader’s USB port, with the firmware running normally. The installer selects the board’s native code first and installs the matching resources and worker. The Pro also accepts compatible legacy ARM variants. Rerunning the command with the same app UUID updates its installed copy.
 
 ```sh
-python tools/install_xteink_pbw.py --board xteink_x4_pro --port "$PORT" pro-watchfaces/*.pbw
-python tools/install_xteink_pbw.py --board xteink_x4 --port "$PORT" original-x4-faces/*.pbw
+python tools/install_eink_pbw.py --board xteink_x4_pro --port "$PORT" pro-watchfaces/*.pbw
+python tools/install_eink_pbw.py --board xteink_x4 --port "$PORT" original-x4-faces/*.pbw
 ```
 
 USB installation handles the watch portion only. A face can draw on the reader with its companion features unavailable until its complete PBW is installed in CoreApp. For a new native original-X4 build, use its unmodified PBW with the USB installer.
@@ -112,7 +112,7 @@ Settings, Display and Backlight, photographed on the physical Pro:
 Use a full-history checkout so the firmware version and frozen SDK headers can be derived from Git history. To reproduce a release, check out its tag before initializing the pinned submodules. The branch below tracks ongoing development.
 
 ```sh
-git clone --branch codex/xteink-combined https://github.com/ericmigi/PebbleOS.git
+git clone --branch codex/eink-devices https://github.com/ericmigi/PebbleOS.git
 cd PebbleOS
 git submodule update --init --recursive
 python3 -m venv .venv
@@ -152,7 +152,7 @@ pbl sdk 4.47-xteink --board xteink_x4 --board xteink_x4_pro --board qemu_flint -
 export PEBBLE_SDK="$PWD/build-xteink-sdk/sdk-core/pebble"
 ```
 
-Alternatively, extract the prebuilt SDK with `tar xzf downloads/xteink-sdk-core.tar.gz` and set `PEBBLE_SDK="$PWD/sdk-core/pebble"`. Install the SDK’s JavaScript bundler dependencies for multi-file PKJS projects. From an app project with a `CMakeLists.txt`, install its own npm packages for code, Clay or other dependencies, then build. Select the platforms declared under `pebble.targetPlatforms` in its `package.json`.
+Alternatively, extract the prebuilt SDK with `tar xzf downloads/eink-devices-sdk-core.tar.gz` and set `PEBBLE_SDK="$PWD/sdk-core/pebble"`. Install the SDK’s JavaScript bundler dependencies for multi-file PKJS projects. From an app project with a `CMakeLists.txt`, install its own npm packages for code, Clay or other dependencies, then build. Select the platforms declared under `pebble.targetPlatforms` in its `package.json`.
 
 ```sh
 npm install --prefix "$PEBBLE_SDK/.." --ignore-scripts
@@ -198,9 +198,9 @@ In a second terminal with the same environment, install a native PBW through the
 
 ```sh
 unzip -p extras/xteink/watchfaces.zip arcminute-xteinkx4pro.pbw > build-emu-pro/arcminute.pbw
-python tools/install_xteink_pbw.py --board xteink_x4_pro \
+python tools/install_eink_pbw.py --board xteink_x4_pro \
   --port socket://127.0.0.1:5722 build-emu-pro/arcminute.pbw
-python tools/install_xteink_pbw.py --board xteink_x4 \
+python tools/install_eink_pbw.py --board xteink_x4 \
   --port socket://127.0.0.1:5721 /path/to/native-x4-face.pbw
 ```
 
@@ -227,10 +227,10 @@ pbl -b build-emu-pro itest system/test_boot.py::test_version -q
 
 ## Build the Android companion
 
-The [Xteink branch of MobileApp](https://github.com/ericmigi/mobileapp/tree/codex/xteink-pro-companion) supports Pro identification, native PBWs and Flint app-store downloads. Install a JDK and Android SDK Platform 37. The Android build derives its version from a numeric Git tag, so use a full clone with tags. For local development the public repository supplies a sample Firebase configuration.
+The [e-ink devices branch of MobileApp](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices) supports Pro identification, native PBWs and Flint app-store downloads. Install a JDK and Android SDK Platform 37. The Android build derives its version from a numeric Git tag, so use a full clone with tags. For local development the public repository supplies a sample Firebase configuration.
 
 ```sh
-git clone --branch codex/xteink-pro-companion https://github.com/ericmigi/mobileapp.git
+git clone --branch codex/eink-devices https://github.com/ericmigi/mobileapp.git
 cd mobileapp
 export ANDROID_HOME="$HOME/Library/Android/sdk"   # Linux default: $HOME/Android/Sdk
 cp androidApp/src/google-services-dummy.json androidApp/src/google-services.json
