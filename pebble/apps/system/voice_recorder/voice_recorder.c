@@ -167,20 +167,33 @@ static void prv_level_clip(RecorderClip *clip) {
   }
   const int32_t mean = total / (int32_t)clip->samples;
   int32_t peak = 0;
+  uint32_t absolute_total = 0;
   for (size_t i = 0; i < clip->samples; i++) {
     const int32_t sample = (int16_t)pbl_get_le16(samples + i * SAMPLE_BYTES) - mean;
-    peak = PBL_MAX(peak, sample < 0 ? -sample : sample);
+    const int32_t magnitude = sample < 0 ? -sample : sample;
+    peak = PBL_MAX(peak, magnitude);
+    absolute_total += (uint32_t)magnitude;
   }
   if (!peak) {
     return;
   }
-  // Leave headroom and cap the boost at about 18 dB for very quiet clips.
-  const int32_t target = 31500;
-  const int32_t divisor = PBL_MAX(peak, target / 8);
+  // Set playback gain from both the average level and the peak. Limit transients separately
+  // so a single tap on the keyboard doesn't make the rest of the speech quiet.
+  const int32_t unity = 256;
+  const int32_t average = PBL_MAX(1U, absolute_total / clip->samples);
+  const int32_t gain =
+      PBL_CLAMP(PBL_MAX(31500 * unity / peak, 12000 * unity / average), unity, 16 * unity);
+  const int32_t knee = 20000;
+  const int32_t headroom = INT16_MAX - knee;
   for (size_t i = 0; i < clip->samples; i++) {
     uint8_t *p = samples + i * SAMPLE_BYTES;
-    const int32_t sample = (int16_t)pbl_get_le16(p) - mean;
-    pbl_put_le16((uint16_t)(sample * target / divisor), p);
+    const int32_t sample = ((int16_t)pbl_get_le16(p) - mean) * gain / unity;
+    int32_t magnitude = sample < 0 ? -sample : sample;
+    if (magnitude > knee) {
+      const int32_t excess = magnitude - knee;
+      magnitude = knee + (int64_t)headroom * excess / (headroom + excess);
+    }
+    pbl_put_le16((uint16_t)(sample < 0 ? -magnitude : magnitude), p);
   }
 }
 
