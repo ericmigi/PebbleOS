@@ -14,6 +14,10 @@
 #include <process_management/app_manager.h>
 #include <process_management/pebble_process_md.h>
 
+#if defined(CONFIG_AUDIO_TDECK_A7682E) && !defined(CONFIG_SHELL_SDK)
+#include <shell/system_app_ids.auto.h>
+#endif
+
 // Kernel heap, so the driver never writes into an app's heap. Freed once the mic is stopped.
 typedef struct {
   int16_t driver_frame[MIC_CAPTURE_FRAME_SAMPLES];
@@ -146,7 +150,12 @@ int32_t mic_capture_service_start(PebbleTask task) {
   pbl_mutex_unlock(&s_lock);
   if (busy)
     return -MicCaptureStartErrBusy;
-  if (!app_db_microphone_granted(&md->uuid))
+  // Only the built-in foreground recorder can capture without a phone-managed grant.
+  bool recorder = false;
+#if defined(CONFIG_AUDIO_TDECK_A7682E) && !defined(CONFIG_SHELL_SDK)
+  recorder = !md->is_unprivileged && app_manager_get_current_app_id() == APP_ID_VOICE_RECORDER;
+#endif
+  if (!recorder && !app_db_microphone_granted(&md->uuid))
     return -MicCaptureStartErrPermissionDenied;
   MicCaptureBuffers *buffers = pbl_malloc(sizeof(*buffers));
   if (!buffers)

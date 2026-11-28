@@ -376,7 +376,7 @@ static void prv_key(PebbleEvent *event, void *context) {
     return;
   }
 #ifdef TEXT_ENTRY_VOICE
-  if (code == KEY_SPACE && (view->modifiers & SYM)) {
+  if (code == KEY_MICMUTE && (view->modifiers & SYM)) {
     view->status = NULL;
     view->undo_inserted = 0;
     prv_voice_toggle(view);
@@ -574,8 +574,7 @@ static void prv_draw_voice(TextEntryView *view, GContext *ctx, GFont bold, GFont
     graphics_draw_line(ctx, GPoint(13, top + 15), GPoint(13, top + 19));
     graphics_draw_line(ctx, GPoint(10, top + 19), GPoint(16, top + 19));
     prv_draw_text(ctx, bold, "Recording", GRect(23, top + 1, width - 29, 20));
-    prv_draw_text(ctx, small, "Sym+Space done   Backspace cancel",
-                  GRect(6, top + 22, width - 12, 16));
+    prv_draw_text(ctx, small, "Sym+0 done   Backspace cancel", GRect(6, top + 22, width - 12, 16));
   } else {
     const char *message =
         view->voice_state == TextEntryVoiceConnecting ? "Connecting to phone…" : "Transcribing…";
@@ -633,8 +632,7 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   }
   prv_draw_text(ctx, small, message, GRect(6, top + 22, size.w - 12, 16));
 #ifdef TEXT_ENTRY_VOICE
-  prv_draw_text(ctx, small, "Sym+Space voice   Shift+Enter saves",
-                GRect(6, top + 38, size.w - 12, 16));
+  prv_draw_text(ctx, small, "Sym+0 voice   Shift+Enter saves", GRect(6, top + 38, size.w - 12, 16));
 #else
   prv_draw_text(ctx, small, "Back cancels   Shift+Enter saves",
                 GRect(6, top + 38, size.w - 12, 16));

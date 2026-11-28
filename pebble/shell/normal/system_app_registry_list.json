@@ -634,6 +634,15 @@
       "ifdefs": ["CONFIG_BOARD_T_DECK_PRO"]
     },
     {
+      "id": -251,
+      "enum": "VOICE_RECORDER",
+      "md_fn": "voice_recorder_app_get_info",
+      "ifdefs": [
+        "CONFIG_AUDIO_TDECK_A7682E",
+        "CONFIG_SERVICE_MIC_CAPTURE"
+      ]
+    },
+    {
       "id": -90,
       "enum": "REMINDERS",
       "md_fn": "reminder_app_get_info",
