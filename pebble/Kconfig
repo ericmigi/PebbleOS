@@ -194,14 +194,20 @@ config APP_SCALING
       the compositor.
 
 config WATCHFACE_BEZEL
-    bool "Watchfaces at 144x168 in a black bezel"
+    bool "Watchfaces at 144x168 in a bezel"
     depends on !PLATFORM_ROUND
     help
       Give watchfaces a 144x168 framebuffer, which the compositor
-      centres on the display in a black bezel, for displays whose pixels
+      centres on the display in a bezel, for displays whose pixels
       are small enough that a watchface drawn to the whole display would
       be too large. A watchface built for this display, or for every
       display, keeps the whole of it.
+
+config APP_BEZEL_WHITE
+    bool "Use a white frame for centered apps"
+    help
+      Fill the area around a centered app framebuffer with white. The
+      default frame is black.
 
 choice SYSTEM_UI_FONT_CHOICE
     prompt "Typeface of the system UI"

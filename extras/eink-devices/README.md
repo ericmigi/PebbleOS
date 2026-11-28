@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Xteink X4 | `xteink_x4` | `xteinkx4` native RISC-V |
 | Xteink X4 Pro | `xteink_x4_pro` | `xteinkx4pro` native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa |
-| LilyGO T-Deck Pro | `t_deck_pro` | `tdeckpro` native Xtensa |
+| LilyGO T-Deck Pro | `t_deck_pro` | `tdeckpro` native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa |
 | BOOX Picco | `boox_picco` | `xteinkx4pro` native Xtensa. Experimental build target. |
 
 [Firmware prereleases and downloads](https://github.com/ericmigi/PebbleOS/releases)
@@ -161,6 +161,10 @@ Open **Voice Recorder** from the Launcher to test both paths without a phone. Se
 
 On the cellular hardware variant, the A7682E modem drives the speaker. Run `audio speaker_test` to queue a short WAV and `audio speaker_status` to see the result. Playback takes a few seconds to start while the modem boots. Firmware can queue a complete PCM WAV with `pbl_audio_a7682e_play_wav()`. A driver thread uploads the clip and can replay it while the modem stays awake. PebbleOS's live PCM app speaker API needs a streaming backend. The separate PCM5102A daughterboard shares several of the modem pins and uses a different audio path. [LilyGO hardware reference](https://github.com/Xinyuan-LilyGO/T-Deck-Pro)
 
+### Native and legacy apps
+
+Use `tdeckpro` to build an app for the full 240 × 320 display. Existing compatible Flint, Diorite and Aplite PBWs run through Samsa in a centered viewport with a white frame. The phone prefers a native T-Deck Pro build when the bundle offers one. Install the current firmware and [import or re-import the T-Deck Pro profile](#import-a-device-profile) to enable the legacy fallbacks in MobileApp.
+
 ### My Simple Analog watchface
 
 The T-Deck Pro port of My Simple Analog scales and centers the dial, hands and date together on the 240 × 320 display. The moving second hand can leave a faint trail during partial e-ink refreshes. [Download the native PBW](../t-deck-pro/watchfaces/simple-analog/tdeck-analog.pbw) or [view the MIT-licensed source](../t-deck-pro/watchfaces/simple-analog/).
@@ -209,8 +213,9 @@ Install a build from the [MobileApp `eink-devices` branch](https://github.com/er
    and keeps the profile on that phone.
 3. In **Devices**, choose **Add Watch** and pair the device running PebbleOS.
    To install an app or watchface, open a compatible `.pbw` on the phone or send
-   it through Developer Connection. The T-Deck Pro profile selects the
-   `tdeckpro` variant. The Xteink X4 Pro uses its built-in profile.
+   it through Developer Connection. The T-Deck Pro profile tries
+   `tdeckpro`, then Flint, Diorite and Aplite, in that order. The Xteink X4 Pro
+   uses its built-in profile.
 
 If the device does not appear, confirm Bluetooth is on and check that the
 profile's board marker and protocol number match the firmware. If the app
@@ -250,6 +255,10 @@ cp androidApp/src/google-services-dummy.json androidApp/src/google-services.json
 ```
 
 Install `androidApp/build/outputs/apk/debug/androidApp-debug.apk` on Android and pair the reader in **Devices**. An in-place upgrade requires the same signing key as the installed app. The sample configuration covers local builds; the [upstream README](https://github.com/coredevices/mobileapp#mobile-app) lists services that need developer credentials.
+
+### Add a compatible firmware board
+
+Enable `CONFIG_SAMSA` in the board’s normal firmware to run ARM PBWs. On ESP32-S3 boards that use the 32 KiB data-cache layout, `CONFIG_ESP32S3_SAMSA_SRAM2` places Samsa’s app arena and scratch space in SRAM2. On rectangular boards, `CONFIG_WATCHFACE_BEZEL` gives legacy faces a centered viewport, and `CONFIG_APP_BEZEL_WHITE` selects a white frame. List only the Pebble targets your firmware can run in the JSON profile.
 
 ## Build firmware from source
 

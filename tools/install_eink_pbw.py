@@ -21,7 +21,7 @@ def variant(path, board):
     prefixes = {
         "xteink_x4": ("xteinkx4/",),
         "xteink_x4_pro": ("xteinkx4pro/", *PebbleBundle.PLATFORM_PATHS["flint"]),
-        "t_deck_pro": ("tdeckpro/",),
+        "t_deck_pro": ("tdeckpro/", *PebbleBundle.PLATFORM_PATHS["flint"]),
     }[board]
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())

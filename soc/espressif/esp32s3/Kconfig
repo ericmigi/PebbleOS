@@ -14,3 +14,10 @@ config SOC_ESP32S3_OCTAL_MEMORY
     bool
     help
       The memory bus occupies GPIO26 through GPIO37 on this board.
+
+config ESP32S3_SAMSA_SRAM2
+    bool "Use SRAM2 for the Samsa app arena and scratch space"
+    depends on SOC_ESP32S3 && SAMSA
+    help
+      Use 32 KiB of SRAM2 for Samsa by configuring the data cache to
+      use 32 KiB. The app arena and scratch space must fit in this bank.

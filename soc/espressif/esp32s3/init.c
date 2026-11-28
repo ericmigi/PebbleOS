@@ -119,7 +119,7 @@ static void prv_drive_early_output(uint32_t pin, bool high) {
 #endif
 
 void pbl_soc_early_init(void) {
-#if defined(CONFIG_BOARD_XTEINK_X4_PRO) && defined(CONFIG_SAMSA)
+#ifdef CONFIG_ESP32S3_SAMSA_SRAM2
   extern uint8_t __samsa_sram_start[], __samsa_sram_end[];
   memset(__samsa_sram_start, 0, __samsa_sram_end - __samsa_sram_start);
 #endif

@@ -885,7 +885,7 @@ static bool prv_app_frame_fit_is_verbatim(const AppFrameFit *fit) {
   return fit->matches_display && !fit->squish_for_peek && !fit->shift_for_peek;
 }
 
-//! Where a smaller app frame is centred in the black bezel, above the timeline peek if there is
+//! Where a smaller app frame is centred in the bezel, above the timeline peek if there is
 //! room.
 static GPoint prv_bezel_origin(GSize app_size) {
   const int16_t bezel_height = (PBL_DISPLAY_HEIGHT - app_size.h) / 2;
@@ -942,12 +942,12 @@ void compositor_scaled_app_fb_copy_offset(const GRect update_rect, bool copy_rel
   prv_scaled_app_fb_copy(update_rect, copy_relative_to_origin, offset_y, &fit);
 }
 
-//! Set the pixels [start_x, end_x) of a row of the system framebuffer to black.
-static void prv_fill_row_black(GBitmap *bitmap, int16_t y, int16_t start_x, int16_t end_x) {
+//! Fill the pixels [start_x, end_x) of a row of the system framebuffer.
+static void prv_fill_row(GBitmap *bitmap, int16_t y, int16_t start_x, int16_t end_x, GColor color) {
   if (gbitmap_is_scaled2(bitmap)) {
     GBitmap stored = gbitmap_scaled2_get_stored(bitmap);
-    prv_fill_row_black(&stored, 2 * y, 2 * start_x, 2 * end_x);
-    prv_fill_row_black(&stored, 2 * y + 1, 2 * start_x, 2 * end_x);
+    prv_fill_row(&stored, 2 * y, 2 * start_x, 2 * end_x, color);
+    prv_fill_row(&stored, 2 * y + 1, 2 * start_x, 2 * end_x, color);
     return;
   }
   const GBitmapDataRowInfo row_info = gbitmap_get_data_row_info(bitmap, y);
@@ -957,15 +957,17 @@ static void prv_fill_row_black(GBitmap *bitmap, int16_t y, int16_t start_x, int1
     return;
   }
 #if PBL_COLOR
-  memset(&row_info.data[start_x], GColorBlack.argb, end_x - start_x);
+  memset(&row_info.data[start_x], color.argb, end_x - start_x);
 #else
+  const uint8_t fill = gcolor_equal(color, GColorWhite) ? 0xff : 0;
   for (int16_t x = start_x; x < end_x;) {
     if ((x % 8 == 0) && (end_x - x >= 8)) {
       const int16_t num_bytes = (end_x - x) / 8;
-      memset(&row_info.data[x / 8], 0, num_bytes);
+      memset(&row_info.data[x / 8], fill, num_bytes);
       x += num_bytes * 8;
     } else {
-      row_info.data[x / 8] &= ~(1 << (x % 8));
+      const uint8_t mask = 1 << (x % 8);
+      row_info.data[x / 8] = (row_info.data[x / 8] & ~mask) | (fill & mask);
       x++;
     }
   }
@@ -1054,8 +1056,8 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
         dst_y_coord -= scale_to.origin.y;
         if (dst_y_coord < 0 || dst_y_coord >= scale_to.size.h) {
           // The bar above or below the app
-          prv_fill_row_black(&dst_bitmap, dst_y_offset, update_rect.origin.x,
-                             update_rect.origin.x + update_rect.size.w);
+          prv_fill_row(&dst_bitmap, dst_y_offset, update_rect.origin.x,
+                       update_rect.origin.x + update_rect.size.w, GColorBlack);
           continue;
         }
       }
@@ -1190,20 +1192,23 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
   } else
 #endif
   {
-    // Bezel mode: centered in a black bezel. The app is as wide or as high as the display when
-    // only the other direction is smaller.
+    // Center the app without scaling. One dimension can already fill the display.
     const GPoint bezel_origin = prv_bezel_origin(GSize(app_width, app_height));
     const int16_t bezel_width = bezel_origin.x;
     const int16_t app_offset_y = bezel_origin.y;
     PBL_ASSERTN((bezel_width >= 0) && (app_height <= PBL_DISPLAY_HEIGHT));
 
-    // set the entire region to be updated to black
+#ifdef CONFIG_APP_BEZEL_WHITE
+    const GColor bezel_color = GColorWhite;
+#else
+    const GColor bezel_color = GColorBlack;
+#endif
     int16_t first_row = PBL_CLAMP(update_rect.origin.y, 0, PBL_DISPLAY_HEIGHT - 1);
     int16_t last_row =
         PBL_CLAMP(update_rect.origin.y + update_rect.size.h, first_row, PBL_DISPLAY_HEIGHT);
     for (int16_t y = first_row; y < last_row; y++) {
-      prv_fill_row_black(&dst_bitmap, y, update_rect.origin.x,
-                         update_rect.origin.x + update_rect.size.w);
+      prv_fill_row(&dst_bitmap, y, update_rect.origin.x,
+                   update_rect.origin.x + update_rect.size.w, bezel_color);
     }
 
     // bitblt the region of the app framebuffer into the display framebuffer
