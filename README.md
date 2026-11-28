@@ -14,7 +14,7 @@
 
 ## LilyGO T-Deck Pro
 
-[T-Deck Pro setup, flashing and app development](extras/t-deck-pro/README.md)
+[T-Deck Pro setup, flashing, watchfaces and app development](extras/t-deck-pro/README.md)
 
 ## Resources
 

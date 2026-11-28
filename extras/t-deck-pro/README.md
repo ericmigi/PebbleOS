@@ -42,7 +42,7 @@ The onboard PDM microphone captures mono audio at 16 kHz. Run `audio rec mic 100
 
 Open **Voice Recorder** from the Launcher to test both paths without a phone. Select **Record**, speak, then select **Stop** or let the recorder stop at the displayed limit. It records up to four seconds, depending on available memory. Select **Play** to hear the clip. The modem starts when the app opens and receives the clip as soon as recording stops. You can select **Play** while it is preparing. Replays use the cached clip while the modem is awake. The modem powers down after 20 idle seconds or when you close the app.
 
-On the cellular hardware variant, the A7682E modem drives the speaker. Run `audio speaker_test` to queue a short WAV and `audio speaker_status` to see the result. Playback takes a few seconds to start while the modem boots. Firmware can queue a complete PCM WAV with `pbl_audio_a7682e_play_wav()`. A driver thread uploads and plays the clip, then powers down the modem. PebbleOS's live PCM app speaker API needs a streaming backend. The separate PCM5102A daughterboard shares several of the modem pins and uses a different audio path. [LilyGO hardware reference](https://github.com/Xinyuan-LilyGO/T-Deck-Pro)
+On the cellular hardware variant, the A7682E modem drives the speaker. Run `audio speaker_test` to queue a short WAV and `audio speaker_status` to see the result. Playback takes a few seconds to start while the modem boots. Firmware can queue a complete PCM WAV with `pbl_audio_a7682e_play_wav()`. A driver thread uploads the clip and can replay it while the modem stays awake. PebbleOS's live PCM app speaker API needs a streaming backend. The separate PCM5102A daughterboard shares several of the modem pins and uses a different audio path. [LilyGO hardware reference](https://github.com/Xinyuan-LilyGO/T-Deck-Pro)
 
 ## Apps and the phone
 
@@ -53,5 +53,21 @@ For USB app installation, run:
 ```sh
 python tools/install_xteink_pbw.py --board t_deck_pro --port "$PORT" path/to/app.pbw
 ```
+
+### My Simple Analog watchface
+
+The T-Deck Pro port of My Simple Analog scales and centers the dial, hands and date together on the 240 × 320 display. The moving second hand can leave a faint trail during partial e-ink refreshes. [Download the native PBW](watchfaces/simple-analog/tdeck-analog.pbw) or [view the MIT-licensed source](watchfaces/simple-analog/).
+
+To install it, open the PBW on the phone with the paired companion app, or use the USB command above with `extras/t-deck-pro/watchfaces/simple-analog/tdeck-analog.pbw`. If the paired phone answers the USB installer’s request with an older copy of the face, briefly disconnect Bluetooth during the USB install, then reconnect it.
+
+To rebuild from the repository root, activate the Python environment from the PebbleOS setup above, set `PEBBLE_SDK` to the exported SDK’s `sdk-core/pebble` directory, and run:
+
+```sh
+cmake -S extras/t-deck-pro/watchfaces/simple-analog -B build-tdeck-analog -G Ninja \
+  -DPEBBLE_PLATFORMS=tdeckpro
+cmake --build build-tdeck-analog
+```
+
+The rebuilt PBW is at `build-tdeck-analog/simple-analog.pbw`.
 
 [Manufacturer pinout and schematics](https://wiki.lilygo.cc/products/t-deck-series/t-deck-pro/) · [Manufacturer reference repository and datasheets](https://github.com/Xinyuan-LilyGO/T-Deck-Pro) · [Newton-re hardware notes](https://github.com/dparnell/newton-re/blob/0e2fc147/docs/host-tdeck-pro.md)
