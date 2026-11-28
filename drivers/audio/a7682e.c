@@ -154,6 +154,12 @@ static int prv_boot(void) {
   return ret;
 }
 
+static void prv_remove_clip(void) {
+  if (prv_command("AT+FSCD=C:/\r", "\r\nOK", 1000) == 0) {
+    (void)prv_command("AT+FSDEL=" WAV_FILENAME "\r", "\r\nOK", 1000);
+  }
+}
+
 static int prv_play(const struct playback *job) {
   int ret = pbl_pinctrl_select_state(&s_uart_pinctrl, PBL_PINCTRL_STATE_DEFAULT);
   if (ret == 0) {
@@ -178,9 +184,14 @@ static int prv_play(const struct playback *job) {
     PBL_LOG_WRN("A7682E did not initialize for audio (%d)", ret);
   }
   if (ret == 0) {
+    // The modem rejects an upload when the file survived an interrupted playback.
+    prv_remove_clip();
     char command[64];
     snprintf(command, sizeof(command), "AT+CFTRANRX=\"" WAV_UPLOAD "\",%zu\r", job->size);
     ret = prv_command(command, ">", 1500);
+    if (ret != 0) {
+      PBL_LOG_WRN("A7682E rejected the WAV upload (%d)", ret);
+    }
   }
   if (ret == 0) {
     prv_reset_reply();
@@ -189,12 +200,13 @@ static int prv_play(const struct playback *job) {
     if (ret == 0) {
       ret = prv_command("AT+CCMXPLAY=\"" WAV_UPLOAD "\",0,0\r", "audio play stop", 12000);
       if (ret != 0) {
+        PBL_LOG_WRN("A7682E WAV playback failed (%d)", ret);
         (void)prv_command("AT+CCMXSTOP\r", "\r\nOK", 1000);
       }
+    } else {
+      PBL_LOG_WRN("A7682E did not finish receiving the WAV (%d)", ret);
     }
-    if (prv_command("AT+FSCD=C:/\r", "\r\nOK", 1000) == 0) {
-      (void)prv_command("AT+FSDEL=" WAV_FILENAME "\r", "\r\nOK", 1000);
-    }
+    prv_remove_clip();
   }
   (void)prv_command("AT+CPOF\r", "\r\nOK", 1000);
   (void)pbl_uart_rx_disable(&dt_uart1);
