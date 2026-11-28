@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+
+compatible: esp,esp32s3-i2s
+config: AUDIO_ESP32S3_I2S
+class: dai
+define: PBL_AUDIO_ESP32S3_I2S_DEFINE
+args:
+  - name: true
+  - reg: 0
+  - irq: 0
+  - pinctrl: default

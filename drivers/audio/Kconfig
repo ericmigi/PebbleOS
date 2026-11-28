@@ -20,6 +20,22 @@ menuconfig AUDIO
 
 if AUDIO
 
+config AUDIO_TDECK_A7682E
+    bool "T-Deck Pro A7682E WAV playback"
+    default y
+    depends on BOARD_T_DECK_PRO && UART_ESP32C3
+    help
+      File playback through the audio codec on the cellular daughterboard.
+      This owns the modem UART and power controls during playback.
+
+config AUDIO_ESP32S3_I2S
+    bool "ESP32-S3 I2S"
+    default y
+    depends on DT_HAS_ESP_ESP32S3_I2S_ENABLED
+    select PINCTRL
+    help
+      Capture from a digital microphone through the I2S0 PDM-to-PCM converter.
+
 config AUDIO_AMP_GPIO
     bool "GPIO amplifier"
     default y

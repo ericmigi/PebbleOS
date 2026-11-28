@@ -8,3 +8,7 @@
 #include "esp32s3-flash-16m.dtsi"
 	};
 };
+
+&uart1 {
+	status = "okay";
+};

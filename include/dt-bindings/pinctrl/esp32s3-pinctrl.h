@@ -11,6 +11,15 @@
 #define ESP32S3_NOSIG    0x1ff
 #define ESP32S3_SIG_GPIO 0x100
 
+/* ESP-IDF components/soc/esp32s3/include/soc/gpio_sig_map.h.
+ * U1TXD_OUT_IDX and U1RXD_IN_IDX are both 15. Index 17 is UART1 DTR/DSR.
+ */
+#define ESP32S3_SIG_U1TXD 15
+#define ESP32S3_SIG_U1RXD 15
+
+#define ESP32S3_SIG_I2S0I_DATA 25
+#define ESP32S3_SIG_I2S0I_WS   27
+
 /* GPSPI2 signals in the ESP32-S3 GPIO matrix (soc/gpio_sig_map.h) */
 #define ESP32S3_SIG_FSPICLK 101
 #define ESP32S3_SIG_FSPIQ   102

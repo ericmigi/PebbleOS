@@ -3,6 +3,7 @@
 
 pbl_library()
 pbl_library_sources(audio.c)
+pbl_library_sources_ifdef(CONFIG_AUDIO_ESP32S3_I2S esp32s3_i2s.c)
 pbl_library_sources_ifdef(CONFIG_AUDIO_AMP_GPIO amp_gpio.c)
 pbl_library_sources_ifdef(CONFIG_AUDIO_SF32LB52_AUDCODEC sf32lb52_audcodec.c)
 pbl_library_sources_ifdef(CONFIG_AUDIO_SF32LB52_PDM sf32lb52_pdm.c)
@@ -13,3 +14,4 @@ pbl_library_sources_ifdef(CONFIG_AUDIO_NRF5_I2S nrf5_i2s.c)
 pbl_library_sources_ifdef(CONFIG_AUDIO_DA7212 da7212.c)
 pbl_library_sources_ifdef(CONFIG_AUDIO_DMIC dmic.c)
 pbl_library_sources_ifdef(CONFIG_AUDIO_SHELL shell.c)
+pbl_library_sources_ifdef(CONFIG_AUDIO_TDECK_A7682E a7682e.c)

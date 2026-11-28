@@ -30,10 +30,17 @@ Open **Notes** from the Launcher. It has six local notes of up to 1,023 characte
 
 - **Space** corrects an unrecognized lowercase word when one likely spelling is sufficiently ahead of the other candidates. Common contractions gain their apostrophe, for example `hows` becomes `how's`. **Backspace** immediately after a correction restores what you typed. Press **Space** again to keep that spelling. Ambiguous pairs such as `its` and `it's` stay as entered.
 - **Alt+Space** cycles the suggestions at the bottom of the editor. **Alt+Enter** inserts the highlighted suggestion. **Enter** starts a new line, **Sym+J/L** moves the caret, and **Alt** or **Sym** selects the printed number and punctuation layer.
+- **Sym+Space** starts dictation through the paired Pebble app. A microphone icon and **Recording** appear in the keyboard row. Press **Sym+Space** again to send the recording or **Backspace** to cancel. PebbleOS inserts the result at the caret in sentence case. On Android, enable a speech recognizer in **Settings → Phone → Speech Recognition**. **Offline Speech Recognition → Local Only** uses a model downloaded to the phone.
 
 The en-US prototype stores 24,576 frequency-ranked words and a prefix index in roughly 205 KiB of read-only flash. It checks the full list for intact words and uses the 1,024 most frequent words for one-edit spelling correction. It uses a frequency gap to avoid ambiguous substitutions. A single word list fits the device’s memory budget and runs locally. Context-sensitive prediction, a personal dictionary and other languages are future work. The dictionary data is derived from [SymSpell’s MIT-licensed frequency list](https://github.com/wolfgarbe/SymSpell/blob/91fe939e9c1259813ee817e95239629c5badf8ec/SymSpell/frequency_dictionary_en_82_765.txt). [AOSP LatinIME suggestion ranking](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/)
 
 To rebuild the dictionary from the linked frequency list, run `python tools/make_text_entry_lexicon.py frequency_dictionary_en_82_765.txt pebble/applib/ui/text_entry/lexicon_en_us.inc`.
+
+## Audio
+
+The onboard PDM microphone captures mono audio at 16 kHz. Run `audio rec mic 1000` in the USB console to check the sample count, levels and overruns.
+
+On the cellular hardware variant, the A7682E modem drives the speaker. Run `audio speaker_test` to queue a short WAV and `audio speaker_status` to see the result. Playback takes a few seconds to start while the modem boots. Firmware can queue a complete PCM WAV with `pbl_audio_a7682e_play_wav()`. A driver thread uploads and plays the clip, then powers down the modem. PebbleOS's live PCM app speaker API needs a streaming backend. The separate PCM5102A daughterboard shares several of the modem pins and uses a different audio path. [LilyGO hardware reference](https://github.com/Xinyuan-LilyGO/T-Deck-Pro)
 
 ## Apps and the phone
 

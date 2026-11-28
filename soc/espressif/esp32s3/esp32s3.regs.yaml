@@ -5,6 +5,7 @@
 config: SOC_ESP32S3
 labels:
   - intmatrix
+  - gdma
   - rtc_cntl
   - system
   - timg0

@@ -72,6 +72,14 @@
 			interrupts = <39>;
 		};
 
+		i2s0: audio-controller@6000f000 {
+			compatible = "esp,esp32s3-i2s";
+			reg = <0x6000f000 0x1000>;
+			interrupts = <66>;
+			#sound-dai-cells = <0>;
+			status = "disabled";
+		};
+
 		io_mux: pinctrl@60009000 {
 			compatible = "esp,esp32c3-pinctrl";
 			reg = <0x60009000 0x1000>;
@@ -117,6 +125,10 @@
 		rng: rng@6003507c {
 			compatible = "esp,esp32c3-rng";
 			reg = <0x6003507c 0x4>;
+		};
+
+		gdma: dma@6003f000 {
+			reg = <0x6003f000 0x1000>;
 		};
 
 		usb_serial_jtag: serial@60038000 {

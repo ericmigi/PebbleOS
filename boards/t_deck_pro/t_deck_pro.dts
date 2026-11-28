@@ -15,6 +15,16 @@
 		stdout-path = &usb_serial_jtag;
 	};
 
+	mic: sound-mic {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "mic";
+		simple-audio-card,format = "pdm";
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s0>;
+		};
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 		button-back {
@@ -104,12 +114,28 @@
 };
 
 &io_mux {
+	pdm_default: pdm-default-state {
+		clk-pin {
+			pinmux = <ESP32S3_PINMUX(18, ESP32S3_NOSIG, ESP32S3_SIG_I2S0I_WS)>;
+		};
+		data-pin {
+			pinmux = <ESP32S3_PINMUX(17, ESP32S3_SIG_I2S0I_DATA, ESP32S3_NOSIG)>;
+			bias-pull-down;
+		};
+	};
+
 	spi2_default: spi2-default-state {
 		out-pins {
 			pinmux = <ESP32S3_PINMUX(36, ESP32S3_NOSIG, ESP32S3_SIG_FSPICLK)>,
 				 <ESP32S3_PINMUX(33, ESP32S3_NOSIG, ESP32S3_SIG_FSPID)>;
 		};
 	};
+};
+
+&i2s0 {
+	pinctrl-0 = <&pdm_default>;
+	pinctrl-names = "default";
+	status = "okay";
 };
 
 &spi2 {

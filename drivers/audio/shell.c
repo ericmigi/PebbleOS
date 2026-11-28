@@ -3,11 +3,16 @@
 
 #include <errno.h>
 #include <inttypes.h>
+#include <stdatomic.h>
+#include <string.h>
 
 #include <pbl/drivers/audio.h>
+#include <pbl/drivers/audio/a7682e.h>
 #include <pbl/drivers/charger.h>
+#include <pbl/kernel/malloc.h>
 #include <pbl/kernel/sem.h>
 #include <pbl/shell/shell.h>
+#include <pbl/util/byteorder.h>
 #include <pbl/util/math.h>
 #include <pbl/util/misc.h>
 #include <pbl/util/size.h>
@@ -332,11 +337,74 @@ static int prv_cmd_tone(const struct pbl_shell *sh, size_t argc, char **argv) {
   return 0;
 }
 
+#ifdef CONFIG_AUDIO_TDECK_A7682E
+static atomic_int s_speaker_test_status = -ENODATA;
+
+static void prv_speaker_test_done(int result, void *context) {
+  pbl_free(context);
+  atomic_store(&s_speaker_test_status, result);
+}
+
+static int prv_cmd_speaker_test(const struct pbl_shell *sh, size_t argc, char **argv) {
+  if (atomic_load(&s_speaker_test_status) == -EINPROGRESS) {
+    return -EBUSY;
+  }
+  static const uint8_t header[] = {
+    'R', 'I', 'F', 'F', 0,  0, 0,   0,   'W', 'A',  'V',  'E', 'f', 'm',  't',
+    ' ', 16,  0,   0,   0,  1, 0,   1,   0,   0x40, 0x1f, 0,   0,   0x80, 0x3e,
+    0,   0,   2,   0,   16, 0, 'd', 'a', 't', 'a',  0,    0,   0,   0,
+  };
+  enum {
+    Frames = 4000,
+    ClipBytes = sizeof(header) + Frames * sizeof(int16_t)
+  };
+  uint8_t *clip = pbl_malloc(ClipBytes);
+  if (!clip) {
+    return -ENOMEM;
+  }
+  memcpy(clip, header, sizeof(header));
+  pbl_put_le32(ClipBytes - 8, clip + 4);
+  pbl_put_le32(Frames * sizeof(int16_t), clip + 40);
+  int16_t *samples = (int16_t *)(clip + sizeof(header));
+  for (unsigned i = 0; i < Frames; ++i) {
+    samples[i] = i % 8 < 4 ? 4500 : -4500;
+  }
+  atomic_store(&s_speaker_test_status, -EINPROGRESS);
+  const int ret = pbl_audio_a7682e_play_wav(clip, ClipBytes, prv_speaker_test_done, clip);
+  if (ret == 0) {
+    pbl_shell_print(sh, "Speaker test queued");
+  } else {
+    pbl_free(clip);
+    atomic_store(&s_speaker_test_status, ret);
+    pbl_shell_error(sh, "Modem playback failed (%d)", ret);
+  }
+  return ret;
+}
+
+static int prv_cmd_speaker_status(const struct pbl_shell *sh, size_t argc, char **argv) {
+  const int ret = atomic_load(&s_speaker_test_status);
+  if (ret == 0) {
+    pbl_shell_print(sh, "Modem played the speaker test");
+  } else if (ret == -EINPROGRESS) {
+    pbl_shell_print(sh, "Speaker test in progress");
+  } else {
+    pbl_shell_print(sh, "Speaker test result: %d", ret);
+  }
+  return 0;
+}
+#endif
+
 static const struct pbl_shell_cmd sub_audio[] = {
   PBL_SHELL_CMD(list, nullptr, "List the devices", prv_cmd_list),
   PBL_SHELL_CMD_ARG(rec, nullptr, "Record and print peak and RMS <dev> <ms> [channels]",
                     prv_cmd_rec, 3, 1),
   PBL_SHELL_CMD_ARG(tone, nullptr, "Play a sine <dev> <hz> <ms> <gain mdB>", prv_cmd_tone, 5, 0),
+#ifdef CONFIG_AUDIO_TDECK_A7682E
+  PBL_SHELL_CMD(speaker_test, nullptr, "Play a short WAV on the cellular speaker",
+                prv_cmd_speaker_test),
+  PBL_SHELL_CMD(speaker_status, nullptr, "Show the result of the cellular speaker test",
+                prv_cmd_speaker_status),
+#endif
   PBL_SHELL_SUBCMD_SET_END,
 };
 
