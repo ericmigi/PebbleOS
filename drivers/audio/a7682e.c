@@ -26,6 +26,7 @@
 #define WAV_UPLOAD   "c:/" WAV_FILENAME
 #define MAX_WAV_SIZE (64U * 1024U)
 #define MODEM_BAUD   115200U
+#define IDLE_MS      20000U
 
 PBL_LOG_MODULE_DECLARE(driver_audio, CONFIG_DRIVER_AUDIO_LOG_LEVEL);
 
@@ -48,10 +49,13 @@ static PBL_SEM_DEFINE(s_queued, 0, 1);
 static struct pbl_thread s_worker;
 PBL_THREAD_STACK_DEFINE(s_stack, 3072);
 static bool s_started;
+static bool s_keep_warm;
 
 struct playback {
   const void *wav;
   size_t size;
+  uint32_t clip_id;
+  bool play;
   void (*done)(int, void *);
   void *context;
 };
@@ -179,7 +183,7 @@ static void prv_max_output_gain(void) {
   }
 }
 
-static int prv_play(const struct playback *job) {
+static int prv_power_on(void) {
   int ret = pbl_pinctrl_select_state(&s_uart_pinctrl, PBL_PINCTRL_STATE_DEFAULT);
   if (ret == 0) {
     ret = pbl_device_init(&dt_uart1.dev);
@@ -191,7 +195,7 @@ static int prv_play(const struct playback *job) {
     ret = pbl_uart_rx_enable(&dt_uart1, prv_rx, nullptr);
   }
   if (ret != 0) {
-    goto done;
+    return ret;
   }
 
   prv_uart_clock();
@@ -201,85 +205,166 @@ static int prv_play(const struct playback *job) {
   }
   if (ret != 0) {
     PBL_LOG_WRN("A7682E did not initialize for audio (%d)", ret);
+    return ret;
   }
-  if (ret == 0) {
-    prv_max_output_gain();
-    // The modem rejects an upload when the file survived an interrupted playback.
+  prv_max_output_gain();
+
+  return 0;
+}
+
+static void prv_power_off(bool ready) {
+  if (ready) {
     prv_remove_clip();
-    char command[64];
-    snprintf(command, sizeof(command), "AT+CFTRANRX=\"" WAV_UPLOAD "\",%zu\r", job->size);
-    ret = prv_command(command, ">", 1500);
-    if (ret != 0) {
-      PBL_LOG_WRN("A7682E rejected the WAV upload (%d)", ret);
-    }
+    (void)prv_command("AT+CPOF\r", "\r\nOK", 1000);
   }
-  if (ret == 0) {
-    prv_reset_reply();
-    prv_send(job->wav, job->size);
-    ret = prv_wait("\r\nOK", 1500);
-    if (ret == 0) {
-      ret = prv_command("AT+CCMXPLAY=\"" WAV_UPLOAD "\",0,0\r", "audio play stop", 12000);
-      if (ret != 0) {
-        PBL_LOG_WRN("A7682E WAV playback failed (%d)", ret);
-        (void)prv_command("AT+CCMXSTOP\r", "\r\nOK", 1000);
-      }
-    } else {
-      PBL_LOG_WRN("A7682E did not finish receiving the WAV (%d)", ret);
-    }
-    prv_remove_clip();
-  }
-  (void)prv_command("AT+CPOF\r", "\r\nOK", 1000);
   (void)pbl_uart_rx_disable(&dt_uart1);
   (void)pbl_gpio_set_raw(&s_power, false);
   (void)pbl_gpio_configure(&s_dtr, PBL_GPIO_INPUT);
   (void)pbl_gpio_configure(&s_key, PBL_GPIO_INPUT);
-
-done:
   (void)pbl_gpio_configure(&s_uart_tx, PBL_GPIO_INPUT | PBL_GPIO_PULL_DOWN);
   (void)pbl_gpio_configure(&s_uart_rx, PBL_GPIO_INPUT | PBL_GPIO_PULL_DOWN);
+}
+
+static int prv_upload(const struct playback *job) {
+  prv_remove_clip();
+  char command[64];
+  snprintf(command, sizeof(command), "AT+CFTRANRX=\"" WAV_UPLOAD "\",%zu\r", job->size);
+  int ret = prv_command(command, ">", 1500);
+  if (ret == 0) {
+    prv_reset_reply();
+    prv_send(job->wav, job->size);
+    ret = prv_wait("\r\nOK", 1500);
+  }
+  if (ret != 0) {
+    PBL_LOG_WRN("A7682E WAV upload failed (%d)", ret);
+  }
+  return ret;
+}
+
+static int prv_play_file(void) {
+  const int ret = prv_command("AT+CCMXPLAY=\"" WAV_UPLOAD "\",0,0\r", "audio play stop", 12000);
+  if (ret != 0) {
+    PBL_LOG_WRN("A7682E WAV playback failed (%d)", ret);
+    (void)prv_command("AT+CCMXSTOP\r", "\r\nOK", 1000);
+  }
   return ret;
 }
 
 static void prv_worker(void *unused) {
+  bool ready = false;
+  uint32_t cached_clip = 0;
   for (;;) {
-    (void)pbl_sem_take(&s_queued, PBL_FOREVER);
+    const int wake = pbl_sem_take(&s_queued, ready ? PBL_MSEC(IDLE_MS) : PBL_FOREVER);
     pbl_mutex_lock(&s_lock, PBL_FOREVER);
     const struct playback job = s_playback;
+    const bool warm = s_keep_warm;
     pbl_mutex_unlock(&s_lock);
 
-    const int result = prv_play(&job);
+    if (!job.wav && (wake != 0 || !warm)) {
+      if (ready) {
+        prv_power_off(true);
+        ready = false;
+        cached_clip = 0;
+      }
+      continue;
+    }
+
+    int result = 0;
+    if (!ready) {
+      result = prv_power_on();
+      ready = result == 0;
+      if (!ready) {
+        prv_power_off(false);
+      }
+    }
+    if (!job.wav) {
+      continue;
+    }
+    if (result == 0 && (!job.clip_id || job.clip_id != cached_clip)) {
+      result = prv_upload(&job);
+      cached_clip = result == 0 ? job.clip_id : 0;
+    }
+    if (result == 0 && job.play) {
+      result = prv_play_file();
+    }
+    if (result != 0) {
+      cached_clip = 0;
+    }
     pbl_mutex_lock(&s_lock, PBL_FOREVER);
     s_playback.wav = nullptr;
+    const bool keep = s_keep_warm;
     pbl_mutex_unlock(&s_lock);
     job.done(result, job.context);
+    if (ready && (!keep || result != 0)) {
+      prv_power_off(true);
+      ready = false;
+      cached_clip = 0;
+    }
   }
 }
 
-int pbl_audio_a7682e_play_wav(const void *wav, size_t size, void (*done)(int, void *),
-                              void *context) {
+static int prv_start_worker(void) {
+  if (s_started) {
+    return 0;
+  }
+  const struct pbl_thread_attr attr = {
+    .name = "A7682E Audio",
+    .entry = prv_worker,
+    .prio = 2,
+    .privileged = true,
+    .stack = s_stack,
+    .stack_size = sizeof(s_stack),
+  };
+  const int ret = pbl_thread_create(&s_worker, &attr);
+  s_started = ret == 0;
+  return ret;
+}
+
+int pbl_audio_a7682e_warmup(void) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const int ret = prv_start_worker();
+  if (ret == 0) {
+    s_keep_warm = true;
+    pbl_sem_give(&s_queued);
+  }
+  pbl_mutex_unlock(&s_lock);
+  return ret;
+}
+
+void pbl_audio_a7682e_cooldown(void) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (s_started && s_keep_warm) {
+    s_keep_warm = false;
+    pbl_sem_give(&s_queued);
+  }
+  pbl_mutex_unlock(&s_lock);
+}
+
+int pbl_audio_a7682e_cached_wav(uint32_t clip_id, const void *wav, size_t size, bool play,
+                                void (*done)(int, void *), void *context) {
   if (!wav || !done || size < 44 || size > MAX_WAV_SIZE || memcmp(wav, "RIFF", 4) != 0 ||
       memcmp((const uint8_t *)wav + 8, "WAVE", 4) != 0) {
     return -EINVAL;
   }
 
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
-  int ret = s_playback.wav ? -EBUSY : 0;
-  if (ret == 0 && !s_started) {
-    const struct pbl_thread_attr attr = {
-      .name = "A7682E Audio",
-      .entry = prv_worker,
-      .prio = 2,
-      .privileged = true,
-      .stack = s_stack,
-      .stack_size = sizeof(s_stack),
-    };
-    ret = pbl_thread_create(&s_worker, &attr);
-    s_started = ret == 0;
-  }
+  const int ret = s_playback.wav ? -EBUSY : prv_start_worker();
   if (ret == 0) {
-    s_playback = (struct playback){.wav = wav, .size = size, .done = done, .context = context};
+    s_playback = (struct playback){
+      .wav = wav,
+      .size = size,
+      .clip_id = clip_id,
+      .play = play,
+      .done = done,
+      .context = context,
+    };
     pbl_sem_give(&s_queued);
   }
   pbl_mutex_unlock(&s_lock);
   return ret;
+}
+
+int pbl_audio_a7682e_play_wav(const void *wav, size_t size, void (*done)(int, void *),
+                              void *context) {
+  return pbl_audio_a7682e_cached_wav(0, wav, size, true, done, context);
 }

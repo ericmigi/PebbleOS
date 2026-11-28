@@ -40,7 +40,7 @@ To rebuild the dictionary from the linked frequency list, run `python tools/make
 
 The onboard PDM microphone captures mono audio at 16 kHz. Run `audio rec mic 1000` in the USB console to check the sample count, levels and overruns.
 
-Open **Voice Recorder** from the Launcher to test both paths without a phone. Select **Record**, speak, then select **Stop** or let the recorder stop at the displayed limit. It records up to four seconds, depending on available memory. Select **Play** to hear the clip after the modem starts. Playback boosts quiet recordings, and the app keeps one clip in memory while it is open.
+Open **Voice Recorder** from the Launcher to test both paths without a phone. Select **Record**, speak, then select **Stop** or let the recorder stop at the displayed limit. It records up to four seconds, depending on available memory. Select **Play** to hear the clip. The modem starts when the app opens and receives the clip as soon as recording stops. You can select **Play** while it is preparing. Replays use the cached clip while the modem is awake. The modem powers down after 20 idle seconds or when you close the app.
 
 On the cellular hardware variant, the A7682E modem drives the speaker. Run `audio speaker_test` to queue a short WAV and `audio speaker_status` to see the result. Playback takes a few seconds to start while the modem boots. Firmware can queue a complete PCM WAV with `pbl_audio_a7682e_play_wav()`. A driver thread uploads and plays the clip, then powers down the modem. PebbleOS's live PCM app speaker API needs a streaming backend. The separate PCM5102A daughterboard shares several of the modem pins and uses a different audio path. [LilyGO hardware reference](https://github.com/Xinyuan-LilyGO/T-Deck-Pro)
 

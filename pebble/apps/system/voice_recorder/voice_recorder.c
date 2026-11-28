@@ -32,6 +32,7 @@ typedef struct {
   atomic_int playback_result;
   size_t capacity;
   size_t samples;
+  uint32_t id;
   bool leveled;
   uint8_t wav[];
 } RecorderClip;
@@ -44,9 +45,14 @@ typedef struct {
   RecorderClip *clip;
   AppTimer *timer;
   bool recording;
+  bool preparing;
   bool playing;
+  bool play_requested;
   char status_text[48];
 } RecorderApp;
+
+static uint32_t s_next_clip_id;
+static void prv_submit(RecorderApp *app, bool play);
 
 static void prv_release(RecorderClip *clip) {
   if (clip && atomic_fetch_sub(&clip->references, 1) == 1) {
@@ -69,7 +75,11 @@ static void prv_clip_ready(RecorderApp *app) {
 static void prv_stop(RecorderApp *app) {
   mic_capture_stop();
   app->recording = false;
-  prv_clip_ready(app);
+  if (app->clip->samples) {
+    prv_submit(app, false);
+  } else {
+    prv_clip_ready(app);
+  }
 }
 
 static void prv_data(const int16_t *samples, size_t count, void *context) {
@@ -114,7 +124,7 @@ static void prv_record(RecorderApp *app) {
     prv_stop(app);
     return;
   }
-  if (app->playing) {
+  if (app->playing || app->preparing) {
     return;
   }
   if (!app->clip) {
@@ -132,6 +142,11 @@ static void prv_record(RecorderApp *app) {
   }
   app->clip->samples = 0;
   app->clip->leveled = false;
+  if (++s_next_clip_id == 0) {
+    ++s_next_clip_id;
+  }
+  app->clip->id = s_next_clip_id;
+  (void)pbl_audio_a7682e_warmup();
   app->recording = true;
   snprintf(app->status_text, sizeof(app->status_text), "Recording up to %u s",
            (unsigned)(app->clip->capacity / RATE));
@@ -208,37 +223,57 @@ static void prv_check_playback(void *context) {
   app->timer = NULL;
   const int result = atomic_load(&app->clip->playback_result);
   if (result == -EINPROGRESS) {
-    app->timer = app_timer_register(250, prv_check_playback, app);
+    app->timer = app_timer_register(80, prv_check_playback, app);
     return;
   }
+  const bool prepare = app->preparing;
+  app->preparing = false;
   app->playing = false;
+  if (prepare && app->play_requested) {
+    app->play_requested = false;
+    prv_submit(app, true);
+    return;
+  }
   if (result == 0) {
     prv_clip_ready(app);
   } else {
-    prv_status(app, "Could not play clip");
+    prv_status(app, prepare ? "Select Play to retry" : "Could not play clip");
   }
+}
+
+static void prv_submit(RecorderApp *app, bool play) {
+  RecorderClip *clip = app->clip;
+  prv_level_clip(clip);
+  prv_write_wav_header(clip);
+  atomic_store(&clip->playback_result, -EINPROGRESS);
+  atomic_fetch_add(&clip->references, 1);
+  const int result = pbl_audio_a7682e_cached_wav(clip->id, clip->wav,
+                                                 WAV_HEADER_SIZE + clip->samples * SAMPLE_BYTES,
+                                                 play, prv_playback_done, clip);
+  if (result != 0) {
+    atomic_store(&clip->playback_result, result);
+    prv_release(clip);
+    prv_status(app, !play              ? "Select Play to retry"
+                    : result == -EBUSY ? "Speaker busy"
+                                       : "Could not play clip");
+    return;
+  }
+  app->preparing = !play;
+  app->playing = play;
+  prv_status(app, play ? "Playing clip..." : "Preparing clip...");
+  prv_check_playback(app);
 }
 
 static void prv_play(RecorderApp *app) {
   if (app->playing || app->recording || !app->clip || !app->clip->samples) {
     return;
   }
-  RecorderClip *clip = app->clip;
-  prv_level_clip(clip);
-  prv_write_wav_header(clip);
-  atomic_store(&clip->playback_result, -EINPROGRESS);
-  atomic_fetch_add(&clip->references, 1);
-  const int result = pbl_audio_a7682e_play_wav(
-      clip->wav, WAV_HEADER_SIZE + clip->samples * SAMPLE_BYTES, prv_playback_done, clip);
-  if (result != 0) {
-    atomic_store(&clip->playback_result, result);
-    prv_release(clip);
-    prv_status(app, result == -EBUSY ? "Speaker busy" : "Could not play clip");
+  if (app->preparing) {
+    app->play_requested = true;
+    prv_status(app, "Preparing to play...");
     return;
   }
-  app->playing = true;
-  prv_status(app, "Starting speaker and playing...");
-  prv_check_playback(app);
+  prv_submit(app, true);
 }
 
 static uint16_t prv_rows(MenuLayer *menu, uint16_t section, void *context) {
@@ -261,7 +296,7 @@ static void prv_draw(GContext *ctx, const Layer *cell, MenuIndex *index, void *c
 
 static void prv_choose(MenuLayer *menu, MenuIndex *index, void *context) {
   RecorderApp *app = context;
-  if (app->playing && !app->timer) {
+  if ((app->playing || app->preparing) && !app->timer) {
     prv_check_playback(app);
   }
   if (index->row == 0) {
@@ -301,8 +336,10 @@ static void prv_main(void) {
   menu_layer_set_click_config_onto_window(&app->menu, &app->window);
   layer_add_child(root, menu_layer_get_layer(&app->menu));
   app_window_stack_push(&app->window, false);
+  (void)pbl_audio_a7682e_warmup();
   app_event_loop();
   mic_capture_stop();
+  pbl_audio_a7682e_cooldown();
   if (app->timer) {
     app_timer_cancel(app->timer);
   }
