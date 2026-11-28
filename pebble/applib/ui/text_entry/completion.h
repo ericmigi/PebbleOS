@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 
 enum {
@@ -12,3 +13,5 @@ enum {
 // These pointers refer to the immutable dictionary. Unfilled entries are NULL.
 void text_entry_complete(const char *word, size_t length, const char *out[TEXT_ENTRY_CANDIDATES]);
 const char *text_entry_correct(const char *word, size_t length);
+
+void text_entry_sentence_case(char *text, bool sentence_start);

@@ -168,6 +168,7 @@ static void prv_start_recording(void) {
   cl_assert_equal_i(event.type, PEBBLE_VOICE_SERVICE_EVENT);
   cl_assert_equal_i(event.voice_service.type, VoiceEventTypeSessionSetup);
   cl_assert_equal_i(event.voice_service.status, VoiceStatusSuccess);
+  cl_assert_equal_i(event.voice_service.session_id, AUDIO_SESSION_ID);
 }
 
 // Stops the recording: the session waits for the result and the result timeout is running.
@@ -190,6 +191,7 @@ static void prv_assert_retry_event(VoiceEndpointService service) {
   cl_assert_equal_i(event.voice_service.type, VoiceEventTypeServiceRetry);
   cl_assert_equal_i(event.voice_service.status, VoiceStatusSuccess);
   cl_assert_equal_i(event.voice_service.service, service);
+  cl_assert_equal_i(event.voice_service.session_id, AUDIO_SESSION_ID);
   cl_assert_equal_p(event.voice_service.data, nullptr);
 }
 
@@ -199,6 +201,7 @@ static PebbleEvent prv_assert_event(VoiceEventType type, VoiceStatus status) {
   cl_assert_equal_i(event.type, PEBBLE_VOICE_SERVICE_EVENT);
   cl_assert_equal_i(event.voice_service.type, type);
   cl_assert_equal_i(event.voice_service.status, status);
+  cl_assert_equal_i(event.voice_service.session_id, AUDIO_SESSION_ID);
   return event;
 }
 

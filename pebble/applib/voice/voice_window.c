@@ -76,9 +76,6 @@ static PropertyAnimation *prv_create_int16_prop_anim(int16_t from, int16_t to, u
                                                      void *subject);
 static void prv_handle_stop_transition(VoiceUiData *data);
 static void prv_voice_window_push(VoiceUiData *data);
-size_t sys_voice_get_transcription_from_event(PebbleVoiceServiceEvent *e, char *buffer,
-                                              size_t buffer_size);
-
 static WindowStack *prv_get_window_stack(void) {
   if (pebble_task_get_current() == PebbleTask_App) {
     return app_state_get_window_stack();

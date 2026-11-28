@@ -2,7 +2,7 @@
 
 #include "completion.h"
 
-
+#include <ctype.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -157,4 +157,31 @@ const char *text_entry_correct(const char *word, size_t length) {
     }
   }
   return best;
+}
+
+void text_entry_sentence_case(char *text, bool sentence_start) {
+  unsigned char *cursor = (unsigned char *)text;
+  while (*cursor) {
+    if (!isalnum(*cursor) && *cursor < 128) {
+      sentence_start |= strchr(".!?\n", *cursor) != NULL;
+      cursor++;
+      continue;
+    }
+
+    unsigned char *word = cursor++;
+    bool title_case = true;
+    while (isalnum(*cursor) || *cursor >= 128 || *cursor == '\'') {
+      title_case &= !isupper(*cursor) && !isdigit(*cursor);
+      cursor++;
+    }
+    const bool personal_pronoun =
+        tolower(*word) == 'i' && (cursor == word + 1 || word[1] == '\'' ||
+                                  (cursor - word >= 4 && memcmp(word + 1, "\xe2\x80\x99", 3) == 0));
+    if (personal_pronoun || (sentence_start && title_case)) {
+      *word = (unsigned char)toupper(*word);
+    } else if (title_case) {
+      *word = (unsigned char)tolower(*word);
+    }
+    sentence_start = false;
+  }
 }

@@ -445,10 +445,11 @@ typedef struct {
   char sentence[];
 } PebbleVoiceServiceEventData;
 
-typedef struct PBL_PACKED { // 7 bytes
+typedef struct PBL_PACKED {
   VoiceEventType type : 8;
   VoiceStatus status : 8;
   VoiceEndpointService service : 8; //!< Set for VoiceEventTypeServiceRetry
+  VoiceSessionId session_id;
   PebbleVoiceServiceEventData *data;
 } PebbleVoiceServiceEvent;
 

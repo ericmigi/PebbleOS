@@ -5,6 +5,7 @@
 
 #include "loading_layer.h"
 #include "transcription_dialog.h"
+#include "voice_window.h"
 
 #include <stdint.h>
 
@@ -21,6 +22,9 @@
 #include <applib/ui/text_layer.h>
 #include <applib/ui/window.h>
 #include <applib/voice/dictation_session.h>
+
+size_t sys_voice_get_transcription_from_event(PebbleVoiceServiceEvent *event, char *buffer,
+                                              size_t buffer_size);
 
 typedef enum {
   StateStart,               // Start state. Nothing happens

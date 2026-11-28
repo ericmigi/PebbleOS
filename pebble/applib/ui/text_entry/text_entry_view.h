@@ -12,6 +12,10 @@
 #include <applib/ui/text_entry/completion.h>
 #include <applib/ui/ui.h>
 
+#if defined(CONFIG_MIC) && defined(CONFIG_SERVICE_VOICE)
+#define TEXT_ENTRY_VOICE
+#endif
+
 typedef struct TextEntryView {
   Window window;
   Layer canvas;
@@ -37,6 +41,18 @@ typedef struct TextEntryView {
   bool keep_typed_word;
   uint8_t selected;
   uint8_t modifiers;
+#ifdef TEXT_ENTRY_VOICE
+  EventServiceInfo voice_events;
+  EventServiceInfo voice_focus_events;
+  AppTimer *voice_timer;
+  VoiceSessionId voice_session;
+  enum {
+    TextEntryVoiceIdle,
+    TextEntryVoiceConnecting,
+    TextEntryVoiceRecording,
+    TextEntryVoiceTranscribing,
+  } voice_state;
+#endif
 } TextEntryView;
 
 // text must contain a NUL-terminated buffer. A successful save pops the editor.

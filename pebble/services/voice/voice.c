@@ -67,7 +67,7 @@ static uint32_t s_session_generation = 0;   // Monotonic session counter
 static uint32_t s_timeout_generation = 0;   // Generation tied to currently scheduled timeout
 static bool s_teardown_in_progress = false; // Debounce concurrent teardown paths
 
-static void prv_send_event(VoiceEventType event_type, VoiceStatus status,
+static void prv_send_event(VoiceSessionId session_id, VoiceEventType event_type, VoiceStatus status,
                            PebbleVoiceServiceEventData *data);
 
 static void prv_audio_data_handler(int16_t *samples, size_t sample_count, void *context) {
@@ -234,13 +234,14 @@ static bool prv_start_recording(void) {
   return true;
 }
 
-static void prv_send_event(VoiceEventType event_type, VoiceStatus status,
+static void prv_send_event(VoiceSessionId session_id, VoiceEventType event_type, VoiceStatus status,
                            PebbleVoiceServiceEventData *data) {
   PebbleEvent event = {
     .type = PEBBLE_VOICE_SERVICE_EVENT,
     .voice_service = {
       .type = event_type,
       .status = status,
+      .session_id = session_id,
       .data = data,
     }
   };
@@ -277,13 +278,14 @@ static void prv_handle_subsystem_started(SessionState transition_to_state) {
     PBL_LOG_DBG("Starting recording now that both subsystems are ready");
     if (!prv_start_recording()) {
       PBL_LOG_ERR("Voice session setup failed while starting recording");
+      const VoiceSessionId session_id = s_session_id;
       prv_cancel_session();
-      prv_send_event(VoiceEventTypeSessionSetup, VoiceStatusErrorGeneric, nullptr);
+      prv_send_event(session_id, VoiceEventTypeSessionSetup, VoiceStatusErrorGeneric, nullptr);
       return;
     }
 
     // Indicate to the UI that we have started recording
-    prv_send_event(VoiceEventTypeSessionSetup, VoiceStatusSuccess, nullptr);
+    prv_send_event(s_session_id, VoiceEventTypeSessionSetup, VoiceStatusSuccess, nullptr);
   }
 }
 
@@ -300,10 +302,11 @@ static void prv_session_result_timeout(struct pbl_work *work) {
 
   PBL_ASSERTN(s_state == SessionState_WaitForSessionResult);
 
+  const VoiceSessionId session_id = s_session_id;
   prv_reset();
   PBL_LOG_WRN("Timeout waiting for session result");
 
-  prv_send_event(VoiceEventTypeSessionResult, VoiceStatusTimeout, nullptr);
+  prv_send_event(session_id, VoiceEventTypeSessionResult, VoiceStatusTimeout, nullptr);
 
   pbl_mutex_unlock(&s_lock);
 }
@@ -322,10 +325,11 @@ static void prv_session_setup_timeout(struct pbl_work *work) {
               s_state == SessionState_VoiceEndpointSetupReceived ||
               s_state == SessionState_AudioEndpointSetupReceived);
 
+  const VoiceSessionId session_id = s_session_id;
   prv_cancel_session();
   PBL_LOG_WRN("Timeout waiting for session setup result ");
 
-  prv_send_event(VoiceEventTypeSessionSetup, VoiceStatusTimeout, nullptr);
+  prv_send_event(session_id, VoiceEventTypeSessionSetup, VoiceStatusTimeout, nullptr);
 
   pbl_mutex_unlock(&s_lock);
 }
@@ -529,6 +533,7 @@ void voice_handle_session_setup_result(VoiceEndpointResult result,
     goto unlock;
   }
 
+  const VoiceSessionId session_id = s_session_id;
   bool has_error = true;
 
   if (s_state != SessionState_StartSession && s_state != SessionState_AudioEndpointSetupReceived &&
@@ -538,7 +543,7 @@ void voice_handle_session_setup_result(VoiceEndpointResult result,
                                     ? VoiceEventTypeSessionSetup
                                     : VoiceEventTypeSessionResult;
     prv_cancel_session();
-    prv_send_event(event_type, VoiceStatusErrorGeneric, nullptr);
+    prv_send_event(session_id, event_type, VoiceStatusErrorGeneric, nullptr);
     goto done;
   }
 
@@ -553,7 +558,7 @@ void voice_handle_session_setup_result(VoiceEndpointResult result,
     PBL_LOG_WRN("Session setup result for session type %d, requested %d", session_type,
                 s_session_type);
     prv_cancel_session();
-    prv_send_event(VoiceEventTypeSessionSetup, VoiceStatusErrorGeneric, nullptr);
+    prv_send_event(session_id, VoiceEventTypeSessionSetup, VoiceStatusErrorGeneric, nullptr);
     goto done;
   }
 
@@ -562,7 +567,7 @@ void voice_handle_session_setup_result(VoiceEndpointResult result,
     prv_cancel_session();
     VoiceStatus status = prv_get_status_from_result(result);
     PBL_LOG_WRN("Error occurred setting up session: %d", result);
-    prv_send_event(VoiceEventTypeSessionSetup, status, nullptr);
+    prv_send_event(session_id, VoiceEventTypeSessionSetup, status, nullptr);
     goto done;
   }
 
@@ -578,7 +583,7 @@ void voice_handle_session_setup_result(VoiceEndpointResult result,
           "Received session setup result for non-app session when an app "
           "session result was expected");
     }
-    prv_send_event(VoiceEventTypeSessionSetup, VoiceStatusErrorGeneric, nullptr);
+    prv_send_event(session_id, VoiceEventTypeSessionSetup, VoiceStatusErrorGeneric, nullptr);
     goto done;
   }
 
@@ -646,7 +651,7 @@ static bool prv_handle_dictation_nlp_result_common(VoiceEndpointResult result,
     VoiceEventType event_type = (s_state <= SessionState_StartSession)
                                     ? VoiceEventTypeSessionSetup
                                     : VoiceEventTypeSessionResult;
-    prv_send_event(event_type, VoiceStatusErrorGeneric, nullptr);
+    prv_send_event(s_session_id, event_type, VoiceStatusErrorGeneric, nullptr);
     return false;
   }
 
@@ -655,14 +660,14 @@ static bool prv_handle_dictation_nlp_result_common(VoiceEndpointResult result,
         "Received session result for wrong session (Expected: "
         "%" PRIu16 "; Received: %" PRIu16,
         s_session_id, session_id);
-    prv_send_event(VoiceEventTypeSessionResult, VoiceStatusErrorGeneric, nullptr);
+    prv_send_event(s_session_id, VoiceEventTypeSessionResult, VoiceStatusErrorGeneric, nullptr);
     return false;
   }
 
   if (result != VoiceEndpointResultSuccess) {
     VoiceStatus status = prv_get_status_from_result(result);
     PBL_LOG_WRN("Error occurred processing result: %d", result);
-    prv_send_event(VoiceEventTypeSessionResult, status, nullptr);
+    prv_send_event(s_session_id, VoiceEventTypeSessionResult, status, nullptr);
     return false;
   }
 
@@ -679,7 +684,7 @@ static bool prv_handle_dictation_nlp_result_common(VoiceEndpointResult result,
           "Received session result for non-app session when an app "
           "session result was expected");
     }
-    prv_send_event(VoiceEventTypeSessionResult, VoiceStatusErrorGeneric, nullptr);
+    prv_send_event(s_session_id, VoiceEventTypeSessionResult, VoiceStatusErrorGeneric, nullptr);
     return false;
   }
 
@@ -721,7 +726,7 @@ void voice_handle_dictation_result(VoiceEndpointResult result, AudioEndpointSess
     PBL_LOG_DBG("Transcription received (%" PRIu32 " B)", (uint32_t)sentence_size);
   }
 
-  prv_send_event(VoiceEventTypeSessionResult, VoiceStatusSuccess, event_data);
+  prv_send_event(s_session_id, VoiceEventTypeSessionResult, VoiceStatusSuccess, event_data);
 
 unlock:
   prv_reset();
@@ -747,7 +752,7 @@ void voice_handle_nlp_result(VoiceEndpointResult result, AudioEndpointSessionId 
   };
   strncpy(event_data->sentence, reminder, sentence_size);
 
-  prv_send_event(VoiceEventTypeSessionResult, VoiceStatusSuccess, event_data);
+  prv_send_event(s_session_id, VoiceEventTypeSessionResult, VoiceStatusSuccess, event_data);
 
 unlock:
   prv_reset();
@@ -787,6 +792,7 @@ void voice_handle_service_retry(AudioEndpointSessionId session_id, VoiceEndpoint
         .type = VoiceEventTypeServiceRetry,
         .status = VoiceStatusSuccess,
         .service = service,
+        .session_id = s_session_id,
       },
     };
     event_put(&event);

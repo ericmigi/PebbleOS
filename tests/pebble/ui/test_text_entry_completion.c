@@ -51,3 +51,12 @@ void test_text_entry_completion__finds_words_outside_the_original_dictionary(voi
   text_entry_complete("zz", 2, results);
   cl_assert(results[0] == NULL);
 }
+void test_text_entry_completion__puts_transcript_in_sentence_case(void) {
+  char text[] = "This Is A Test. i Know I'm Using NASA's ESP32 With An iPhone!";
+  text_entry_sentence_case(text, true);
+  cl_assert_equal_s(text, "This is a test. I know I'm using NASA's ESP32 with an iPhone!");
+
+  char continuation[] = "This Is A Continuation";
+  text_entry_sentence_case(continuation, false);
+  cl_assert_equal_s(continuation, "this is a continuation");
+}
