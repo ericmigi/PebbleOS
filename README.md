@@ -10,9 +10,7 @@
 
 ## E-ink devices
 
-- [Xteink X4 and X4 Pro](extras/xteink/README.md)
-- [LilyGO T-Deck Pro](extras/t-deck-pro/README.md)
-- [Pebble mobile app and JSON device profiles](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices#e-ink-devices)
+[Setup, firmware, apps and development for e-ink devices](extras/eink-devices/README.md)
 
 ## Resources
 

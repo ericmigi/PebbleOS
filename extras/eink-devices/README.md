@@ -1,13 +1,21 @@
-# PebbleOS for the Xteink X4 and X4 Pro
+# PebbleOS for e-ink devices
 
-| Reader | Firmware board | App target | Apps |
-| --- | --- | --- | --- |
-| X4 | `xteink_x4` | `xteinkx4` | Native RISC-V |
-| X4 Pro | `xteink_x4_pro` | `xteinkx4pro` | Native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa |
+[Install on Xteink](#xteink-x4-and-x4-pro) · [Install on T-Deck Pro](#lilygo-t-deck-pro) · [Build for BOOX Picco](#boox-picco) · [Set up the Pebble mobile app](#pebble-mobileapp-and-json-device-profiles) · [Build and test](#build-firmware-from-source)
 
-Both readers have a 480 × 800 physical panel and a 240 × 400 native app canvas. The [firmware releases](https://github.com/ericmigi/PebbleOS/releases) include a matched firmware and resource pair for each board, the SDK and a collection of 34 Pro watchfaces. The [public Android companion source](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices) includes support for the Pro.
+| Device | Firmware board | App target |
+| --- | --- | --- |
+| Xteink X4 | `xteink_x4` | `xteinkx4` native RISC-V |
+| Xteink X4 Pro | `xteink_x4_pro` | `xteinkx4pro` native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa |
+| LilyGO T-Deck Pro | `t_deck_pro` | `tdeckpro` native Xtensa |
+| BOOX Picco | `boox_picco` | `xteinkx4pro` native Xtensa. Experimental build target. |
 
-## Flash a release over USB
+[Firmware prereleases and downloads](https://github.com/ericmigi/PebbleOS/releases)
+
+## Xteink X4 and X4 Pro
+
+Both readers have a 480 × 800 physical panel and a 240 × 400 native app canvas. The release includes a collection of 34 X4 Pro watchfaces.
+
+### Flash a release over USB
 
 Both boards install firmware over USB. PBZ over-the-air firmware updates are unavailable on these readers. CoreApp can install PBW applications over Bluetooth.
 
@@ -43,11 +51,11 @@ Both boards install firmware over USB. PBZ over-the-air firmware updates are una
    python -m esptool --port "$PORT" write-flash 0x0 factory-backup.bin
    ```
 
-## Install watchfaces with a paired phone
+### Install watchfaces with a paired phone
 
 Use this route for faces with weather, configuration, or other PebbleKit JS. CoreApp installs the native binary and resources on the watch and runs the bundled JavaScript on Android. Each face can request its own network, location or other permissions. Open its settings in CoreApp to configure services and keys it needs.
 
-1. Install the [Xteink companion built from public source](#build-the-android-companion) and pair the reader in **Devices**. On the Pro, the connected device identifies itself as **Xteink X4 Pro**.
+1. Install the [e-ink companion build](#build-the-android-companion) and pair the reader in **Devices**. On the Pro, the connected device identifies itself as **Xteink X4 Pro**.
 2. For one face, open its `.pbw` on Android with CoreApp and select the connected reader. For the collection, extract the PBWs on the computer and enable **Devices → your reader → More options → Dev Connection**. Select the correct reader if several are paired.
 3. With Node.js 22.4 or newer on the computer, send the files to the phone’s developer WebSocket. Use the phone’s LAN IP on the same trusted network, or forward phone TCP port 9000 to a local port on your computer. The examples use the latter endpoint.
 
@@ -65,7 +73,7 @@ python3 tools/pbw_as_platform.py face.pbw face-original-x4-phone.pbw
 node extras/xteink/install-phone.mjs ws://127.0.0.1:9000/ face-original-x4-phone.pbw
 ```
 
-## Install over the reader’s USB console
+### Install over the reader’s USB console
 
 Activate the repository’s Python environment and install its dependencies as below. Use the reader’s USB port, with the firmware running normally. The installer selects the board’s native code first and installs the matching resources and worker. The Pro also accepts compatible legacy ARM variants. Rerunning the command with the same app UUID updates its installed copy.
 
@@ -76,7 +84,7 @@ python tools/install_eink_pbw.py --board xteink_x4 --port "$PORT" original-x4-fa
 
 USB installation handles the watch portion only. A face can draw on the reader with its companion features unavailable until its complete PBW is installed in CoreApp. For a new native original-X4 build, use its unmodified PBW with the USB installer.
 
-## Help improve the e-paper display
+### Help improve the e-paper display
 
 We’d love help making scrolling, animation and small text look better on both readers. Our target is **20 visible updates per second with a clear image**. So far the result depends on what moves and how much of the panel changes. These are hardware measurements from driver development.
 
@@ -89,23 +97,159 @@ We’d love help making scrolling, animation and small text look better on both 
 
 Can you keep those highlights visible during grayscale, shorten the time until text settles, or sustain 20 updates/s with a real watchface? Try a change on either reader and share the board, workload, panel timing and a short before/after video. The emulator is useful for checking what the OS drew. A camera shows what the ink actually did. [X4 driver](../../drivers/display/ssd1677.c) · [Pro driver](../../drivers/display/uc8279_x4.c) · [Run the emulator](#run-the-xteink-emulators)
 
-## Help improve fonts
+### Help improve fonts
 
 Claude Code added a high-resolution Atkinson Hyperlegible Next path for the system UI. The font generator stores a compact monochrome glyph plus **4-bit coverage** along its edges. On the Pro, the renderer uses that coverage at the physical **480 × 800** resolution while apps keep their 240 × 400 layout. The panel has four measured tones. The 16 coverage values let the renderer make finer decisions about where an edge falls.
 
 Font and graphics contributors are welcome. Small labels, thin strokes and white text on a dark selection are good places to start. Try different hinting, weights or coverage-to-tone mappings, and share close-ups of the same Settings screen alongside the resource-size and refresh-time changes. [Font generator](../../tools/font/fontgen.py) · [Text renderer](../../pebble/applib/graphics/text_grey.c) · [Pro grayscale driver](../../drivers/display/uc8279_x4_grey.c)
 
-## PebbleOS on the X4 Pro
+### PebbleOS on the X4 Pro
 
 Settings, Display and Backlight, photographed on the physical Pro:
 
 <p>
-  <img src="images/pro-settings.png" width="200" alt="PebbleOS Settings with Display selected">
-  <img src="images/pro-display.png" width="200" alt="Display menu showing backlight, touch, text size and language">
-  <img src="images/pro-backlight.png" width="200" alt="Backlight menu with the Advanced preset selected">
+  <img src="../xteink/images/pro-settings.png" width="200" alt="PebbleOS Settings with Display selected">
+  <img src="../xteink/images/pro-display.png" width="200" alt="Display menu showing backlight, touch, text size and language">
+  <img src="../xteink/images/pro-backlight.png" width="200" alt="Backlight menu with the Advanced preset selected">
 </p>
 
-[![34 watchfaces photographed on the X4 Pro, including Arcminute, Big Shadow and TimeStyle](images/pro-watchfaces.png)](images/pro-watchfaces.png)
+[![34 watchfaces photographed on the X4 Pro, including Arcminute, Big Shadow and TimeStyle](../xteink/images/pro-watchfaces.png)](../xteink/images/pro-watchfaces.png)
+
+## LilyGO T-Deck Pro
+
+Use the `t_deck_pro` firmware board and `tdeckpro` native Xtensa app target. The 240 × 320 GDEQ031T10 panel uses the UC8253 controller. The driver uses the software reset, factory waveform and differential partial-update sequence validated by Newton-re. The Cyberdeck TCA8418 driver scans the 35-key T-Deck matrix. The right-side rocker has two contacts. The upper BOOT contact is GPIO0 and acts as Back in PebbleOS. The lower contact drives the ESP32-S3 reset/enable line and resets the chip when pressed. It has no GPIO input for a PebbleOS action. Press **Enter** or tap the selected menu item for Select. Outside the editor, **U**, **D**, and **Backspace** also provide navigation. [LilyGO’s hardware reference](https://github.com/Xinyuan-LilyGO/T-Deck-Pro/tree/master/hardware)
+
+The CST328 touchscreen supports PebbleOS touch navigation. To go back, start a rightward swipe within the leftmost 20 pixels. An interior swipe remains available to app gesture handlers. Charger telemetry, GPS, LoRa, cellular and microSD need additional integration. The display sequence is for the original T-Deck Pro with the GDEQ031T10 panel.
+
+### Build, back up and flash over USB
+
+Set up the [PebbleOS tools and Espressif Xtensa compiler](#build-firmware-from-source), then build:
+
+```sh
+pbl configure --board t_deck_pro -b build-t-deck
+pbl build -b build-t-deck
+```
+
+Set `PORT` to the T-Deck Pro’s USB-Serial/JTAG device. Before replacing its existing firmware, make a full flash backup and verify it is 16,777,216 bytes. If the old firmware occupies the PebbleOS filesystem region, erase that region once after making the backup. This clears the device’s existing data in that range.
+
+```sh
+esptool --chip esp32s3 --port "$PORT" read-flash 0 0x1000000 t-deck-pro-backup.bin
+wc -c t-deck-pro-backup.bin
+esptool --chip esp32s3 --port "$PORT" erase-region 0x780000 0x800000
+pbl run -b build-t-deck --tty "$PORT" --resources
+```
+
+For subsequent PebbleOS updates, run only the last command. To return to the previous firmware and its data, use the complete backup from the same device with `esptool --chip esp32s3 --port "$PORT" write-flash 0 t-deck-pro-backup.bin`.
+
+### Notes and the OS text editor
+
+Open **Notes** from the Launcher. It has six local notes of up to 1,023 characters each. Open one with Enter and type on the keyboard. Changes are saved with **Shift+Enter**. Back leaves the editor without saving. Clearing the note and saving makes its slot empty.
+
+- **Space** corrects an unrecognized lowercase word when one likely spelling is sufficiently ahead of the other candidates. Common contractions gain their apostrophe, for example `hows` becomes `how's`. **Backspace** immediately after a correction restores what you typed. Press **Space** again to keep that spelling. Ambiguous pairs such as `its` and `it's` stay as entered.
+- **Alt+Space** cycles the suggestions at the bottom of the editor. **Alt+Enter** inserts the highlighted suggestion. **Enter** starts a new line, **Sym+J/L** moves the caret, and **Alt** or **Sym** selects the printed number and punctuation layer.
+- **Sym+0** starts dictation through the paired Pebble app. A microphone icon and **Recording** appear in the keyboard row. Press **Sym+0** again to send the recording or **Backspace** to cancel. PebbleOS inserts the result at the caret in sentence case. On Android, enable a speech recognizer in **Settings → Phone → Speech Recognition**. **Offline Speech Recognition → Local Only** uses a model downloaded to the phone.
+
+The en-US prototype stores 24,576 frequency-ranked words and a prefix index in roughly 205 KiB of read-only flash. It checks the full list for intact words and uses the 1,024 most frequent words for one-edit spelling correction. It uses a frequency gap to avoid ambiguous substitutions. A single word list fits the device’s memory budget and runs locally. Context-sensitive prediction, a personal dictionary and other languages are future work. The dictionary data is derived from [SymSpell’s MIT-licensed frequency list](https://github.com/wolfgarbe/SymSpell/blob/91fe939e9c1259813ee817e95239629c5badf8ec/SymSpell/frequency_dictionary_en_82_765.txt). [AOSP LatinIME suggestion ranking](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/)
+
+To rebuild the dictionary from the linked frequency list, run `python tools/make_text_entry_lexicon.py frequency_dictionary_en_82_765.txt pebble/applib/ui/text_entry/lexicon_en_us.inc`.
+
+### Audio
+
+The onboard PDM microphone captures mono audio at 16 kHz. Run `audio rec mic 1000` in the USB console to check the sample count, levels and overruns.
+
+Open **Voice Recorder** from the Launcher to test both paths without a phone. Select **Record**, speak, then select **Stop** or let the recorder stop at the displayed limit. It records up to four seconds, depending on available memory. Select **Play** to hear the clip. The modem starts when the app opens and receives the clip as soon as recording stops. You can select **Play** while it is preparing. Replays use the cached clip while the modem is awake. The modem powers down after 20 idle seconds or when you close the app.
+
+On the cellular hardware variant, the A7682E modem drives the speaker. Run `audio speaker_test` to queue a short WAV and `audio speaker_status` to see the result. Playback takes a few seconds to start while the modem boots. Firmware can queue a complete PCM WAV with `pbl_audio_a7682e_play_wav()`. A driver thread uploads the clip and can replay it while the modem stays awake. PebbleOS's live PCM app speaker API needs a streaming backend. The separate PCM5102A daughterboard shares several of the modem pins and uses a different audio path. [LilyGO hardware reference](https://github.com/Xinyuan-LilyGO/T-Deck-Pro)
+
+### My Simple Analog watchface
+
+The T-Deck Pro port of My Simple Analog scales and centers the dial, hands and date together on the 240 × 320 display. The moving second hand can leave a faint trail during partial e-ink refreshes. [Download the native PBW](../t-deck-pro/watchfaces/simple-analog/tdeck-analog.pbw) or [view the MIT-licensed source](../t-deck-pro/watchfaces/simple-analog/).
+
+To install it, open the PBW on the phone with the paired companion app, or install it from the repository root over USB. If the paired phone supplies an older copy of the face during USB installation, briefly disconnect Bluetooth and reconnect it after the install.
+
+```sh
+python tools/install_eink_pbw.py --board t_deck_pro --port "$PORT" \
+  extras/t-deck-pro/watchfaces/simple-analog/tdeck-analog.pbw
+```
+
+To rebuild from the repository root, activate the Python environment from the PebbleOS setup above, set `PEBBLE_SDK` to the exported SDK’s `sdk-core/pebble` directory, and run:
+
+```sh
+cmake -S extras/t-deck-pro/watchfaces/simple-analog -B build-tdeck-analog -G Ninja \
+  -DPEBBLE_PLATFORMS=tdeckpro
+cmake --build build-tdeck-analog
+```
+
+The rebuilt PBW is at `build-tdeck-analog/simple-analog.pbw`.
+
+[Manufacturer pinout and schematics](https://wiki.lilygo.cc/products/t-deck-series/t-deck-pro/) · [Manufacturer reference repository and datasheets](https://github.com/Xinyuan-LilyGO/T-Deck-Pro) · [Newton-re hardware notes](https://github.com/dparnell/newton-re/blob/0e2fc147/docs/host-tdeck-pro.md)
+
+## BOOX Picco
+
+The experimental `boox_picco` board uses the ESP32-S3 and an SSD1677-driven 480 × 800 panel. It shares the X4 Pro app target. Build the firmware with the [host and toolchain setup below](#build-firmware-from-source).
+
+```sh
+pbl configure --board boox_picco -b build-picco
+pbl build -b build-picco
+```
+
+Picco is outside the prerelease build matrix and hardware testing is still open.
+
+## Pebble MobileApp and JSON device profiles
+
+Install a build from the [MobileApp `codex/eink-devices` branch](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices) to use the profile importer. The companion connects over Bluetooth LE.
+
+### Import a device profile
+
+1. Save the device's `.json` profile to Files or Downloads on your phone. For
+   the LilyGO T-Deck Pro, download
+   [mobile-profile.json](https://raw.githubusercontent.com/ericmigi/PebbleOS/codex/eink-devices/extras/t-deck-pro/mobile-profile.json).
+2. In the Pebble app, open **Devices** and tap **Import profile** in the top
+   bar. Choose the JSON file. The app confirms the import with the device name
+   and keeps the profile on that phone.
+3. In **Devices**, choose **Add Watch** and pair the device running PebbleOS.
+   To install an app or watchface, open a compatible `.pbw` on the phone or send
+   it through Developer Connection. The T-Deck Pro profile selects the
+   `tdeckpro` variant. The Xteink X4 Pro uses its built-in profile.
+
+If the device does not appear, confirm Bluetooth is on and check that the
+profile's board marker and protocol number match the firmware. If the app
+rejects a PBW as incompatible, check that the bundle includes the board's native
+target or a compatible variant declared by the profile.
+
+### Define a profile for another device
+
+Start from the T-Deck Pro JSON and set these fields to match the firmware and
+SDK:
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion` | Set to `1`. |
+| `displayName` | Device name shown in the companion app. |
+| `board` | Firmware board marker used in BLE discovery and version data. Use up to eight lowercase letters, digits or underscores, starting with a letter or digit. |
+| `protocolNumber` | Hardware protocol number in the firmware, from 1 to 255. Discovery matches this number together with the board marker. |
+| `nativePlatform` | SDK target and PBW variant directory. Use up to 32 lowercase letters, digits or underscores, starting with a letter. |
+| `compatiblePlatforms` | Optional ordered list of stock Pebble targets whose apps the firmware can run. The app tries the native variant first. |
+| `storePlatform` | Optional App Store target for catalog requests. When set, it must appear in `compatiblePlatforms`. |
+
+Use a board marker and native platform unique to the device. Re-importing a
+profile with the same board marker, protocol number and native platform
+updates its settings. Share the JSON alongside the firmware so others can
+import it without rebuilding the companion app.
+
+### Build the Android companion
+
+The app offers Flint store downloads on the X4 Pro. Install a JDK and Android SDK Platform 37. The Android build derives its version from a numeric Git tag, so use a full clone with tags. For local development the public repository supplies a sample Firebase configuration.
+
+```sh
+git clone --branch codex/eink-devices https://github.com/ericmigi/mobileapp.git
+cd mobileapp
+export ANDROID_HOME="$HOME/Library/Android/sdk"   # Linux default: $HOME/Android/Sdk
+cp androidApp/src/google-services-dummy.json androidApp/src/google-services.json
+./gradlew :androidApp:assembleDebug
+```
+
+Install `androidApp/build/outputs/apk/debug/androidApp-debug.apk` on Android and pair the reader in **Devices**. An in-place upgrade requires the same signing key as the installed app. The sample configuration covers local builds; the [upstream README](https://github.com/coredevices/mobileapp#mobile-app) lists services that need developer credentials.
 
 ## Build firmware from source
 
@@ -145,11 +289,11 @@ pbl run -b build-pro --tty "$PORT" --resources
 
 ## Build the SDK and a watchface
 
-With the firmware environment active, export both native ABIs and Flint ARM from the same checkout.
+With the firmware environment active, export the X4, X4 Pro, T-Deck Pro and Flint app targets from the same checkout.
 
 ```sh
-pbl sdk 4.47-xteink --board xteink_x4 --board xteink_x4_pro --board qemu_flint --tarball -b build-xteink-sdk
-export PEBBLE_SDK="$PWD/build-xteink-sdk/sdk-core/pebble"
+pbl sdk 4.47-eink-devices --board xteink_x4 --board xteink_x4_pro --board t_deck_pro --board qemu_flint --tarball -b build-eink-sdk
+export PEBBLE_SDK="$PWD/build-eink-sdk/sdk-core/pebble"
 ```
 
 Alternatively, extract the prebuilt SDK with `tar xzf downloads/eink-devices-sdk-core.tar.gz` and set `PEBBLE_SDK="$PWD/sdk-core/pebble"`. Install the SDK’s JavaScript bundler dependencies for multi-file PKJS projects. From an app project with a `CMakeLists.txt`, install its own npm packages for code, Clay or other dependencies, then build. Select the platforms declared under `pebble.targetPlatforms` in its `package.json`.
@@ -224,17 +368,3 @@ Run the firmware version integration test on each emulator. The test harness sta
 pbl -b build-emu-x4 itest system/test_boot.py::test_version -q
 pbl -b build-emu-pro itest system/test_boot.py::test_version -q
 ```
-
-## Build the Android companion
-
-The [e-ink devices branch of MobileApp](https://github.com/ericmigi/mobileapp/tree/codex/eink-devices) supports Pro identification, native PBWs and Flint app-store downloads. Install a JDK and Android SDK Platform 37. The Android build derives its version from a numeric Git tag, so use a full clone with tags. For local development the public repository supplies a sample Firebase configuration.
-
-```sh
-git clone --branch codex/eink-devices https://github.com/ericmigi/mobileapp.git
-cd mobileapp
-export ANDROID_HOME="$HOME/Library/Android/sdk"   # Linux default: $HOME/Android/Sdk
-cp androidApp/src/google-services-dummy.json androidApp/src/google-services.json
-./gradlew :androidApp:assembleDebug
-```
-
-Install `androidApp/build/outputs/apk/debug/androidApp-debug.apk` on Android and pair the reader in **Devices**. An in-place upgrade requires the same signing key as the installed app. The sample configuration covers local builds; the [upstream README](https://github.com/coredevices/mobileapp#mobile-app) lists services that need developer credentials.
