@@ -149,9 +149,9 @@ void fi_pd_panel_uc8253_gdeq031t10(struct fi_pd_panel_config *cfg) {
   // VCOM and KW are 56 bytes, the others 42
   cfg->u.uc.lut_pad = 14;
   cfg->u.uc.lut_pad_mask = 0x05;
-  // The value in the panel's memory for its full waveform at room temperature
+  // Set by eye on one unit: idle pixels gray at 0x0F and fade at 0x00
   cfg->u.uc.set_vdcs = true;
-  cfg->u.uc.vdcs = 0x0F;
+  cfg->u.uc.vdcs = 0x0B;
   cfg->u.uc.pwr[0] = 0x03;
   cfg->u.uc.pwr[1] = 0x10;
   cfg->u.uc.pwr[2] = 0x3F;
