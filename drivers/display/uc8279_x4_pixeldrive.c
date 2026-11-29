@@ -261,10 +261,11 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
   } else {
     fi_pd_panel_uc8279_x4(&s_pixeldrive.seq.cfg);
   }
-  // The UC8179's frames are a quarter as long on its scan clock, and its ink returns to white
-  // less readily than it leaves: twice the frames towards white, found clean on an X4 Pro
-  s_pixeldrive.seq.cfg.frames_black = epd->state->uc8179 ? 4U : DEFAULT_FRAMES;
-  s_pixeldrive.seq.cfg.frames_white = epd->state->uc8179 ? 8U : DEFAULT_FRAMES;
+  // The UC8179 reads its planes only as a refresh starts, and every refresh costs it five
+  // frames before the waveform. Ink answers a few long pulses far better than many short ones:
+  // four scans of 16 frames each way, found clean and black on an X4 Pro.
+  s_pixeldrive.seq.cfg.frames_black = epd->state->uc8179 ? 16U : DEFAULT_FRAMES;
+  s_pixeldrive.seq.cfg.frames_white = epd->state->uc8179 ? 16U : DEFAULT_FRAMES;
   s_pixeldrive.seq.cfg.upload_limit =
       (use != &config && mem->count != nullptr) ? 0U : DEFAULT_UPLOAD_LIMIT;
   // A framebuffer of the panel's size, shown pixel for pixel
@@ -272,7 +273,8 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
                        epd->scale == 1U && epd->quarter && fi_pd_init(&s_pixeldrive.tb, use, mem);
   s_pixeldrive.enabled = s_pixeldrive.ready;
   if (s_pixeldrive.ready && epd->state->uc8179) {
-    fi_pd_set_budget(&s_pixeldrive.tb, 8U);
+    fi_pd_set_budget(&s_pixeldrive.tb, 4U);
+    s_pixeldrive.tb.cfg.turn_extra = 2U;
   }
 }
 
@@ -535,13 +537,18 @@ const uint8_t *uc8279_pixeldrive_frame(void) {
 #include <pbl/shell/shell.h>
 
 // Experiment: does the controller take plane writes while a refresh runs? One long refresh of
-// every table, and half a second into it a black block written to NEW in the middle of the
-// panel. The block shows only if the write was taken and the refresh reads the planes as it goes.
-static int prv_live_test(const struct pbl_display_ssd1677 *epd, uint32_t *busy_ms) {
+// every table, and during it three black blocks written to NEW one after another. They show,
+// and in turn, only if the writes are taken and the refresh reads the planes as it goes.
+static int prv_live_test(const struct pbl_display_ssd1677 *epd, bool before, uint32_t *busy_ms) {
   struct pbl_display_ssd1677_state *state = epd->state;
   static const uint8_t cdi[] = {0x21, 0x07};
   static const uint8_t psr[] = {0x37, 0x0a};
-  static const uint8_t window[] = {0x01, 0x60, 0x01, 0xbf, 0x01, 0x68, 0x01, 0xc7, 0x01};
+  // Three blocks of 96 by 96, apart along the panel's long side
+  static const uint8_t windows[3][9] = {
+    {0x00, 0xa0, 0x00, 0xff, 0x01, 0x68, 0x01, 0xc7, 0x01},
+    {0x01, 0x60, 0x01, 0xbf, 0x01, 0x68, 0x01, 0xc7, 0x01},
+    {0x02, 0x20, 0x02, 0x7f, 0x01, 0x68, 0x01, 0xc7, 0x01},
+  };
   static uint8_t block[12U * 96U];
   int ret = 0;
   if (!state->powered) {
@@ -571,24 +578,38 @@ static int prv_live_test(const struct pbl_display_ssd1677 *epd, uint32_t *busy_m
   for (unsigned i = 0; i < 5U && ret == 0; i++) {
     uint8_t lut[FI_PD_UC_LUT_BYTES + FI_PD_UC_LUT_PAD_MAX] = {0};
     fi_pd_panel_uc_lut(&cfg, i, lut);
-    // Eight times over: about two and a half seconds
-    lut[5] = 8;
+    // Ten times over: about three and a half seconds
+    lut[5] = 10;
     ret = epaper_write_command(epd, (uint8_t)(0x20U + i), lut,
                                FI_PD_UC_LUT_BYTES + (i == 1U ? 0U : FI_PD_UC_LUT_PAD_MAX));
+  }
+  // The control: the same blocks written before the refresh starts, which must show
+  for (unsigned i = 0; before && i < 3U && ret == 0; i++) {
+    ret = epaper_write_command(epd, 0x91, nullptr, 0);
+    if (ret == 0) {
+      ret = epaper_write_command(epd, 0x90, windows[i], sizeof(windows[i]));
+    }
+    if (ret == 0) {
+      ret = epaper_write_command(epd, 0x13, block, sizeof(block));
+    }
+    if (ret == 0) {
+      ret = epaper_write_command(epd, 0x92, nullptr, 0);
+    }
   }
   const uint32_t start = (uint32_t)pbl_uptime_ms();
   if (ret == 0) {
     ret = epaper_write_command(epd, 0x12, nullptr, 0);
   }
-  pbl_sleep_ms(500);
-  if (ret == 0) {
+  // One block at half a second, the next two 700 ms apart
+  for (unsigned i = 0; !before && i < 3U && ret == 0; i++) {
+    pbl_sleep_ms(i == 0U ? 500 : 700);
     ret = epaper_write_command(epd, 0x91, nullptr, 0);
-  }
-  if (ret == 0) {
-    ret = epaper_write_command(epd, 0x90, window, sizeof(window));
-  }
-  if (ret == 0) {
-    ret = epaper_write_command(epd, 0x13, block, sizeof(block));
+    if (ret == 0) {
+      ret = epaper_write_command(epd, 0x90, windows[i], sizeof(windows[i]));
+    }
+    if (ret == 0) {
+      ret = epaper_write_command(epd, 0x13, block, sizeof(block));
+    }
   }
   if (ret == 0) {
     ret = uc8279_x4_wait(epd);
@@ -658,9 +679,10 @@ static int prv_cmd_pixeldrive(const struct pbl_shell *sh, size_t argc, char **ar
     for (size_t i = 4; i < argc; i++) {
       s_extra.data[i - 4] = (uint8_t)v[i - 2];
     }
-  } else if (argc == 2 && strcmp(argv[1], "live") == 0 && epd->state->uc8179) {
+  } else if (argc >= 2 && strcmp(argv[1], "live") == 0 && epd->state->uc8179) {
+    // live: blocks written during the refresh. live 1: before it, as a control.
     uint32_t busy_ms = 0;
-    ret = prv_live_test(epd, &busy_ms);
+    ret = prv_live_test(epd, argc == 3 && v[0] == 1, &busy_ms);
     pbl_shell_print(sh, "live test: refresh ran %u ms, result %d", (unsigned)busy_ms, ret);
   } else if (argc == 3 && strcmp(argv[1], "extra") == 0 && v[0] <= 15) {
     s_pixeldrive.tb.cfg.turn_extra = (uint8_t)v[0];
