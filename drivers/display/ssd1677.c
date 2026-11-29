@@ -11,6 +11,7 @@
 #include <pbl/drivers/display/ssd1677.h>
 #ifdef CONFIG_DISPLAY_UC8279_X4
 #include "uc8279_x4.h"
+#include "uc8279_x4_pixeldrive.h"
 #endif
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/delay.h>
@@ -602,6 +603,22 @@ static int prv_write_plane(const struct pbl_display_ssd1677 *epd, uint8_t ram,
   return ret != 0 ? ret : prv_write_rows(epd, w, src);
 }
 
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+int epaper_ssd_write_ram(const struct pbl_display_ssd1677 *epd, uint8_t ram, const uint8_t *frame,
+                         const struct pbl_display_ssd1677_window *w) {
+  const struct plane_src src = {.frame = frame};
+  return prv_write_plane(epd, ram, w, &src);
+}
+
+int epaper_ssd_wait(const struct pbl_display_ssd1677 *epd) {
+  return prv_wait_busy(epd);
+}
+
+bool epaper_ssd_stock_idle(const struct pbl_display_ssd1677 *epd) {
+  return !epd->state->refreshing && !epd->state->post_pending && pbl_gpio_get(&epd->busy) == 0;
+}
+#endif
+
 #ifdef CONFIG_DISPLAY_UC8279_X4
 bool pbl_display_ssd1677_text_grey_supported(const struct pbl_display *disp) {
   const struct pbl_display_ssd1677 *epd = prv_epd(disp);
@@ -613,8 +630,14 @@ uint32_t pbl_display_uc8279_motion_settle(const struct pbl_display *disp, bool a
     return false;
   }
   struct pbl_display_ssd1677_state *state = prv_epd(disp)->state;
-  pbl_mutex_lock(&state->lock, PBL_FOREVER);
   uint32_t delay = 0;
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  // Answered without the display lock, which the panel thread holds through a scan
+  if (uc8279_pixeldrive_settle(prv_epd(disp), arm, &delay)) {
+    return delay;
+  }
+#endif
+  pbl_mutex_lock(&state->lock, PBL_FOREVER);
   if (state->uc8279 && state->cursor_pending) {
     // Leave room for deliberate two-per-second navigation before the optical settle.
     delay = 650U;
@@ -674,9 +697,12 @@ int epaper_write_frame(const struct pbl_display_ssd1677 *epd, uint8_t command,
 }
 
 int epaper_write_window(const struct pbl_display_ssd1677 *epd, uint8_t command,
-                        const uint8_t *frame, const struct pbl_display_ssd1677_window *window, bool invert) {
+                        const uint8_t *frame, const struct pbl_display_ssd1677_window *window,
+                        bool invert) {
   int ret = prv_cmd(epd, command, nullptr, 0);
-  return ret != 0 ? ret : prv_write_rows(epd, window, &(struct plane_src){.frame = frame, .invert = invert});
+  return ret != 0
+             ? ret
+             : prv_write_rows(epd, window, &(struct plane_src){.frame = frame, .invert = invert});
 }
 #endif
 
@@ -837,6 +863,12 @@ static int prv_init(const struct pbl_display *disp) {
     return uc8279_x4_init(epd);
   }
 #endif
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  ret = uc8279_pixeldrive_ssd_init(epd);
+  if (ret != 0) {
+    return ret;
+  }
+#endif
 
   // BUSY drops when a refresh ends
   edge = ((epd->busy.flags & PBL_GPIO_ACTIVE_LOW) != 0U) ? PBL_IRQ_TYPE_EDGE_RISING
@@ -965,8 +997,8 @@ static enum refresh_mode prv_mode(const struct pbl_display_ssd1677 *epd, bool sm
   struct pbl_display_ssd1677_state *state = epd->state;
   uint32_t now = (uint32_t)pbl_uptime_ms();
 
-  state->short_drive = state->motion_frames != 0U && small && state->powered &&
-                       !state->need_half && now - state->last_user_start_ms <= 150U;
+  state->short_drive = state->motion_frames != 0U && small && state->powered && !state->need_half &&
+                       now - state->last_user_start_ms <= 150U;
   state->last_user_start_ms = now;
   if (state->need_half) {
     state->need_half = false;
@@ -979,9 +1011,8 @@ static enum refresh_mode prv_mode(const struct pbl_display_ssd1677 *epd, bool sm
       state->clean_due_ms = now;
     }
     // Continuous small motion can defer a due clean for four seconds, capped at 120 extra drives.
-    uint32_t extra = state->short_drive && now - state->clean_due_ms < 4000U
-                         ? 120U
-                         : epd->full_interval;
+    uint32_t extra =
+        state->short_drive && now - state->clean_due_ms < 4000U ? 120U : epd->full_interval;
     if (!epd->full_on_idle || state->updates >= epd->full_interval + extra) {
       state->updates = 0U;
       return REFRESH_HALF;
@@ -1392,6 +1423,18 @@ static void prv_post(struct pbl_work *work) {
     (void)pbl_delayed_work_reschedule(&pbl_sys_workq, &state->idle, PBL_MSEC(epd->idle_ms));
   }
   state->post_pending = false;
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  if (!state->own) {
+    // Both planes hold the frame again: an animation may start from it
+    uint32_t lo, hi;
+    const struct pbl_display_buffer shown = {
+      .data = (uint8_t *)state->frame,
+      .pitch = (uint16_t)((disp->props.width + 7U) / 8U),
+    };
+    uc8279_pixeldrive_synced(epd, &shown,
+                             status == 0 && !prv_rows_range(epd, epd->unsynced_rows, &lo, &hi));
+  }
+#endif
   if (!state->own) {
     pbl_display_complete(disp, status);
   }
@@ -1576,8 +1619,8 @@ static int prv_update_nocopy(const struct pbl_display_ssd1677 *epd,
     return 1;
   }
 
-  enum refresh_mode mode = prv_mode(
-      epd, first >= 0 && (uint32_t)(last - first + 1) * 2U < epd->disp.props.height);
+  enum refresh_mode mode =
+      prv_mode(epd, first >= 0 && (uint32_t)(last - first + 1) * 2U < epd->disp.props.height);
 
   if (mode == REFRESH_HALF) {
     ret = prv_write_half_nocopy(epd);
@@ -1666,6 +1709,14 @@ static void prv_idle_work(struct pbl_work *work) {
 #endif
     return;
   }
+
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  // An animation has the panel: the planes are its own until the next stock refresh
+  if (uc8279_pixeldrive_holds_panel(epd)) {
+    pbl_mutex_unlock(&state->lock);
+    return;
+  }
+#endif
 
 #ifdef CONFIG_DISPLAY_UC8279_X4
   if (epd->state->uc8279) {
@@ -1947,6 +1998,15 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
   enum refresh_mode mode;
   int ret = 0;
 
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  // A watchface frame whose changes were reported is on its way already: the panel thread
+  // scans its pixels while the next frame is drawn
+  if (uc8279_pixeldrive_submit(epd, buf)) {
+    pbl_display_complete(disp, 0);
+    return 0;
+  }
+#endif
+
   (void)pbl_mutex_lock(&state->lock, PBL_FOREVER);
 
 #ifdef CONFIG_DISPLAY_UC8279_X4
@@ -1978,6 +2038,10 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
     pbl_mutex_unlock(&state->lock);
     return -ETIMEDOUT;
   }
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  // The pixels of an animation land, and what follows starts from a clearing refresh
+  (void)uc8279_pixeldrive_finish(epd, buf->diffed);
+#endif
 
   // Still busy with a refresh that timed out: start the controller over, and its planes with it
   if (pbl_gpio_get(&epd->busy) != 0) {
@@ -2045,8 +2109,7 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
     return 0;
   }
 
-  mode = prv_mode(
-      epd, first >= 0 && (uint32_t)(last - first + 1) * 2U < epd->disp.props.height);
+  mode = prv_mode(epd, first >= 0 && (uint32_t)(last - first + 1) * 2U < epd->disp.props.height);
 
   // A change over half the frame or more, as an app switch, gets the top up's drive at once, so
   // large fields come out as dark as the ones the top up finishes; smaller ones are left for it
@@ -2174,12 +2237,38 @@ int pbl_display_ssd1677_grey(const struct pbl_display *disp, const uint8_t *old_
 }
 #endif
 
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+static bool prv_diff_begin(const struct pbl_display *disp) {
+  const struct pbl_display_ssd1677 *epd = prv_epd(disp);
+  return uc8279_pixeldrive_diff_begin(epd);
+}
+
+static void prv_diff_row(const struct pbl_display *disp, uint16_t y, uint16_t x,
+                         const uint8_t *changed, size_t len) {
+  uc8279_pixeldrive_diff_row(prv_epd(disp), y, x, changed, len);
+}
+
+static void prv_diff_end(const struct pbl_display *disp) {
+  uc8279_pixeldrive_diff_end(prv_epd(disp));
+}
+
+static bool prv_animates(const struct pbl_display *disp) {
+  return uc8279_pixeldrive_enabled();
+}
+#endif
+
 const struct pbl_display_ops pbl_display_ssd1677_ops = {
   .init = prv_init,
   .enable = prv_enable,
   .disable = prv_disable,
   .set_rotated = prv_set_rotated,
   .update = prv_update,
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  .diff_begin = prv_diff_begin,
+  .diff_row = prv_diff_row,
+  .diff_end = prv_diff_end,
+  .animates = prv_animates,
+#endif
 };
 
 #ifdef CONFIG_SHELL
@@ -2223,8 +2312,13 @@ static int prv_cmd_stat(const struct pbl_shell *sh, size_t argc, char **argv) {
     pbl_shell_print(sh, "last drive window %ux%u", epd->state->last_window_width,
                     epd->state->last_window_height);
     static const char *const modes[] = {
-      "none", "full monochrome OTP", "partial monochrome OTP", "four-level grayscale",
-      "gray-to-monochrome transition", "monochrome motion"
+      "none",
+      "full monochrome OTP",
+      "partial monochrome OTP",
+      "four-level grayscale",
+      "gray-to-monochrome transition",
+      "monochrome motion",
+      "PixelDrive"
     };
     pbl_shell_print(sh, "UC8279 %s; %u completed drives, panel power %s",
                     modes[epd->state->last_drive], (unsigned)epd->state->completed_drives,
@@ -2360,14 +2454,17 @@ static int prv_cmd_resync(const struct pbl_shell *sh, size_t argc, char **argv) 
 
 PBL_SHELL_SUBCMD_SET_CREATE(sub_epd);
 PBL_SHELL_CMD_REGISTER(epd, sub_epd, "E-paper controller timing and waveform", nullptr);
-PBL_SHELL_SUBCMD_ADD(sub_epd, motion, nullptr, "Small animation drive frames: 0 normal, 1 or 2 fast",
-                    prv_cmd_motion, 2, 0);
+PBL_SHELL_SUBCMD_ADD(sub_epd, motion, nullptr,
+                     "Small animation drive frames: 0 normal, 1 or 2 fast", prv_cmd_motion, 2, 0);
 PBL_SHELL_SUBCMD_ADD(sub_epd, resync, nullptr, "Planes re-synced: 0 both, 1 old, 2 new",
                      prv_cmd_resync, 2, 0);
 PBL_SHELL_SUBCMD_ADD(sub_epd, stat, nullptr, "Update timings and completed drives [reset]",
-                    prv_cmd_stat, 1, 1);
+                     prv_cmd_stat, 1, 1);
 PBL_SHELL_SUBCMD_ADD(sub_epd, tune, nullptr,
                      "Set <fast> <large extra> <top up> frames [frame rate]", prv_cmd_tune, 4, 1);
 #endif
 
+// The simulated panel defines its display itself, on its own bus
+#ifndef CONFIG_DISPLAY_UC8279_SIM
 #include PBL_DT_INSTANCES(solomon_ssd1677)
+#endif

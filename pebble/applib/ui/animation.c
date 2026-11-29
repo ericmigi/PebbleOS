@@ -22,6 +22,7 @@
 #include <applib/legacy2/ui/animation_private_legacy2.h>
 #include <kernel/kernel_applib_state.h>
 #include <process_state/app_state/app_state.h>
+#include <syscall/syscall.h>
 
 #ifdef CONFIG_SHELL
 #include <pbl/shell/shell.h>
@@ -175,6 +176,12 @@ static bool prv_is_instant(const AnimationPrivate *animation) {
   if (animation->duration_ms == ANIMATION_DURATION_INFINITE) {
     return false;
   }
+#ifdef CONFIG_DISPLAY_DIFF
+  // A watchface whose frames the display animates keeps its animations
+  if (pebble_task_get_current() == PebbleTask_App && sys_app_frames_animate()) {
+    return false;
+  }
+#endif
   for (const AnimationPrivate *a = animation; a != nullptr; a = a->parent) {
     if (a->play_count == ANIMATION_PLAY_COUNT_INFINITE_STORED) {
       return false;

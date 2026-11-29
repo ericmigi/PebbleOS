@@ -61,8 +61,10 @@ static int prv_early_init(const struct pbl_uart *uart) {
 static int prv_init(const struct pbl_uart *uart) {
   const struct pbl_uart_esp32c3_usj *usj = prv_usj(uart);
 
-  pbl_modifyl(USJ_INT_SERIAL_OUT_RECV_PKT, 0U, usj->base + ESP32C3_USJ_INT_ENA_OFFSET);
-  prv_putreg(usj, ESP32C3_USJ_INT_CLR_OFFSET, USJ_INT_SERIAL_OUT_RECV_PKT);
+  // The ROM leaves interrupts of its own enabled, for bus events this driver does not handle:
+  // one of them pending with nothing to clear it would fire for ever
+  prv_putreg(usj, ESP32C3_USJ_INT_ENA_OFFSET, 0U);
+  prv_putreg(usj, ESP32C3_USJ_INT_CLR_OFFSET, UINT32_MAX);
   pbl_irq_enable(usj->irq);
 
   return 0;
@@ -120,8 +122,10 @@ static void prv_rx_disable(const struct pbl_uart *uart) {
 }
 
 void pbl_uart_esp32c3_usj_irq_handler(const struct pbl_uart_esp32c3_usj *usj) {
-  // Cleared first: a packet arriving while draining raises it again
-  prv_putreg(usj, ESP32C3_USJ_INT_CLR_OFFSET, USJ_INT_SERIAL_OUT_RECV_PKT);
+  // Cleared first: a packet arriving while draining raises it again. Whatever else is pending
+  // is cleared with it.
+  prv_putreg(usj, ESP32C3_USJ_INT_CLR_OFFSET,
+             prv_getreg(usj, ESP32C3_USJ_INT_ST_OFFSET) | USJ_INT_SERIAL_OUT_RECV_PKT);
 
   while (usj->uart.state->rx_enabled && prv_rx_avail(usj)) {
     (void)pbl_uart_receive(&usj->uart, (uint8_t)prv_getreg(usj, ESP32C3_USJ_EP1_OFFSET));

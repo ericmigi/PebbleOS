@@ -15,6 +15,17 @@ config DISPLAY_UC8253
     select SPI
     select GPIO
 
+config DISPLAY_UC8253_PIXELDRIVE
+    bool "Animate watchfaces with PixelDrive on the UC8253"
+    depends on DISPLAY_UC8253
+    select DISPLAY_DIFF
+    default y
+    help
+      Drive each changed pixel of a watchface frame for a few short scans
+      of its own, as the PixelDrive planner schedules them, and leave
+      every other pixel alone. Takes 51 KiB of kernel RAM. Experimental:
+      the short waveform is not one the panel maker characterised.
+
 config DISPLAY_SF32LB_LCDC
     bool "SiFli SF32LB LCD controller"
     default y
@@ -94,10 +105,20 @@ config DISPLAY_SHARP_MEMORY
       LS010B7DH04, LS011B7DH03, LS012B7DD01, LS013B7DH01, LS013B7DH03,
       LS013B7DH05, LS027B7DH01, LS027B7DH01A and LS044Q7DH01.
 
+config DISPLAY_UC8279_SIM
+    bool "Simulated Xteink X4 Pro panel"
+    depends on SOC_POSIX
+    select INTC
+    select SDL
+    help
+      Run the SSD1677 driver's UC8279 path on a native build, against a
+      model of the controller and of its ink shown in an SDL window: the
+      X4 Pro's display node, without the reader.
+
 config DISPLAY_SSD1677
     bool "Solomon SSD1677 e-paper controller"
     default y
-    depends on DT_HAS_SOLOMON_SSD1677_ENABLED
+    depends on DT_HAS_SOLOMON_SSD1677_ENABLED || DISPLAY_UC8279_SIM
     select GPIO
     select SPI
     help
@@ -106,8 +127,8 @@ config DISPLAY_SSD1677
 
 config DISPLAY_UC8279_X4
     bool "Probe X4 Pro panels for the UltraChip UC8279"
-    depends on DISPLAY_SSD1677 && PINCTRL
-    default y if BOARD_XTEINK_X4_PRO
+    depends on DISPLAY_SSD1677 && (PINCTRL || DISPLAY_UC8279_SIM)
+    default y if BOARD_XTEINK_X4_PRO || DISPLAY_UC8279_SIM
     help
       Identify the controller on X4 Pro display modules. A UC8279 uses
       its built-in monochrome waveforms and an offset of 120 gate lines.
@@ -116,10 +137,29 @@ config DISPLAY_UC8279_X4
 config DISPLAY_UC8279_LOCAL_TEXT
     bool "Hold monochrome pixels during UC8279 text refinement"
     depends on DISPLAY_UC8279_X4
-    default y if BOARD_XTEINK_X4_PRO
+    default y if BOARD_XTEINK_X4_PRO || DISPLAY_UC8279_SIM
     help
       Use local text refinement and factory differential menu cleanup on
       the X4 Pro UC8279 panel reporting variant 0x68.
+
+config DISPLAY_DIFF
+    bool
+    help
+      The display takes reports of the pixels an update changed, from
+      pbl_display_diff_begin() to pbl_display_diff_end().
+
+config DISPLAY_UC8279_PIXELDRIVE
+    bool "Animate watchfaces with PixelDrive on the UC8279"
+    depends on DISPLAY_UC8279_X4 && SERVICE_COMPOSITOR_PARTIAL_FRAMES && TEXT_DETAIL
+    select DISPLAY_DIFF
+    default y if BOARD_XTEINK_X4_PRO || DISPLAY_UC8279_SIM
+    help
+      Drive each changed pixel of a watchface frame for a few one-frame
+      scans of its own, as the PixelDrive planner schedules them, and
+      leave every other pixel alone. Frames reach the panel as fast as the
+      watchface draws them, instead of one waveform at a time. Takes
+      6 KiB of kernel RAM. Experimental: the short waveform is not one
+      the panel maker characterised.
 
 config DISPLAY_SSD1677_MOTION_FRAMES
     int "SSD1677 differential drive frames during small animations"
@@ -177,7 +217,7 @@ config DISPLAY_QEMU_ESP_RGB
 
 config DISPLAY_SDL
     bool "SDL window"
-    default y if SOC_POSIX
+    default y if SOC_POSIX && !DISPLAY_UC8279_SIM
     select SDL
     help
       Display shown in an SDL window on the host of a native build.

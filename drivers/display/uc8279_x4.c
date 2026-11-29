@@ -2,9 +2,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include "uc8279_x4.h"
-#include "uc8279_x4_cursor.h"
 
 #include "geometry.h"
+#include "uc8279_x4_cursor.h"
+#include "uc8279_x4_pixeldrive.h"
 
 #include <errno.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
+#ifndef CONFIG_DISPLAY_UC8279_SIM
 static void prv_probe_reg(const struct pbl_display_ssd1677 *epd, uint8_t cmd, uint8_t *data,
                           size_t count) {
   const struct pbl_gpio *sda = &epd->probe_data;
@@ -47,8 +49,15 @@ static void prv_probe_reg(const struct pbl_display_ssd1677 *epd, uint8_t cmd, ui
   }
   (void)pbl_gpio_set(cs, false);
 }
+#endif
 
 int uc8279_x4_probe(const struct pbl_display_ssd1677 *epd) {
+#ifdef CONFIG_DISPLAY_UC8279_SIM
+  // The model is a UC8279 of the variant with local text refinement
+  epd->state->panel_id[0][3] = epd->state->panel_id[1][3] = 0x68;
+  epd->state->uc8279 = true;
+  return 0;
+#else
   if (!pbl_gpio_is_connected(&epd->probe_data)) {
     return 0;
   }
@@ -69,7 +78,11 @@ int uc8279_x4_probe(const struct pbl_display_ssd1677 *epd) {
   const uint8_t *first = epd->state->panel_id[0];
   const uint8_t *second = epd->state->panel_id[1];
   uint8_t id = first[3];
-  bool known = id == 2 || id == 3 || id == 0x41 || id == 0x42 || (id >= 0x67 && id <= 0x69);
+  const bool uc8279 = id == 2 || id == 3 || id == 0x41 || id == 0x42 || (id >= 0x67 && id <= 0x69);
+  // 0x01 and 0x40 are the UC8179. An UltraChip part with any other id is taken for one too,
+  // as the FreeInk SDK's detection takes it.
+  const bool uc8179 = !uc8279;
+  bool known = true;
   bool driven = (first[0] & 1U) && first[0] != 0xff && memcmp(first + 1, first + 2, 4) != 0;
   int ret = pbl_pinctrl_select_state(&pins, PBL_PINCTRL_STATE_DEFAULT);
   pbl_sem_give(&epd->spi.bus->state->lock);
@@ -86,7 +99,9 @@ int uc8279_x4_probe(const struct pbl_display_ssd1677 *epd) {
     return -ENOTSUP;
   }
   epd->state->uc8279 = true;
+  epd->state->uc8179 = uc8179;
   return 0;
+#endif
 }
 
 struct uc_command {
@@ -106,27 +121,74 @@ static int prv_uc_command_list(const struct pbl_display_ssd1677 *epd, const stru
   return 0;
 }
 
+// The registers the two controllers set differently around a stock refresh. The UC8179
+// scans its gates the other way: with the scan direction flipped it takes the UC8279's rows.
+static int prv_select_otp(const struct pbl_display_ssd1677 *epd) {
+  const uint8_t psr[] = {0x17, epd->state->uc8179 ? 0x0a : 0x4d};
+  return epaper_write_command(epd, 0x00, psr, sizeof(psr));
+}
+
+static int prv_data_interval(const struct pbl_display_ssd1677 *epd, bool partial) {
+  if (epd->state->uc8179) {
+    static const uint8_t cdi[] = {0x29, 0x07};
+    return epaper_write_command(epd, 0x50, cdi, sizeof(cdi));
+  }
+  const uint8_t cdi = partial ? 0xd7 : 0x97;
+  return epaper_write_command(epd, 0x50, &cdi, 1);
+}
+
+// The UC8179's border setting between refreshes
+static int prv_idle_interval(const struct pbl_display_ssd1677 *epd) {
+  static const uint8_t cdi[] = {0xa9, 0x07};
+  return epd->state->uc8179 ? epaper_write_command(epd, 0x50, cdi, sizeof(cdi)) : 0;
+}
+
 static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
                          const struct pbl_display_buffer *buf, uint16_t y0, uint16_t y1);
+
+// A frame for the stock waveforms, once the pixels still in flight have landed
+static void prv_panel_update(const struct pbl_display_ssd1677 *epd) {
+  struct pbl_display_ssd1677_state *state = epd->state;
+  (void)uc8279_pixeldrive_finish(epd, state->next_frame.diffed);
+  int ret = state->next_grey
+                ? uc8279_x4_finish_grey(epd, &state->next_frame)
+                : prv_update_bw(epd, &state->next_frame, state->next_y0, state->next_y1);
+#ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
+  bool keep = !ret && state->panel_id[0][3] == 0x68 && state->next_frame.system_ui;
+  uc8279_cursor_remember(&state->next_frame, keep);
+  if (!keep) {
+    state->cursor_pending = false;
+  }
+#endif
+  uc8279_pixeldrive_synced(epd, &state->next_frame, ret == 0);
+  pbl_mutex_unlock(&state->lock);
+  pbl_display_complete(&epd->disp, ret);
+}
 
 static void prv_panel_thread(void *arg) {
   const struct pbl_display_ssd1677 *epd = arg;
   struct pbl_display_ssd1677_state *state = epd->state;
   for (;;) {
-    (void)pbl_sem_take(&state->frame_ready, PBL_FOREVER);
+    // Pixels in flight are scanned whether or not a frame comes
+    (void)pbl_sem_take(&state->frame_ready,
+                       uc8279_pixeldrive_busy(epd) ? PBL_NO_WAIT : PBL_FOREVER);
     (void)pbl_mutex_lock(&state->lock, PBL_FOREVER);
-    int ret = state->next_grey
-                  ? uc8279_x4_finish_grey(epd, &state->next_frame)
-                  : prv_update_bw(epd, &state->next_frame, state->next_y0, state->next_y1);
-#ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
-    bool keep = !ret && state->panel_id[0][3] == 0x68 && state->next_frame.system_ui;
-    uc8279_cursor_remember(&state->next_frame, keep);
-    if (!keep) {
-      state->cursor_pending = false;
+    if (state->next_pending) {
+      state->next_pending = false;
+      prv_panel_update(epd);
+      continue;
     }
-#endif
+    if (uc8279_pixeldrive_busy(epd) && uc8279_pixeldrive_step(epd) != 0) {
+      // The planes are unknown: show the framebuffer with a clean refresh
+      struct pbl_display_buffer buf = {
+        .data = (uint8_t *)uc8279_pixeldrive_frame(),
+        .pitch = (epd->disp.props.width + 7U) / 8U,
+        .continuous = true,
+      };
+      int ret = buf.data ? prv_update_bw(epd, &buf, 0, epd->disp.props.height - 1U) : -EIO;
+      uc8279_pixeldrive_synced(epd, &buf, ret == 0);
+    }
     pbl_mutex_unlock(&state->lock);
-    pbl_display_complete(&epd->disp, ret);
   }
 }
 
@@ -139,12 +201,23 @@ int uc8279_x4_init(const struct pbl_display_ssd1677 *epd) {
     {0x30, 1, {0x0e}},                   // PLL
     {0xe1, 1, {0x02}},                   // Gate scan
   };
-  int ret = prv_uc_command_list(epd, init, PBL_ARRAY_SIZE(init));
+  static const struct uc_command init_uc8179[] = {
+    {0x00, 2, {0x37, 0x0a}},             // Panel setting
+    {0x61, 4, {0x03, 0x20, 0x02, 0x58}}, // Resolution: 800x600
+    {0x65, 4, {0, 0, 0, 0}},             // Gate/source start
+    {0x03, 1, {0x20}},                   // Power-off sequence
+    {0x06, 4, {0x25, 0x25, 0x3c, 0x25}}, // Booster soft start
+    {0xe1, 1, {0x02}},                   // Gate scan
+    {0xe3, 1, {0x22}},                   // Power saving
+  };
+  int ret = epd->state->uc8179 ? prv_uc_command_list(epd, init_uc8179, PBL_ARRAY_SIZE(init_uc8179))
+                               : prv_uc_command_list(epd, init, PBL_ARRAY_SIZE(init));
   if (ret != 0) {
     return ret;
   }
   struct pbl_display_ssd1677_state *state = epd->state;
   pbl_sem_init(&state->frame_ready, 0, 1);
+  uc8279_pixeldrive_init(epd);
   const struct pbl_thread_attr attr = {
     .name = "UC8279",
     .entry = prv_panel_thread,
@@ -158,7 +231,7 @@ int uc8279_x4_init(const struct pbl_display_ssd1677 *epd) {
   return pbl_thread_create(&state->panel_thread, &attr);
 }
 
-static int prv_uc_wait(const struct pbl_display_ssd1677 *epd) {
+int uc8279_x4_wait(const struct pbl_display_ssd1677 *epd) {
   pbl_sleep_ms(2);
   return PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 1, 1, 5000U);
 }
@@ -169,7 +242,7 @@ int uc8279_x4_power_off(const struct pbl_display_ssd1677 *epd) {
   }
   int ret = epaper_write_command(epd, 0x02, nullptr, 0);
   if (ret == 0) {
-    ret = prv_uc_wait(epd);
+    ret = uc8279_x4_wait(epd);
   }
   epd->state->powered = false;
   epd->state->power_off_pending = ret != 0;
@@ -178,7 +251,7 @@ int uc8279_x4_power_off(const struct pbl_display_ssd1677 *epd) {
 
 // Hash the tile in one call. Gather short rows separately so the common four-byte
 // case is a fixed-size copy even when the packed framebuffer pitch is unaligned.
-static uint32_t prv_tile_crc(const uint8_t *data, unsigned pitch, unsigned bytes, unsigned rows) {
+uint32_t uc8279_x4_tile_crc(const uint8_t *data, unsigned pitch, unsigned bytes, unsigned rows) {
   uint8_t tile[32 * 4];
   if (bytes == 4) {
     for (unsigned r = 0; r < rows; ++r) {
@@ -207,9 +280,9 @@ struct uc_dirty_regions {
 #endif
 };
 
-static struct pbl_display_ssd1677_window prv_scan_rect(const struct pbl_display_ssd1677 *epd,
-                                                       unsigned left, unsigned top, unsigned right,
-                                                       unsigned bottom) {
+struct pbl_display_ssd1677_window uc8279_x4_scan_rect(const struct pbl_display_ssd1677 *epd,
+                                                      unsigned left, unsigned top, unsigned right,
+                                                      unsigned bottom) {
   struct display_geometry g = {
     epd->disp.props.width, epd->disp.props.height, epd->panel_width, epd->panel_height, epd->scale,
     epd->quarter
@@ -275,7 +348,7 @@ static bool prv_dirty_window(const struct pbl_display_ssd1677 *epd,
       unsigned cols = PBL_MIN(32U, width - x);
       unsigned bytes = (cols + 7U) / 8U;
       const uint8_t *data = buf->data + y * buf->pitch + x / 8U;
-      uint32_t crc = prv_tile_crc(data, buf->pitch, bytes, rows);
+      uint32_t crc = uc8279_x4_tile_crc(data, buf->pitch, bytes, rows);
       uint32_t *previous = &s->tile_crc[y / 32U][x / 32U];
       if (!s->need_half && *previous == crc) {
         continue;
@@ -298,16 +371,16 @@ static bool prv_dirty_window(const struct pbl_display_ssd1677 *epd,
           ++col;
           dirty >>= 1;
         }
-        prv_add_region(regions,
-                       prv_scan_rect(epd, first * 32, y, PBL_MIN(width, (col + 1U) * 32U) - 1U,
-                                     y + rows - 1U));
+        prv_add_region(
+            regions, uc8279_x4_scan_rect(epd, first * 32, y, PBL_MIN(width, (col + 1U) * 32U) - 1U,
+                                         y + rows - 1U));
       }
     }
   }
   if (left > right) {
     return false;
   }
-  *window = prv_scan_rect(epd, left, top, right, bottom);
+  *window = uc8279_x4_scan_rect(epd, left, top, right, bottom);
   bool sparse = regions->count > 1 && regions->count <= PBL_ARRAY_SIZE(regions->rects);
   if (sparse) {
     unsigned bytes = 0;
@@ -328,8 +401,8 @@ static bool prv_dirty_window(const struct pbl_display_ssd1677 *epd,
   return true;
 }
 
-static int prv_partial_window(const struct pbl_display_ssd1677 *epd,
-                              const struct pbl_display_ssd1677_window *w) {
+int uc8279_x4_partial_window(const struct pbl_display_ssd1677 *epd,
+                             const struct pbl_display_ssd1677_window *w) {
   uint16_t x0 = w->x0 * 8U, x1 = w->x1 * 8U + 7U;
   uint16_t y0 = w->y0 + 120U, y1 = w->y1 + 120U;
   const uint8_t coords[] = {x0 >> 8, x0, x1 >> 8, x1, y0 >> 8, y0, y1 >> 8, y1, 1};
@@ -340,7 +413,7 @@ static int prv_partial_window(const struct pbl_display_ssd1677 *epd,
 static int prv_write_regions(const struct pbl_display_ssd1677 *epd, uint8_t command,
                              const uint8_t *frame, const struct uc_dirty_regions *regions) {
   for (unsigned i = 0; i < regions->count; ++i) {
-    int ret = prv_partial_window(epd, &regions->rects[i]);
+    int ret = uc8279_x4_partial_window(epd, &regions->rects[i]);
     if (ret == 0) {
       ret = epaper_write_window(epd, command, frame, &regions->rects[i], false);
     }
@@ -375,7 +448,7 @@ static int prv_write_tile_runs(const struct pbl_display_ssd1677 *epd, const uint
       }
       unsigned strip = (1U << (last - first + 1U)) - 1U;
       bits &= ~(strip << first);
-      struct pbl_display_ssd1677_window w = prv_scan_rect(
+      struct pbl_display_ssd1677_window w = uc8279_x4_scan_rect(
           epd, first * 32U, row * 32U, PBL_MIN((last + 1U) * 32U, epd->disp.props.width) - 1U,
           PBL_MIN((row + 1U) * 32U, epd->disp.props.height) - 1U);
       if (bounds) {
@@ -385,7 +458,7 @@ static int prv_write_tile_runs(const struct pbl_display_ssd1677 *epd, const uint
         bounds->x1 = PBL_MAX(bounds->x1, w.x1);
         bounds->y1 = PBL_MAX(bounds->y1, w.y1);
       }
-      ret = prv_partial_window(epd, &w);
+      ret = uc8279_x4_partial_window(epd, &w);
       if (!ret) {
         ret = epaper_write_window(epd, 0x10, frame, &w, invert);
       }
@@ -400,14 +473,19 @@ static int prv_write_tile_runs(const struct pbl_display_ssd1677 *epd, const uint
 static int prv_drive_du(const struct pbl_display_ssd1677 *epd,
                         const struct pbl_display_ssd1677_window *bounds) {
   static const struct uc_command differential[] = {
-    {0x50, 1, {0xd7}}, {0xe0, 1, {0x02}}, {0xe5, 1, {0x5a}}, {0x03, 1, {0x20}}, {0xe1, 1, {0x02}},
+    {0xe0, 1, {0x02}},
+    {0xe5, 1, {0x5a}},
+    {0x03, 1, {0x20}},
+    {0xe1, 1, {0x02}},
   };
-  static const struct uc_command otp[] = {{0x00, 2, {0x17, 0x4d}}, {0x12, 0, {0}}};
-  int ret = prv_uc_command_list(epd, differential, PBL_ARRAY_SIZE(differential));
+  int ret = prv_data_interval(epd, true);
+  if (!ret) {
+    ret = prv_uc_command_list(epd, differential, PBL_ARRAY_SIZE(differential));
+  }
   if (!ret && !epd->state->powered) {
     ret = epaper_write_command(epd, 0x04, nullptr, 0);
     if (!ret) {
-      ret = prv_uc_wait(epd);
+      ret = uc8279_x4_wait(epd);
     }
     if (!ret) {
       epd->state->powered = true;
@@ -415,19 +493,25 @@ static int prv_drive_du(const struct pbl_display_ssd1677 *epd,
     }
   }
   if (!ret) {
-    ret = prv_partial_window(epd, bounds);
+    ret = uc8279_x4_partial_window(epd, bounds);
   }
   if (!ret) {
-    ret = prv_uc_command_list(epd, otp, PBL_ARRAY_SIZE(otp));
+    ret = prv_select_otp(epd);
+  }
+  if (!ret) {
+    ret = epaper_write_command(epd, 0x12, nullptr, 0);
   }
   if (!ret) {
     ret = PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 0, 1, 100);
   }
   if (!ret) {
-    ret = prv_uc_wait(epd);
+    ret = uc8279_x4_wait(epd);
   }
   if (!ret) {
     ret = epaper_write_command(epd, 0x92, nullptr, 0);
+  }
+  if (!ret) {
+    ret = prv_idle_interval(epd);
   }
   return ret;
 }
@@ -453,9 +537,9 @@ static int prv_finish_cursor(const struct pbl_display_ssd1677 *epd,
 static int prv_menu_clean(const struct pbl_display_ssd1677 *epd, const uint8_t *frame) {
   struct pbl_display_ssd1677_state *s = epd->state;
   const struct pbl_display_ssd1677_window bounds =
-      prv_scan_rect(epd, 0, 0, epd->disp.props.width - 1U, epd->disp.props.height - 1U);
+      uc8279_x4_scan_rect(epd, 0, 0, epd->disp.props.width - 1U, epd->disp.props.height - 1U);
   uint32_t start = (uint32_t)pbl_uptime_ms();
-  int ret = prv_partial_window(epd, &bounds);
+  int ret = uc8279_x4_partial_window(epd, &bounds);
   if (!ret) {
     ret = epaper_write_window(epd, 0x10, frame, &bounds, true);
   }
@@ -565,8 +649,8 @@ static int prv_cmd_repair(const struct pbl_shell *sh, size_t argc, char **argv) 
   pbl_mutex_unlock(&s->lock);
   return 0;
 }
-PBL_SHELL_SUBCMD_ADD(sub_epd, repair, nullptr, "Watchface contrast repair [on|off]",
-                     prv_cmd_repair, 1, 1);
+PBL_SHELL_SUBCMD_ADD(sub_epd, repair, nullptr, "Watchface contrast repair [on|off]", prv_cmd_repair,
+                     1, 1);
 
 static int prv_motion(const struct pbl_shell *sh, size_t argc, char **argv) {
   unsigned long frames = 0;
@@ -613,8 +697,8 @@ PBL_SHELL_SUBCMD_ADD(sub_epd, pulse, nullptr,
 
 #endif
 
-static int prv_motion_draw(const struct pbl_display_ssd1677 *epd, unsigned frames,
-                           bool text_clock, bool cursor) {
+static int prv_motion_draw(const struct pbl_display_ssd1677 *epd, unsigned frames, bool text_clock,
+                           bool cursor) {
   const uint8_t reg[] = {0x37, 0x4d};
   int ret = epaper_write_command(epd, 0x00, reg, sizeof(reg));
   if (ret == 0 && text_clock) {
@@ -645,10 +729,6 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
     {0x03, 1, {0x20}}, // Partial-drive power-off sequence
     {0xe1, 1, {0x02}}, // Gate scan
   };
-  static const struct uc_command draw[] = {
-    {0x00, 2, {0x17, 0x4d}}, // Select OTP after power on reloads panel defaults
-    {0x12, 0, {0}},
-  };
   if (buf->pitch != (epd->disp.props.width + 7U) / 8U) {
     return -EINVAL;
   }
@@ -664,6 +744,13 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
   if (!menu) {
     state->menu_clean_pending = false;
   }
+  // A settle can still reference the outgoing face, even after the launcher has focus.
+  // Scrub the first stock destination, including a new face's first undiffed frame.
+  const bool scrub =
+      state->pixeldrive_scrub_pending && !buf->settle && (!buf->continuous || !buf->diffed);
+  if (scrub) {
+    state->need_half = true;
+  }
   if (!prv_dirty_window(epd, buf, y0, y1, &w, &regions)) {
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
     if (state->cursor_pending && !state->need_half && !buf->menu_navigation) {
@@ -673,8 +760,8 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
       return prv_menu_clean(epd, buf->data);
     }
 #endif
-    if (state->repair_armed && buf->continuous && !state->need_half &&
-        !state->last_was_grey && state->powered) {
+    if (state->repair_armed && buf->continuous && !state->need_half && !state->last_was_grey &&
+        state->powered) {
       return prv_repair(epd, buf->data);
     }
     if (!state->last_was_grey || state->next_retains_grey) {
@@ -685,6 +772,14 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
     return uc8279_x4_leave_grey(epd, buf);
   }
   state->repair_armed = false;
+  // Leaving an animation: its short drives leave the ink of the tiles they touched unevenly
+  // driven, which a differential refresh passes by. The clearing waveform evens it out.
+  bool handoff_any = false;
+  if (!buf->continuous && !state->need_half && !state->last_was_grey) {
+    for (unsigned row = 0; row < PBL_ARRAY_SIZE(state->repair_tiles); ++row) {
+      handoff_any |= state->repair_tiles[row] != 0U;
+    }
+  }
   if (!buf->continuous || state->need_half || state->last_was_grey) {
     prv_forget_repair(state);
   }
@@ -724,8 +819,7 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
   }
   // The optional low-contrast profile permits a longer burst on very small windows.
   // Larger motion, idle refinement and the balanced profile retain the shorter cleaning interval.
-  bool small_fast = !state->motion_override && state->pulse_frames == 1U &&
-                    window_pixels <= 16384U;
+  bool small_fast = !state->motion_override && state->pulse_frames == 1U && window_pixels <= 16384U;
   bool bounded = state->unsettled_pulses < (small_fast ? 256U : 96U);
   bool motion = state->motion_override ? state->motion_left != 0U : rapid && bounded;
   bool motion_window =
@@ -741,8 +835,13 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
   bool continuous = buf->continuous && !state->need_half && !state->last_was_grey;
   partial = cursor || continuous || clock_tick ||
             ((partial || motion_window) && (bounded || !state->unsettled_pulses));
+  // The same on the way between the system's screens and an app's or a watchface's
+  const bool crossed = buf->system_ui != state->last_system_ui;
+  state->last_system_ui = buf->system_ui;
+  if ((handoff_any || crossed) && !cursor) {
+    partial = false;
+  }
   const struct uc_command drive[] = {
-    {0x50, 1, {partial ? 0xd7 : 0x97}}, // VCOM/data interval
     {0xe0, 1, {0x02}},                  // Cascade
     {0xe5, 1, {partial ? 0x5a : 0x1e}}, // Temperature setting for OTP waveform
   };
@@ -770,20 +869,38 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
   } else {
     state->last_window_width = epd->panel_height;
     state->last_window_height = epd->panel_width;
-    ret = epaper_write_frame(epd, 0x13, buf->data);
+    // A failed scan may have left a partial window selected.
+    ret = epaper_write_command(epd, 0x92, nullptr, 0);
+    if (ret == 0) {
+      ret = epaper_write_frame(epd, 0x13, buf->data);
+    }
   }
   if (ret == 0 && !partial) {
-    ret = epaper_write_frame(epd, 0x10, nullptr);
+    // OLD as the inverse of NEW, so the clearing waveform swings every pixel. Against an
+    // all-white OLD a white pixel counts as white already and keeps whatever grey it has.
+    const struct pbl_display_ssd1677_window all =
+        uc8279_x4_scan_rect(epd, 0, 0, epd->disp.props.width - 1U, epd->disp.props.height - 1U);
+    ret = uc8279_x4_partial_window(epd, &all);
+    if (ret == 0) {
+      ret = epaper_write_window(epd, 0x10, buf->data, &all, true);
+    }
+    int leave = epaper_write_command(epd, 0x92, nullptr, 0);
+    if (ret == 0) {
+      ret = leave;
+    }
   }
   state->last_write_ms = (uint32_t)pbl_uptime_ms() - start;
   start = (uint32_t)pbl_uptime_ms();
+  if (ret == 0) {
+    ret = prv_data_interval(epd, partial);
+  }
   if (ret == 0) {
     ret = prv_uc_command_list(epd, drive, PBL_ARRAY_SIZE(drive));
   }
   if (ret == 0 && !state->powered) {
     ret = epaper_write_command(epd, 0x04, nullptr, 0);
     if (ret == 0) {
-      ret = prv_uc_wait(epd);
+      ret = uc8279_x4_wait(epd);
     }
     state->powered = ret == 0;
     if (state->powered) {
@@ -793,7 +910,7 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
   if (ret == 0 && partial) {
     ret = prv_uc_command_list(epd, partial_drive, PBL_ARRAY_SIZE(partial_drive));
     if (ret == 0) {
-      ret = prv_partial_window(epd, &w);
+      ret = uc8279_x4_partial_window(epd, &w);
     }
   }
   if (ret == 0) {
@@ -803,7 +920,11 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
       }
       ret = prv_motion_draw(epd, state->pulse_frames ? state->pulse_frames : 3, text_clock, cursor);
     } else {
-      ret = prv_uc_command_list(epd, draw, PBL_ARRAY_SIZE(draw));
+      // Select OTP after power on reloads panel defaults
+      ret = prv_select_otp(epd);
+      if (ret == 0) {
+        ret = epaper_write_command(epd, 0x12, nullptr, 0);
+      }
     }
   }
 #ifdef CONFIG_SHELL
@@ -813,7 +934,10 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
     ret = PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 0, 1, 100);
   }
   if (ret == 0) {
-    ret = prv_uc_wait(epd);
+    ret = uc8279_x4_wait(epd);
+  }
+  if (ret == 0) {
+    ret = prv_idle_interval(epd);
   }
   if (ret == 0) {
     state->completed_drives++;
@@ -880,6 +1004,9 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
     state->unsettled_pulses = 1;
   }
   if (!ret) {
+    if (scrub) {
+      state->pixeldrive_scrub_pending = false;
+    }
     state->updates = partial ? state->updates + 1U : 0U;
     if (!partial) {
       state->menu_clean_pending = false;
@@ -895,11 +1022,13 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
 void uc8279_x4_submit(const struct pbl_display_ssd1677 *epd, const struct pbl_display_buffer *buf,
                       uint16_t y0, uint16_t y1) {
   // The display class retains the framebuffer until completion. The descriptor is caller-owned.
-  epd->state->next_grey = buf->detail && buf->detail->grey;
+  // The grey waveforms are the UC8279's tables
+  epd->state->next_grey = buf->detail && buf->detail->grey && !epd->state->uc8179;
   epd->state->next_retains_grey = buf->detail != nullptr;
   epd->state->next_frame = *buf;
   epd->state->next_frame.detail = nullptr;
   epd->state->next_y0 = y0;
   epd->state->next_y1 = y1;
+  epd->state->next_pending = true;
   pbl_sem_give(&epd->state->frame_ready);
 }

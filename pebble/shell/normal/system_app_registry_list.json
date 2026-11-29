@@ -39,6 +39,14 @@
       "md_fn": "low_power_face_get_app_info"
     },
     {
+      "id": -103,
+      "enum": "MOTION_FACE",
+      "md_fn": "motion_face_get_app_info",
+      "ifdefs": [
+        "CONFIG_APPS_WATCH_MOTION"
+      ]
+    },
+    {
       "id": -7,
       "enum": "SETTINGS",
       "md_fn": "settings_get_app_info",

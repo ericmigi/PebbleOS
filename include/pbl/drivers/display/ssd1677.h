@@ -79,7 +79,15 @@ enum uc8279_drive {
   UC8279_DRIVE_GREY,
   UC8279_DRIVE_TRANSITION,
   UC8279_DRIVE_MOTION,
+  UC8279_DRIVE_PIXEL,
 };
+#endif
+
+// The PixelDrive sequencer stages a waveform table on the panel thread's stack
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+#define UC8279_PANEL_STACK 3584
+#else
+#define UC8279_PANEL_STACK 3072
 #endif
 
 struct pbl_display_ssd1677_state {
@@ -87,6 +95,12 @@ struct pbl_display_ssd1677_state {
 #ifdef CONFIG_DISPLAY_UC8279_X4
   uint8_t panel_id[2][6];
   bool uc8279;
+  // The UC8179 of the same module: the UC8279's commands, other register values
+  bool uc8179;
+  // Whether the last frame refreshed with a stock waveform was one of the system's screens
+  bool last_system_ui;
+  // PixelDrive has driven the glass since the last destination scrub.
+  bool pixeldrive_scrub_pending;
   bool power_off_pending;
   bool last_was_grey;
   bool grey_hash_valid;
@@ -127,12 +141,15 @@ struct pbl_display_ssd1677_state {
   struct pbl_thread panel_thread;
   struct pbl_sem frame_ready;
   struct pbl_display_buffer next_frame;
+  // next_frame waits for the panel thread
+  bool next_pending;
   uint8_t *next_grey_levels;
   bool next_grey;
   bool next_retains_grey;
   uint16_t next_y0;
   uint16_t next_y1;
-  uint8_t panel_stack[3072 + CONFIG_KERNEL_STACK_GUARD_SIZE] PBL_ALIGNED(CONFIG_KERNEL_STACK_ALIGN);
+  uint8_t panel_stack[UC8279_PANEL_STACK + CONFIG_KERNEL_STACK_GUARD_SIZE] PBL_ALIGNED(
+      CONFIG_KERNEL_STACK_ALIGN);
 #endif
   struct pbl_mutex lock;
   struct pbl_delayed_work idle;

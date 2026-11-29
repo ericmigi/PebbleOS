@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+config RESOURCES_BOARD
+    default "qemu_flint"
+
+# The reader's driver, on a model of its panel
+config DISPLAY_UC8279_SIM
+    default y

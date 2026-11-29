@@ -84,6 +84,9 @@ typedef struct PebbleProcessMd {
   //! Deprecated: Process was built as a RockyJS app (no longer supported)
   bool is_rocky_app;
 
+  //! A watchface of the firmware's own that draws to the whole display, not the classic size
+  bool whole_display;
+
   //! Bits of the sdk_platform as they were stored in the binary, or 0 if undefined
   uint16_t stored_sdk_platform;
 } PebbleProcessMd;

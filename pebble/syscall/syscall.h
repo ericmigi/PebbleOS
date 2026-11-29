@@ -116,6 +116,10 @@ bool sys_mic_banner_get_accessory_area(GRect *area_out);
 
 void sys_get_app_uuid(Uuid *uuid);
 bool sys_app_is_watchface(void);
+#ifdef CONFIG_DISPLAY_DIFF
+//! Whether the display shows the running app's frames as animation, at the rate it draws them.
+bool sys_app_frames_animate(void);
+#endif
 AppInstallId sys_app_manager_get_current_app_id(void);
 AppInstallId sys_worker_manager_get_current_worker_id(void);
 

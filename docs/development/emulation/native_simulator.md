@@ -20,6 +20,7 @@ The platform
   | --- | --- | --- |
   | `native_flint` | Flint, Pebble 2 Duo | 144 × 168, black and white |
   | `native_xteinkx4` | xteinkx4, Xteink X4 | 240 × 400, black and white |
+  | `native_xteinkx4pro` | xteinkx4pro, Xteink X4 Pro | 480 × 800 e-paper, simulated: the reader's display driver on a model of its UC8279 controller and ink |
   | `native_emery` | Emery, Pebble Time 2 | 200 × 228, color, touch |
   | `native_gabbro` | Gabbro, Pebble Round 2 | 260 × 260 round, color, touch |
 

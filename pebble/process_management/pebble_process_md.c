@@ -363,7 +363,7 @@ GSize process_metadata_get_app_framebuffer_size(const PebbleProcessMd *md) {
       platform_info && ((platform_info->flags & PROCESS_PLATFORM_INFO_FLAG_FLEXIBLE) ||
                         ((platform_info->display_width == PBL_DISPLAY_WIDTH) &&
                          (platform_info->display_height == PBL_DISPLAY_HEIGHT)));
-  if (md->process_type == ProcessTypeWatchface && !built_for_display &&
+  if (md->process_type == ProcessTypeWatchface && !built_for_display && !md->whole_display &&
       prv_app_display_fits(GSize(144, 168), false)) {
     return GSize(144, 168);
   }
