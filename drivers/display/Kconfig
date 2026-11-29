@@ -15,6 +15,17 @@ config DISPLAY_UC8253
     select SPI
     select GPIO
 
+config DISPLAY_UC8253_PIXELDRIVE
+    bool "Animate watchfaces with PixelDrive on the UC8253"
+    depends on DISPLAY_UC8253
+    select DISPLAY_DIFF
+    default y
+    help
+      Drive each changed pixel of a watchface frame for a few short scans
+      of its own, as the PixelDrive planner schedules them, and leave
+      every other pixel alone. Takes 51 KiB of kernel RAM. Experimental:
+      the short waveform is not one the panel maker characterised.
+
 config DISPLAY_SF32LB_LCDC
     bool "SiFli SF32LB LCD controller"
     default y

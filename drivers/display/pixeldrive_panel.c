@@ -135,6 +135,43 @@ void fi_pd_panel_uc8179_x4(struct fi_pd_panel_config *cfg) {
   cfg->u.uc.gate_scan = 0x02;
 }
 
+void fi_pd_panel_uc8253_gdeq031t10(struct fi_pd_panel_config *cfg) {
+  memset(cfg, 0, sizeof(*cfg));
+  cfg->family = FI_PD_UC81XX;
+  // The panel's own partial waveform drives a pixel for 20 frames at 50 Hz:
+  // five scans of these make as much.
+  cfg->frames_black = 4;
+  cfg->frames_white = 4;
+  cfg->u.uc.lut = FI_PD_UC_LUT_RAIL_PER_PHASE;
+  // The panel's own setting with REG set
+  cfg->u.uc.psr[0] = 0x3F;
+  cfg->u.uc.psr[1] = 0x0D;
+  // VCOM and KW are 56 bytes, the others 42
+  cfg->u.uc.lut_pad = 14;
+  cfg->u.uc.lut_pad_mask = 0x05;
+  // The value in the panel's memory for its full waveform at room temperature
+  cfg->u.uc.set_vdcs = true;
+  cfg->u.uc.vdcs = 0x0F;
+  cfg->u.uc.pwr[0] = 0x03;
+  cfg->u.uc.pwr[1] = 0x10;
+  cfg->u.uc.pwr[2] = 0x3F;
+  cfg->u.uc.pwr[3] = 0x3F;
+  cfg->u.uc.pwr[4] = 0x00;
+  cfg->u.uc.pwr_len = 5;
+  // 50 Hz, the clock of the panel's own waveforms. On a T-Deck Pro a scan is
+  // two frames longer than its waveform whatever the clock, and above 100 Hz
+  // (0x13) the ink stops answering: a line is too short to charge its pixels.
+  cfg->u.uc.set_pll = true;
+  cfg->u.uc.pll_scan = 0x09;
+  cfg->u.uc.pll_idle = 0x09;
+  cfg->u.uc.cdi[0] = 0xD7;
+  cfg->u.uc.cdi_len = 1;
+  cfg->u.uc.ccset = 0x02;
+  cfg->u.uc.tsset = 0x79;
+  cfg->u.uc.plain_enter = true;
+  cfg->u.uc.planes_volatile = true;
+}
+
 void fi_pd_panel_ssd1677_x4(struct fi_pd_panel_config *cfg) {
   memset(cfg, 0, sizeof(*cfg));
   cfg->family = FI_PD_SSD16XX;
@@ -232,9 +269,9 @@ int fi_pd_panel_enter(struct fi_pd_panel *panel, const struct fi_pd_port *port) 
         ret = port->wait(port->ctx, false);
       panel->powered = ret == 0;
     }
-    if (ret == 0)
+    if (ret == 0 && !uc->plain_enter)
       ret = prv_cmd1(port, UC_PFS, uc->pfs);
-    if (ret == 0)
+    if (ret == 0 && !uc->plain_enter)
       ret = prv_cmd1(port, UC_GATE_SCAN, uc->gate_scan);
   }
   // An SSD16xx is set up and powered by its first scan.
@@ -278,8 +315,9 @@ static int prv_scan_uc(struct fi_pd_panel *panel, const struct fi_pd_port *port)
     ret = prv_cmd1(port, UC_PLL, uc->pll_scan);
   for (unsigned i = 0; i < 5 && ret == 0; i++) {
     uint8_t lut[FI_PD_UC_LUT_BYTES + FI_PD_UC_LUT_PAD_MAX] = {0};
-    const uint8_t pad =
-        ((i == 1 && !uc->lut_pad_all) || uc->lut_pad > FI_PD_UC_LUT_PAD_MAX) ? 0 : uc->lut_pad;
+    const bool padded =
+        uc->lut_pad_mask != 0 ? ((uc->lut_pad_mask >> i) & 1u) != 0 : (i != 1 || uc->lut_pad_all);
+    const uint8_t pad = (!padded || uc->lut_pad > FI_PD_UC_LUT_PAD_MAX) ? 0 : uc->lut_pad;
     fi_pd_panel_uc_lut(&panel->cfg, i, lut);
     ret = port->command(port->ctx, (uint8_t)(UC_LUT + i), lut, FI_PD_UC_LUT_BYTES + pad);
   }
@@ -329,11 +367,12 @@ static int prv_scan_ssd(struct fi_pd_panel *panel, const struct fi_pd_port *port
 int fi_pd_panel_step(struct fi_pd_panel *panel, struct fi_pd *tb, const struct fi_pd_port *port,
                      bool *scanned) {
   const bool ssd = panel->cfg.family == FI_PD_SSD16XX;
+  const bool rewrite = ssd || panel->cfg.u.uc.planes_volatile;
   *scanned = false;
   if (!panel->entered || !fi_pd_valid(tb)) {
     return -1;
   }
-  int ret = prv_upload(tb, port, ssd ? 0 : panel->cfg.upload_limit);
+  int ret = prv_upload(tb, port, rewrite ? 0 : panel->cfg.upload_limit);
   if (ret != 0) {
     return ret;
   }
@@ -356,7 +395,7 @@ int fi_pd_panel_step(struct fi_pd_panel *panel, struct fi_pd *tb, const struct f
 
   prv_lock(port);
   fi_pd_scan_done(tb);
-  if (ssd) {
+  if (rewrite) {
     // The controller may have copied NEW over OLD, or swapped them.
     fi_pd_refresh_planes(tb);
   }
@@ -375,7 +414,7 @@ int fi_pd_panel_leave(struct fi_pd_panel *panel, struct fi_pd *tb, const struct 
   if (fi_pd_valid(tb)) {
     prv_lock(port);
     fi_pd_cancel(tb);
-    if (panel->cfg.family == FI_PD_SSD16XX) {
+    if (panel->cfg.family == FI_PD_SSD16XX || panel->cfg.u.uc.planes_volatile) {
       fi_pd_refresh_planes(tb);
     }
     prv_unlock(port);

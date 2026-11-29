@@ -13,6 +13,10 @@
 #include <pbl/drivers/display.h>
 #ifdef CONFIG_DISPLAY_UC8279_X4
 #include <pbl/drivers/display/ssd1677.h>
+#endif
+// The display animates watchface frames, which it is told of with pbl_display_buffer.continuous
+#if defined(CONFIG_DISPLAY_UC8279_X4) || defined(CONFIG_DISPLAY_UC8253_PIXELDRIVE)
+#define WATCHFACE_FRAMES 1
 #include <kernel/ui/modals/modal_manager.h>
 #include <process_management/app_install_types.h>
 #include <process_management/app_manager.h>
@@ -57,13 +61,12 @@ void compositor_display_prepare_shutdown(void) {
 }
 #endif
 
-#ifdef CONFIG_DISPLAY_UC8279_X4
+#ifdef WATCHFACE_FRAMES
 static bool prv_system_ui(void) {
   // Discreet, input-transparent layers can coexist with an animating watchface.
-  return !epd_bench_active() &&
-         (!(modal_manager_get_properties() & ModalProperty_Unfocused) ||
-          (!app_manager_is_watchface_running() &&
-           app_install_id_from_system(app_manager_get_current_app_id())));
+  return !epd_bench_active() && (!(modal_manager_get_properties() & ModalProperty_Unfocused) ||
+                                 (!app_manager_is_watchface_running() &&
+                                  app_install_id_from_system(app_manager_get_current_app_id())));
 }
 
 // A watchface frame with no grey pass due: the display may keep a live image up
@@ -82,7 +85,7 @@ static bool s_diff_open;
 static bool s_frame_diffed;
 // The display may still read the framebuffer for the diffed frames sent since the last update
 // that was not one
-static bool s_display_reads_frame;
+[[maybe_unused]] static bool s_display_reads_frame;
 #endif
 
 static uint64_t s_flush_start_ticks;
@@ -220,7 +223,7 @@ static void prv_grey_refine(void *data) {
     grey = false;
   } else
 #endif
-  if (!grey) {
+      if (!grey) {
     return;
   }
   s_flush_pending = true;
@@ -308,7 +311,8 @@ void compositor_display_init(void) {
   const enum pbl_display_format format = PBL_DISPLAY_FORMAT_ARGB2222;
 #endif
   const struct pbl_display_props *props = pbl_display_get_props(DISPLAY);
-#if defined(CONFIG_TEXT_DETAIL) && defined(CONFIG_FRAMEBUFFER_SCALE2) && defined(CONFIG_DISPLAY_UC8279_X4)
+#if defined(CONFIG_TEXT_DETAIL) && defined(CONFIG_FRAMEBUFFER_SCALE2) && \
+    defined(CONFIG_DISPLAY_UC8279_X4)
   if (DISPLAY->ops == &pbl_display_ssd1677_ops) {
     text_detail_set_grey_supported(pbl_display_ssd1677_text_grey_supported(DISPLAY));
   }
@@ -423,6 +427,9 @@ static void prv_display_update(void (*handle_update_complete_cb)(bool success),
     .system_ui = prv_system_ui(),
     .menu_navigation = navigation,
 #endif
+#ifdef WATCHFACE_FRAMES
+    .continuous = prv_continuous(),
+#endif
     .diffed = diffed,
     .pitch = FRAMEBUFFER_BYTES_PER_ROW,
   };
@@ -455,6 +462,8 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
     .menu_navigation = navigation && !grey && system_ui,
 #endif
+#endif
+#ifdef WATCHFACE_FRAMES
     .continuous = !grey && prv_continuous(),
 #endif
 #ifdef CONFIG_DISPLAY_DIFF
@@ -491,7 +500,7 @@ void compositor_display_update(void (*complete)(bool success)) {
 
 #ifdef CONFIG_DISPLAY_DIFF
 bool compositor_display_diff_wanted(void) {
-#ifdef CONFIG_DISPLAY_UC8279_X4
+#ifdef WATCHFACE_FRAMES
   // Only frames sent as continuous are animated
   return prv_continuous();
 #else
@@ -656,8 +665,8 @@ static int prv_cmd_text_greytest(const struct pbl_shell *sh, size_t argc, char *
 
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
 static int prv_cmd_text_cursor(const struct pbl_shell *sh, size_t argc, char **argv) {
-  pbl_shell_print(sh, "cursor row %u, request %u, raster %u, modal 0x%x, sent %u",
-                  s_cursor_row, s_cursor_requested, s_cursor_rendered, s_cursor_modal, s_cursor_sent);
+  pbl_shell_print(sh, "cursor row %u, request %u, raster %u, modal 0x%x, sent %u", s_cursor_row,
+                  s_cursor_requested, s_cursor_rendered, s_cursor_modal, s_cursor_sent);
   return 0;
 }
 #endif

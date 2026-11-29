@@ -24,7 +24,7 @@ endchoice
 
 config APPS_WATCH_MOTION
     bool "Motion test watch face"
-    default y if DISPLAY_UC8279_PIXELDRIVE
+    default y if DISPLAY_UC8279_PIXELDRIVE || DISPLAY_UC8253_PIXELDRIVE
     help
       A watch face that draws a new frame thirty times a second: a sliding
       box, a sweeping hand and a marching cell. For judging animation and

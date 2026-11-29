@@ -109,6 +109,16 @@ struct fi_pd_uc81xx_config {
   uint8_t lut_pad;
   // The WW table is padded as well: the UC8279's five tables are all seven phases of seven bytes.
   bool lut_pad_all;
+  // If not 0, the tables that are padded, bit i for table i, instead of the
+  // rules above: a UC8253's VCOM and KW tables hold eight groups, the others six.
+  uint8_t lut_pad_mask;
+  // The controller may copy NEW over OLD, or have the two trade places, when
+  // a scan ends: both planes of the tiles in flight are written again before
+  // the next, as on an SSD16xx. A host whose controller trades them follows
+  // that in write_plane(), from the scans its wait() has seen end.
+  bool planes_volatile;
+  // Leave the power-off sequence (0x03) and gate scan (0xE1) as they are.
+  bool plain_enter;
   // With its waveforms in registers a UC81xx takes its voltages from
   // registers too, not from the panel's calibration. VCOM (0x82) is the one
   // that makes a held pixel see no voltage: left unset, every scan pushes the
@@ -165,6 +175,10 @@ struct fi_pd_panel {
 void fi_pd_panel_uc8279_x4(struct fi_pd_panel_config *cfg);
 void fi_pd_panel_uc8179_x4(struct fi_pd_panel_config *cfg);
 void fi_pd_panel_ssd1677_x4(struct fi_pd_panel_config *cfg);
+// The LilyGO T-Deck Pro's UC8253 (GDEQ031T10, 240 x 320). Not run on a
+// panel: the voltages, clock and timings are from another driver's readings
+// of one.
+void fi_pd_panel_uc8253_gdeq031t10(struct fi_pd_panel_config *cfg);
 
 #define FI_PD_UC_LUT_BYTES   42u
 #define FI_PD_UC_LUT_PAD_MAX 18u
