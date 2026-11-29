@@ -72,6 +72,20 @@ void fi_pd_panel_uc8279_x4(struct fi_pd_panel_config *cfg) {
   cfg->u.uc.lut = FI_PD_UC_LUT_RAIL_PER_PHASE;
   cfg->u.uc.psr[0] = 0x37;
   cfg->u.uc.psr[1] = 0x4D;
+  // Its tables are 49 bytes; the bytes left unwritten keep running what they held.
+  cfg->u.uc.lut_pad = 7;
+  cfg->u.uc.lut_pad_all = true;
+  // The values the stock firmware writes with its own register waveforms on
+  // this panel. Without VCOM a held pixel is pushed a little by every scan,
+  // and everything near a moving shape drifts to grey.
+  cfg->u.uc.set_vdcs = true;
+  cfg->u.uc.vdcs = 0x24;
+  cfg->u.uc.pwr[0] = 0x17;
+  cfg->u.uc.pwr[1] = 0x00;
+  cfg->u.uc.pwr[2] = 0x78;
+  cfg->u.uc.pwr[3] = 0x78;
+  cfg->u.uc.pwr[4] = 0x14;
+  cfg->u.uc.pwr_len = 5;
   cfg->u.uc.cdi[0] = 0xD7;
   cfg->u.uc.cdi_len = 1;
   cfg->u.uc.ccset = 0x02;
@@ -264,7 +278,8 @@ static int prv_scan_uc(struct fi_pd_panel *panel, const struct fi_pd_port *port)
     ret = prv_cmd1(port, UC_PLL, uc->pll_scan);
   for (unsigned i = 0; i < 5 && ret == 0; i++) {
     uint8_t lut[FI_PD_UC_LUT_BYTES + FI_PD_UC_LUT_PAD_MAX] = {0};
-    const uint8_t pad = (i == 1 || uc->lut_pad > FI_PD_UC_LUT_PAD_MAX) ? 0 : uc->lut_pad;
+    const uint8_t pad =
+        ((i == 1 && !uc->lut_pad_all) || uc->lut_pad > FI_PD_UC_LUT_PAD_MAX) ? 0 : uc->lut_pad;
     fi_pd_panel_uc_lut(&panel->cfg, i, lut);
     ret = port->command(port->ctx, (uint8_t)(UC_LUT + i), lut, FI_PD_UC_LUT_BYTES + pad);
   }

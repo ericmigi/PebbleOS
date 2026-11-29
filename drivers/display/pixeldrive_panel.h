@@ -107,6 +107,8 @@ struct fi_pd_uc81xx_config {
   // ten phases, not seven, and phases left unwritten keep running what they
   // last held.
   uint8_t lut_pad;
+  // The WW table is padded as well: the UC8279's five tables are all seven phases of seven bytes.
+  bool lut_pad_all;
   // With its waveforms in registers a UC81xx takes its voltages from
   // registers too, not from the panel's calibration. VCOM (0x82) is the one
   // that makes a held pixel see no voltage: left unset, every scan pushes the

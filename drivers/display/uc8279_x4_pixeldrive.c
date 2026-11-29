@@ -283,8 +283,10 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
   // The UC8179 reads its planes only as a refresh starts, and every refresh costs it five
   // frames before the waveform. Ink answers a few long pulses far better than many short ones:
   // four scans of 16 frames each way, found clean and black on an X4 Pro.
-  s_pixeldrive.seq.cfg.frames_black = epd->state->uc8179 ? 16U : DEFAULT_FRAMES;
-  s_pixeldrive.seq.cfg.frames_white = epd->state->uc8179 ? 16U : DEFAULT_FRAMES;
+  // The UC8279 is given the same until it is measured: it is the same family in the same
+  // module, and its stock firmware treats the two alike
+  s_pixeldrive.seq.cfg.frames_black = 16U;
+  s_pixeldrive.seq.cfg.frames_white = 16U;
   if (prv_ssd(epd)) {
     // The SSD1677 starts a scan at once, so short scans cost it nothing in drive. Two frames
     // a scan rather than one: the ink answers a 40 ms pulse better than two of 20
@@ -297,7 +299,7 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
   s_pixeldrive.ready = epd->disp.props.width == FB_WIDTH && epd->disp.props.height == FB_HEIGHT &&
                        epd->scale == 1U && epd->quarter && fi_pd_init(&s_pixeldrive.tb, use, mem);
   s_pixeldrive.enabled = s_pixeldrive.ready;
-  if (s_pixeldrive.ready && epd->state->uc8179) {
+  if (s_pixeldrive.ready && !prv_ssd(epd)) {
     fi_pd_set_budget(&s_pixeldrive.tb, 4U);
     s_pixeldrive.tb.cfg.turn_extra = 2U;
   }
