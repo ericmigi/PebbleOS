@@ -97,6 +97,32 @@ We’d love help making scrolling, animation and small text look better on both 
 
 Can you keep those highlights visible during grayscale, shorten the time until text settles, or sustain 20 updates/s with a real watchface? Try a change on either reader and share the board, workload, panel timing and a short before/after video. The emulator is useful for checking what the OS drew. A camera shows what the ink actually did. [X4 driver](../../drivers/display/ssd1677.c) · [Pro driver](../../drivers/display/uc8279_x4.c) · [Run the emulator](#run-the-xteink-emulators)
 
+### Watchface animation with PixelDrive
+
+**Experimental.** On a Pro with a UC8279 or UC8179 panel, monochrome watchface animations target 30 frames per second. Each pixel a frame changes is driven for a few short scans of its own while every other pixel is held. The planner and the scan sequences live in `drivers/display/pixeldrive.c` and `pixeldrive_panel.c`; the FreeInk SDK carries the same code behind its `PIXELDRIVE_REFRESH` mode, and the firmware builds without the SDK. The compositor tells the driver which pixels each frame changed. After 425 ms at rest the panel's differential waveform settles what moved. When you leave the animation, one full clearing refresh drives every pixel to the new screen, including white areas where moving shapes can leave a trace.
+
+The short waveform is not one the panel maker characterised: it may cause image retention or wear the panel, and long-term life has not been validated. `epd pixeldrive off` returns to the stock waveforms until the next boot.
+
+Pick **Motion** in Settings → Watchfaces for a face made to judge it: a sliding box, a hand that sweeps a turn every ten seconds and a cell that moves on with every frame. Faces that animate with the Animation API keep their animations while PixelDrive shows them. A face whose text uses the system fonts with grey edges is refreshed as before; `text mode mono` turns the grey pass off.
+
+Tune and measure from the USB console:
+
+| Command | What it does |
+| --- | --- |
+| `epd pixeldrive` | Submitted frames per second within bursts, total scans and scans carrying fresh frame data. Compare fresh-scan counts over a timed interval to measure presentation rate. |
+| `epd pixeldrive budget N` | Scans a changed pixel is driven for, 6 by default. More gives deeper blacks and whites and clears trails better; a moving edge stays half-drawn for longer |
+| `epd pixeldrive frames B W` | Frames of each scan towards black and towards white, 2 and 2 by default |
+| `epd pixeldrive clock PLL` | Frame rate code of a scan, 0x0f by default |
+| `epd pixeldrive limit BYTES` | Plane bytes uploaded before a scan goes ahead with what it has, 4096 by default; 0 for no limit |
+| `epd pixeldrive on`, `off`, `reset` | Enable, disable, clear the counters |
+| `epd repair off` | Skip the stock waveform after motion, to see what the scans alone leave |
+
+A pixel receives its budget times its direction's frames of drive. Start from the defaults with Motion running, and lower one number at a time until trails or pale shapes appear. Videos of the panel at different settings are the most useful thing to share.
+
+PixelDrive takes 6 KiB of kernel RAM. `-DCONFIG_DISPLAY_UC8279_PIXELDRIVE=n` builds without it. The planner keeps a bit and a scan counter for every pixel in the Pro's PSRAM (244 KiB of it), so a change restarts the drive of the pixels that turned and of no others, for up to 15 scans a pixel; when the PSRAM is not found or fails its test at boot, it falls back to a compact layout in that kernel RAM, a bit per 2 × 2 pixels for 254 tiles at a time. `epd pixeldrive` says which is in use. Pros with the SSD1677 panel are refreshed as before, until the driver's SSD1677 path is given a port to the scans for that controller.
+
+**PSRAM.** `CONFIG_SOC_ESP32S3_PSRAM` (on for the X4 Pro) finds the 8 MiB octal PSRAM at boot, runs it at 40 MHz, maps it at `0x3d000000` and tests it; `pbl_psram_alloc()` hands it out, and nothing is given back. It is not part of the kernel or app heaps. The board boots without the memory when the chip does not answer or fails the test, and the `psram` shell command reports the state and the chip's mode registers. `-DCONFIG_SOC_ESP32S3_PSRAM=n` leaves the memory bus as the ROM set it.
+
 ### Help improve fonts
 
 Claude Code added a high-resolution Atkinson Hyperlegible Next path for the system UI. The font generator stores a compact monochrome glyph plus **4-bit coverage** along its edges. On the Pro, the renderer uses that coverage at the physical **480 × 800** resolution while apps keep their 240 × 400 layout. The panel has four measured tones. The 16 coverage values let the renderer make finer decisions about where an edge falls.
@@ -370,6 +396,18 @@ with Image.open(build / "qemu-view.ppm") as frame:
     frame.transpose(Image.Transpose.ROTATE_90).save(build / "watchface.png")
 PY
 ```
+
+### See the Pro's panel refresh
+
+The emulators above show what the OS drew. The `native_xteinkx4pro` board shows what the panel would: it runs the Pro's display driver on your computer against a model of the UC8279 and of its ink, so a refresh takes as long as its waveform and a pixel that was driven halfway is grey. It needs a host C compiler and SDL2, no cross-compiler, and runs ARM watchfaces through Samsa.
+
+```sh
+pbl configure --board native_xteinkx4pro -b build-sim-pro
+pbl build -b build-sim-pro
+pbl run -b build-sim-pro
+```
+
+In its console, `app launch -103` starts the Motion face, `epd pixeldrive` reports submitted frames and completed scans carrying fresh frame data, and `epdsim` what the model saw: refreshes by kind, pixels still on their way, and what a real controller would not forgive, such as bytes sent while BUSY. `epdsim shot FILE.bmp` saves the ink as it stands. The model's timings and its ink are plausible, not measured: contrast, ghosting and the real frame rate need the reader.
 
 Run the firmware version integration test on each emulator. The test harness starts its own instance and checks the running firmware through its console.
 

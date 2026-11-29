@@ -25,6 +25,9 @@
 #ifdef CONFIG_BOARD_XTEINK_X4_PRO
 #include "power_off.h"
 #endif
+#ifdef CONFIG_SOC_ESP32S3_PSRAM
+#include "psram.h"
+#endif
 
 #define RTC_CNTL(reg) (PBL_DT_REG_RTC_CNTL + ESP32S3_RTC_CNTL_##reg##_OFFSET)
 #define SYSTEM(reg)   (PBL_DT_REG_SYSTEM + ESP32S3_SYSTEM_##reg##_OFFSET)
@@ -154,6 +157,10 @@ void pbl_soc_early_init(void) {
   pbl_writel(RTC_STORE_VAL(apb_hz >> 12), RTC_CNTL(STORE5));
 
   ROM_ETS_INSTALL_PUTC1(prv_rom_putc);
+
+#ifdef CONFIG_SOC_ESP32S3_PSRAM
+  esp32s3_psram_init(cpu_hz);
+#endif
 
   watchdog_init();
   watchdog_start();

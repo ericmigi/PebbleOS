@@ -239,7 +239,8 @@ static SCALE2_HOT bool prv_rows_differ(const uint8_t *a, const uint8_t *b, size_
 //! Narrows rect, in app framebuffer coordinates, to the rows where the app framebuffer differs
 //! from the system framebuffer, which still holds the previous frame copied to origin. False when
 //! no row differs. With @p copy, also copies the bytes of rect's columns of each differing row.
-static bool prv_narrow_to_changed_rows(GRect *rect, GPoint origin, bool copy) {
+static bool prv_narrow_to_changed_rows(GRect *rect, GPoint origin, bool copy,
+                                       [[maybe_unused]] bool report) {
   // Compared as stored: FRAMEBUFFER_SCALE rows and columns per pixel
   const int s = FRAMEBUFFER_SCALE;
   GBitmap app_bitmap = compositor_get_app_framebuffer_as_bitmap();
@@ -271,7 +272,25 @@ static bool prv_narrow_to_changed_rows(GRect *rect, GPoint origin, bool copy) {
       if (prv_rows_differ(app_row.data, sys_row.data + sys_byte_offset, byte0, byte1)) {
         differ = true;
         if (copy) {
-          memcpy(sys_row.data + sys_byte_offset + byte0, app_row.data + byte0, byte1 - byte0 + 1);
+          uint8_t *const sys = sys_row.data + sys_byte_offset + byte0;
+          const size_t len = byte1 - byte0 + 1;
+#ifdef CONFIG_DISPLAY_DIFF
+          // The pixels that turn, taken before the copy and reported after it: the display
+          // reads the framebuffer for the new ones
+          uint8_t changed[FRAMEBUFFER_BYTES_PER_ROW];
+          if (report) {
+            for (size_t i = 0; i < len; i++) {
+              changed[i] = sys[i] ^ app_row.data[byte0 + i];
+            }
+          }
+#endif
+          memcpy(sys, app_row.data + byte0, len);
+#ifdef CONFIG_DISPLAY_DIFF
+          if (report) {
+            compositor_display_diff_row((y + origin.y) * s + r, sys_byte_offset + byte0, changed,
+                                        len);
+          }
+#endif
         }
       }
     }
@@ -333,16 +352,36 @@ static bool prv_render_app_dirty_rect(const AppFrameFit *fit) {
   // On 1-bit displays the rows that differ are copied as they are compared: whole bytes, whose
   // pixels beside rect are the app's too, as the origin is byte aligned
   const bool copy = PBL_IF_BW_ELSE(true, false);
-  if (!grect_is_empty(&rect) && prv_narrow_to_changed_rows(&rect, origin, copy)) {
+#ifdef CONFIG_DISPLAY_DIFF
+  // The copy below takes in what a modal drew over the last frame, unless the frame sits in a
+  // bezel, where that was put back above without being compared
+  const bool copy_only = grect_is_empty(&s_modal_rect) || gpoint_equal(&origin, &GPointZero);
+  const bool report =
+      copy && copy_only && !grect_is_empty(&rect) && compositor_display_diff_begin();
+#else
+  const bool report = false;
+#endif
+  if (!grect_is_empty(&rect) && prv_narrow_to_changed_rows(&rect, origin, copy, report)) {
     rect.origin = gpoint_add(rect.origin, origin);
     if (!copy) {
       prv_scaled_app_fb_copy(rect, true /* copy_relative_to_origin */, 0 /* offset_y */, fit);
     }
     framebuffer_mark_dirty_rect(&s_framebuffer, rect);
   }
+#ifdef CONFIG_DISPLAY_DIFF
+  if (report) {
+    compositor_display_diff_end();
+  }
+#endif
 
   if (s_state == CompositorState_AppAndModal) {
     prv_render_modal_over_app();
+#ifdef CONFIG_DISPLAY_DIFF
+    // A modal that drew changed pixels nobody compared
+    if (!grect_is_empty(&s_modal_rect)) {
+      compositor_display_diff_discard();
+    }
+#endif
   }
   return true;
 }
@@ -470,8 +509,38 @@ static void prv_send_did_focus_event(bool in_focus) {
 }
 
 static bool prv_should_render(void) {
-  return !(compositor_display_update_in_progress() || s_framebuffer_frozen);
+  if (compositor_display_update_in_progress() || s_framebuffer_frozen) {
+    return false;
+  }
+#ifdef CONFIG_DISPLAY_DIFF
+  // The display animates the last app frames out of the framebuffer: they land first, and the
+  // end of that update runs what waits here
+  if (!compositor_display_settle(prv_handle_display_update_complete)) {
+    return false;
+  }
+#endif
+  return true;
 }
+
+#ifdef CONFIG_DISPLAY_DIFF
+//! Whether the next app frame is one whose every change gets reported to the display: such a
+//! frame may follow the last before the display is done with that one.
+static bool prv_app_frame_diffable(void) {
+#if PBL_BW && defined(CONFIG_SERVICE_COMPOSITOR_PARTIAL_FRAMES)
+  if ((s_state != CompositorState_App && s_state != CompositorState_AppAndModal) ||
+      !s_app_framebuffer_mirrored || !compositor_display_diff_wanted()) {
+    return false;
+  }
+  const AppFrameFit fit = prv_get_app_frame_fit();
+  GPoint origin;
+  return prv_app_frame_one_to_one(&fit, &origin) &&
+         gpoint_equal(&origin, &s_app_framebuffer_mirror_origin) &&
+         (grect_is_empty(&s_modal_rect) || gpoint_equal(&origin, &GPointZero));
+#else
+  return false;
+#endif
+}
+#endif
 
 static void prv_release_app_framebuffer(bool skipped) {
   // Inform the app that the render is complete and it is safe to write into its framebuffer again.
@@ -483,7 +552,14 @@ static void prv_release_app_framebuffer(bool skipped) {
 }
 
 void compositor_app_render_ready(void) {
-  if (!prv_should_render()) {
+#ifdef CONFIG_DISPLAY_DIFF
+  const bool ready = prv_app_frame_diffable()
+                         ? !(compositor_display_update_in_progress() || s_framebuffer_frozen)
+                         : prv_should_render();
+#else
+  const bool ready = prv_should_render();
+#endif
+  if (!ready) {
 #ifdef CONFIG_SERVICE_COMPOSITOR_COALESCE_FRAMES
     if (compositor_display_update_in_progress() && !s_framebuffer_frozen &&
         !s_deferred_render.transition_start.pending && !s_deferred_render.app.pending &&
@@ -572,7 +648,10 @@ static void prv_send_app_render_request(bool reuse_frame) {
 }
 
 void compositor_modal_render_ready(void) {
-  if ((s_state == CompositorState_Transitioning) || !prv_should_render()) {
+  // No need for a settled framebuffer here: it is only drawn into in the modal state, which a
+  // transition entered, and that settled it
+  if ((s_state == CompositorState_Transitioning) || compositor_display_update_in_progress() ||
+      s_framebuffer_frozen) {
     // Don't let the modal redraw itself when the redraw loop is being currently driven by an
     // animation or if a display update is in progress.
     return;

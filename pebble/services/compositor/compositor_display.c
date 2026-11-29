@@ -20,6 +20,7 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/malloc.h>
+#include <pbl/kernel/syscall.h>
 #include <pbl/kernel/time.h>
 #include <pbl/services/compositor/compositor.h>
 #include <pbl/services/compositor/compositor_private.h>
@@ -30,6 +31,7 @@
 #include <applib/graphics/gtypes.h>
 #include <kernel/events.h>
 #include <kernel/pebble_tasks.h>
+#include <syscall/syscall.h>
 #if defined(CONFIG_TEXT_DETAIL) && defined(CONFIG_FRAMEBUFFER_SCALE2) && defined(CONFIG_SHELL)
 #include <process_management/process_manager.h>
 #endif
@@ -63,6 +65,24 @@ static bool prv_system_ui(void) {
           (!app_manager_is_watchface_running() &&
            app_install_id_from_system(app_manager_get_current_app_id())));
 }
+
+// A watchface frame with no grey pass due: the display may keep a live image up
+static bool prv_continuous(void) {
+  return !prv_system_ui() &&
+#ifdef CONFIG_TEXT_DETAIL
+         !text_detail_wants_grey() &&
+#endif
+         app_manager_is_watchface_running();
+}
+#endif
+
+#ifdef CONFIG_DISPLAY_DIFF
+// The app frame composited last reported every pixel it changed; taken by its flush
+static bool s_diff_open;
+static bool s_frame_diffed;
+// The display may still read the framebuffer for the diffed frames sent since the last update
+// that was not one
+static bool s_display_reads_frame;
 #endif
 
 static uint64_t s_flush_start_ticks;
@@ -162,7 +182,8 @@ static struct pbl_display_detail s_detail = {.row = prv_detail_row};
 // the black and white frame and its top-up: interaction keeps the speed of black and white.
 #define GREY_IDLE_MS (150 + 200)
 
-static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool navigation);
+static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool navigation,
+                     [[maybe_unused]] bool diffed, [[maybe_unused]] bool settle);
 
 static uint32_t prv_refine_delay(void) {
 #ifdef CONFIG_DISPLAY_UC8279_X4
@@ -206,7 +227,8 @@ static void prv_grey_refine(void *data) {
   s_flush_y0 = 0;
   s_flush_y1 = PBL_DISPLAY_HEIGHT * FRAMEBUFFER_SCALE - 1;
   s_flush_start_ticks = pbl_uptime_ticks();
-  prv_send(s_flush_y0, s_flush_y1, grey, false);
+  // The frame as it is, once the display is done animating what led to it
+  prv_send(s_flush_y0, s_flush_y1, grey, false, true, true);
 }
 #endif
 
@@ -342,6 +364,13 @@ static void prv_display_update(void (*handle_update_complete_cb)(bool success),
     return;
   }
 #endif
+#ifdef CONFIG_DISPLAY_DIFF
+  // Only the flush of the frame that was reported is diffed; the bench draws on top of it
+  const bool diffed = s_frame_diffed && !epd_bench_active();
+  s_frame_diffed = false;
+#else
+  const bool diffed = false;
+#endif
   FrameBuffer *fb = compositor_get_framebuffer();
   if (!framebuffer_is_dirty(fb)) {
 #if defined(CONFIG_TEXT_DETAIL) && defined(CONFIG_FRAMEBUFFER_SCALE2)
@@ -386,7 +415,7 @@ static void prv_display_update(void (*handle_update_complete_cb)(bool success),
   evented_timer_cancel(s_grey_timer);
   s_grey_timer = EVENTED_TIMER_INVALID_ID;
   compositor_get_text_detail_frame(&s_detail_frame);
-  prv_send(s_flush_y0, s_flush_y1, false, navigation);
+  prv_send(s_flush_y0, s_flush_y1, false, navigation, diffed, false);
 #else
   struct pbl_display_buffer buf = {
     .data = (uint8_t *)framebuffer_get_line(fb, 0),
@@ -394,6 +423,7 @@ static void prv_display_update(void (*handle_update_complete_cb)(bool success),
     .system_ui = prv_system_ui(),
     .menu_navigation = navigation,
 #endif
+    .diffed = diffed,
     .pitch = FRAMEBUFFER_BYTES_PER_ROW,
   };
 
@@ -409,7 +439,8 @@ static void prv_display_update(void (*handle_update_complete_cb)(bool success),
 }
 
 #ifdef CONFIG_TEXT_DETAIL
-static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool navigation) {
+static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool navigation,
+                     [[maybe_unused]] bool diffed, [[maybe_unused]] bool settle) {
   s_detail.grey = grey;
 #ifdef CONFIG_DISPLAY_UC8279_X4
   const bool system_ui = prv_system_ui();
@@ -424,7 +455,11 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
     .menu_navigation = navigation && !grey && system_ui,
 #endif
-    .continuous = !system_ui && !grey && !text_detail_wants_grey() && app_manager_is_watchface_running(),
+    .continuous = !grey && prv_continuous(),
+#endif
+#ifdef CONFIG_DISPLAY_DIFF
+    .diffed = diffed,
+    .settle = settle,
 #endif
     .pitch = FRAMEBUFFER_BYTES_PER_ROW,
 #ifdef CONFIG_FRAMEBUFFER_SCALE2
@@ -433,6 +468,11 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
     .detail = &s_detail,
 #endif
   };
+
+#ifdef CONFIG_DISPLAY_DIFF
+  // A frame the display may animate; any other update has it done with the framebuffer first
+  s_display_reads_frame = buf.diffed && buf.continuous && !settle && buf.detail == nullptr;
+#endif
 
   uint32_t start = epd_bench_active() ? pbl_cycle_get_32() : 0;
   int ret = pbl_display_update(DISPLAY, &buf, y0, y1, prv_flush_done, nullptr);
@@ -448,6 +488,70 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
 void compositor_display_update(void (*complete)(bool success)) {
   prv_display_update(complete, false);
 }
+
+#ifdef CONFIG_DISPLAY_DIFF
+bool compositor_display_diff_wanted(void) {
+#ifdef CONFIG_DISPLAY_UC8279_X4
+  // Only frames sent as continuous are animated
+  return prv_continuous();
+#else
+  return true;
+#endif
+}
+
+PBL_SYSCALL(bool, sys_app_frames_animate) {
+  return compositor_display_diff_wanted() && pbl_display_animates(DISPLAY);
+}
+
+bool compositor_display_settle(void (*complete)(bool success)) {
+#if defined(CONFIG_TEXT_DETAIL) && defined(CONFIG_DISPLAY_UC8279_X4)
+  if (!s_display_reads_frame || s_flush_pending) {
+    return !s_flush_pending;
+  }
+#ifdef CONFIG_SERVICE_BOOT_SPLASH_POWER_OFF
+  if (s_powering_off) {
+    return false;
+  }
+#endif
+  s_update_complete_handler = complete;
+  s_flush_start_ticks = pbl_uptime_ticks();
+  s_flush_pending = true;
+  s_flush_y0 = 0;
+  s_flush_y1 = PBL_DISPLAY_HEIGHT * FRAMEBUFFER_SCALE - 1;
+  evented_timer_cancel(s_grey_timer);
+  s_grey_timer = EVENTED_TIMER_INVALID_ID;
+  prv_send(s_flush_y0, s_flush_y1, false, false, true, true);
+  return false;
+#else
+  return true;
+#endif
+}
+
+bool compositor_display_diff_begin(void) {
+  s_frame_diffed = false;
+  if (!compositor_display_diff_wanted()) {
+    return false;
+  }
+  s_diff_open = pbl_display_diff_begin(DISPLAY);
+  return s_diff_open;
+}
+
+void compositor_display_diff_row(uint16_t y, uint16_t x, const uint8_t *changed, size_t len) {
+  pbl_display_diff_row(DISPLAY, y, x, changed, len);
+}
+
+void compositor_display_diff_end(void) {
+  if (s_diff_open) {
+    pbl_display_diff_end(DISPLAY);
+    s_diff_open = false;
+    s_frame_diffed = true;
+  }
+}
+
+void compositor_display_diff_discard(void) {
+  s_frame_diffed = false;
+}
+#endif
 
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
 void compositor_display_update_menu(void (*complete)(bool success)) {

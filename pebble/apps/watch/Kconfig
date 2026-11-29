@@ -22,4 +22,12 @@ config APPS_WATCH_TICTOC_ROUND
 
 endchoice
 
+config APPS_WATCH_MOTION
+    bool "Motion test watch face"
+    default y if DISPLAY_UC8279_PIXELDRIVE
+    help
+      A watch face that draws a new frame thirty times a second: a sliding
+      box, a sweeping hand and a marching cell. For judging animation and
+      tuning the drive on an e-paper panel.
+
 endmenu

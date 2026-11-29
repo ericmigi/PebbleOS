@@ -133,6 +133,16 @@ struct pbl_display_buffer {
   bool system_ui;
   /** A built-in menu drew a new cursor position in response to navigation input. */
   bool menu_navigation;
+  /**
+   * Every pixel changed since the last update was reported between pbl_display_diff_begin() and
+   * pbl_display_diff_end().
+   */
+  bool diffed;
+  /**
+   * Complete once the display no longer reads the framebuffer for earlier diffed updates, which
+   * it may animate after they complete. Set with diffed, on an update of the frame as it is.
+   */
+  bool settle;
 };
 
 /**
@@ -183,6 +193,18 @@ struct pbl_display_ops {
                 uint16_t y1);
   /** Clear the image held by the panel. Optional. Returns 0 or a negative errno. */
   int (*clear)(const struct pbl_display *disp);
+  /**
+   * Start a report of changed pixels. Optional. Returns false if the display has no use for it
+   * now, and diff_row() and diff_end() are then not called.
+   */
+  bool (*diff_begin)(const struct pbl_display *disp);
+  /** Bytes @p x on of row @p y changed: @p changed has a 1 for each pixel that turned. */
+  void (*diff_row)(const struct pbl_display *disp, uint16_t y, uint16_t x, const uint8_t *changed,
+                   size_t len);
+  /** End the report. */
+  void (*diff_end)(const struct pbl_display *disp);
+  /** Whether diffed updates are shown at the rate they come. Optional. */
+  bool (*animates)(const struct pbl_display *disp);
 };
 
 /** @brief A display. */
@@ -299,6 +321,54 @@ static inline uint16_t pbl_display_round_inset(const struct pbl_display *disp, u
  * @return 0 or a negative errno.
  */
 int pbl_display_dev_init(const struct pbl_device *dev);
+
+/**
+ * @brief Start a report of the pixels changed in a mono framebuffer since the last update.
+ *
+ * A caller that changes the framebuffer by copying a new frame over the one shown, and so sees
+ * every pixel that turns, may report them: a display that drives pixels individually then
+ * animates the update that follows, which sets @ref pbl_display_buffer.diffed. The framebuffer
+ * holds the new pixels of a row before pbl_display_diff_row() reports it, and is not changed in
+ * any other way from pbl_display_diff_begin() to pbl_display_diff_end(). Rows are reported in
+ * ascending order, from task context.
+ *
+ * A display may go on reading the framebuffer after a diffed update completes, while the pixels
+ * it changed are still on their way. Until an update with @ref pbl_display_buffer.settle has
+ * completed, the caller changes the framebuffer through further reports only; an update that is
+ * not diffed while pixels are on their way costs a clean refresh.
+ *
+ * @param disp Display.
+ * @return false if the display takes no report now: skip pbl_display_diff_row() and
+ *         pbl_display_diff_end(), and leave @ref pbl_display_buffer.diffed clear.
+ */
+bool pbl_display_diff_begin(const struct pbl_display *disp);
+
+/**
+ * @brief Check whether a display shows diffed updates at the rate they come, as animation.
+ *
+ * @param disp Display.
+ * @return false for a display that runs one refresh per update.
+ */
+bool pbl_display_animates(const struct pbl_display *disp);
+
+/**
+ * @brief Report the changed pixels of a row.
+ *
+ * @param disp Display.
+ * @param y Row.
+ * @param x First byte of the row that @p changed covers.
+ * @param changed A bit per pixel, packed as the framebuffer: 1 where the pixel turned.
+ * @param len Bytes in @p changed.
+ */
+void pbl_display_diff_row(const struct pbl_display *disp, uint16_t y, uint16_t x,
+                          const uint8_t *changed, size_t len);
+
+/**
+ * @brief End a report started by pbl_display_diff_begin().
+ *
+ * @param disp Display.
+ */
+void pbl_display_diff_end(const struct pbl_display *disp);
 
 /**
  * @brief Report the end of the update in flight.

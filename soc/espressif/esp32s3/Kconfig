@@ -15,6 +15,17 @@ config SOC_ESP32S3_OCTAL_MEMORY
     help
       The memory bus occupies GPIO26 through GPIO37 on this board.
 
+config SOC_ESP32S3_PSRAM
+    bool "Octal PSRAM"
+    depends on SOC_ESP32S3_OCTAL_MEMORY
+    default y if BOARD_XTEINK_X4_PRO
+    help
+      Find the octal PSRAM on the memory bus at boot, map it at 0x3d000000
+      and test it, for pbl_psram_alloc(). The chip runs at 40 MHz, which
+      needs no timing calibration. The board runs without the memory when
+      the chip does not answer or fails its test; the "psram" shell
+      command says which.
+
 config ESP32S3_SAMSA_SRAM2
     bool "Use SRAM2 for the Samsa app arena and scratch space"
     depends on SOC_ESP32S3 && SAMSA

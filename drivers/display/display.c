@@ -107,6 +107,28 @@ void pbl_display_complete(const struct pbl_display *disp, int status) {
   cb(status, arg);
 }
 
+bool pbl_display_diff_begin(const struct pbl_display *disp) {
+  if (!pbl_device_is_ready(&disp->dev) || disp->ops->diff_begin == nullptr) {
+    return false;
+  }
+
+  return disp->ops->diff_begin(disp);
+}
+
+bool pbl_display_animates(const struct pbl_display *disp) {
+  return pbl_device_is_ready(&disp->dev) && disp->ops->animates != nullptr &&
+         disp->ops->animates(disp);
+}
+
+void pbl_display_diff_row(const struct pbl_display *disp, uint16_t y, uint16_t x,
+                          const uint8_t *changed, size_t len) {
+  disp->ops->diff_row(disp, y, x, changed, len);
+}
+
+void pbl_display_diff_end(const struct pbl_display *disp) {
+  disp->ops->diff_end(disp);
+}
+
 int pbl_display_enable(const struct pbl_display *disp) {
   if (!pbl_device_is_ready(&disp->dev)) {
     return -ENODEV;
