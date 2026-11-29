@@ -114,52 +114,9 @@ static struct display_geometry prv_geometry(const struct pbl_display_ssd1677 *ep
   };
 }
 
-// Experiment: the last refreshes the controller was asked for
-struct refresh_log {
-  uint32_t ms;
-  uint8_t psr;
-  uint8_t tsset;
-  uint8_t writes_old;
-  uint8_t writes_new;
-  uint8_t flags;
-  uint16_t tag;
-  uint16_t win[4];
-};
-static struct refresh_log s_refresh_log[24];
-static struct refresh_log s_refresh_now;
-static unsigned s_refresh_count;
-
-void epaper_log_note(uint8_t flags, uint16_t tag) {
-  s_refresh_now.flags = flags;
-  s_refresh_now.tag = tag;
-}
-
-static void prv_log_cmd(uint8_t command, const uint8_t *data, size_t len) {
-  if (command == 0x00 && len >= 1) {
-    s_refresh_now.psr = data[0];
-  } else if (command == 0xe5 && len >= 1) {
-    s_refresh_now.tsset = data[0];
-  } else if (command == 0x90 && len >= 8) {
-    for (unsigned i = 0; i < 4; i++) {
-      s_refresh_now.win[i] = (uint16_t)(data[2 * i] << 8 | data[2 * i + 1]);
-    }
-  } else if (command == 0x10) {
-    s_refresh_now.writes_old++;
-  } else if (command == 0x13) {
-    s_refresh_now.writes_new++;
-  } else if (command == 0x12) {
-    s_refresh_now.ms = (uint32_t)pbl_uptime_ms();
-    s_refresh_log[s_refresh_count++ % PBL_ARRAY_SIZE(s_refresh_log)] = s_refresh_now;
-    s_refresh_now.writes_old = s_refresh_now.writes_new = 0;
-    s_refresh_now.flags = 0;
-  }
-}
-
 static int prv_cmd(const struct pbl_display_ssd1677 *epd, uint8_t cmd, const uint8_t *data,
                    size_t len) {
   int ret;
-
-  prv_log_cmd(cmd, data, len);
 
   (void)pbl_gpio_set(&epd->dc, false);
   ret = pbl_spi_write(&epd->spi, &cmd, 1U);
@@ -2501,22 +2458,6 @@ PBL_SHELL_SUBCMD_ADD(sub_epd, motion, nullptr,
                      "Small animation drive frames: 0 normal, 1 or 2 fast", prv_cmd_motion, 2, 0);
 PBL_SHELL_SUBCMD_ADD(sub_epd, resync, nullptr, "Planes re-synced: 0 both, 1 old, 2 new",
                      prv_cmd_resync, 2, 0);
-static int prv_cmd_refresh_log(const struct pbl_shell *sh, size_t argc, char **argv) {
-  const unsigned n = PBL_ARRAY_SIZE(s_refresh_log);
-  const uint32_t now = (uint32_t)pbl_uptime_ms();
-  for (unsigned i = s_refresh_count > n ? s_refresh_count - n : 0; i < s_refresh_count; i++) {
-    const struct refresh_log *r = &s_refresh_log[i % n];
-    pbl_shell_print(
-        sh,
-        "-%u ms: psr %02x tsset %02x x %u-%u y %u-%u, planes old %u new %u, flags %02x buf %04x",
-        (unsigned)(now - r->ms), r->psr, r->tsset, r->win[0], r->win[1], r->win[2], r->win[3],
-        r->writes_old, r->writes_new, r->flags, r->tag);
-  }
-  return 0;
-}
-
-PBL_SHELL_SUBCMD_ADD(sub_epd, log, nullptr, "The last refreshes sent to the controller",
-                     prv_cmd_refresh_log, 1, 0);
 PBL_SHELL_SUBCMD_ADD(sub_epd, stat, nullptr, "Update timings and completed drives [reset]",
                      prv_cmd_stat, 1, 1);
 PBL_SHELL_SUBCMD_ADD(sub_epd, tune, nullptr,

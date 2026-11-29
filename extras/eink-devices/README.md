@@ -99,19 +99,20 @@ Can you keep those highlights visible during grayscale, shorten the time until t
 
 ### Watchface animation with PixelDrive
 
-**Experimental.** On a Pro with a UC8279 or UC8179 panel, monochrome watchface animations target 30 frames per second. Each pixel a frame changes is driven for a few short scans of its own while every other pixel is held. The planner and the scan sequences live in `drivers/display/pixeldrive.c` and `pixeldrive_panel.c`; the FreeInk SDK carries the same code behind its `PIXELDRIVE_REFRESH` mode, and the firmware builds without the SDK. The compositor tells the driver which pixels each frame changed. After 425 ms at rest the panel's differential waveform settles what moved. When you leave the animation, one full clearing refresh drives every pixel to the new screen, including white areas where moving shapes can leave a trace.
+**Experimental.** On a Pro, monochrome watchface animations are shown as fast as the panel's controller can scan: about 16 times a second on the SSD1677 and about 8 on the UC8179, as measured on one reader of each. The UC8279 has not been run on a reader. Each pixel a frame changes is driven for a few short scans of its own while every other pixel is held. The planner and the scan sequences live in `drivers/display/pixeldrive.c` and `pixeldrive_panel.c`; the FreeInk SDK carries the same code behind its `PIXELDRIVE_REFRESH` mode, and the firmware builds without the SDK. The compositor tells the driver which pixels each frame changed. After 425 ms at rest the panel's differential waveform settles what moved. When you leave the animation, one full clearing refresh drives every pixel to the new screen, including white areas where moving shapes can leave a trace.
 
 The short waveform is not one the panel maker characterised: it may cause image retention or wear the panel, and long-term life has not been validated. `epd pixeldrive off` returns to the stock waveforms until the next boot.
 
-Pick **Motion** in Settings → Watchfaces for a face made to judge it: a sliding box, a hand that sweeps a turn every ten seconds and a cell that moves on with every frame. Faces that animate with the Animation API keep their animations while PixelDrive shows them. A face whose text uses the system fonts with grey edges is refreshed as before; `text mode mono` turns the grey pass off.
+Pick **Motion** in Settings → Watchfaces for a face made to judge it: an analog clock with a sweeping second hand, a moon and its satellite circling the dial, and a bar the minute fills. Faces that animate with the Animation API keep their animations while PixelDrive shows them. A face whose text uses the system fonts with grey edges is refreshed as before; `text mode mono` turns the grey pass off.
 
 Tune and measure from the USB console:
 
 | Command | What it does |
 | --- | --- |
 | `epd pixeldrive` | Submitted frames per second within bursts, total scans and scans carrying fresh frame data. Compare fresh-scan counts over a timed interval to measure presentation rate. |
-| `epd pixeldrive budget N` | Scans a changed pixel is driven for, 6 by default. More gives deeper blacks and whites and clears trails better; a moving edge stays half-drawn for longer |
-| `epd pixeldrive frames B W` | Frames of each scan towards black and towards white, 2 and 2 by default |
+| `epd pixeldrive budget N` | Scans a changed pixel is driven for; the default depends on the panel. More gives deeper blacks and whites and clears trails better; a moving edge stays half-drawn for longer |
+| `epd pixeldrive frames B W` | Frames of each scan towards black and towards white; the default depends on the panel |
+| `epd pixeldrive extra N` | Scans a pixel that turns back on its way gets on top of those it has had to undo. Too few leaves a grey trail behind a moving shape; a full budget every time pushes the ink of a busy pixel further one way than the other |
 | `epd pixeldrive clock PLL` | Frame rate code of a scan, 0x0f by default |
 | `epd pixeldrive limit BYTES` | Plane bytes uploaded before a scan goes ahead with what it has, 4096 by default; 0 for no limit |
 | `epd pixeldrive on`, `off`, `reset` | Enable, disable, clear the counters |
@@ -119,7 +120,9 @@ Tune and measure from the USB console:
 
 A pixel receives its budget times its direction's frames of drive. Start from the defaults with Motion running, and lower one number at a time until trails or pale shapes appear. Videos of the panel at different settings are the most useful thing to share.
 
-PixelDrive takes 6 KiB of kernel RAM. `-DCONFIG_DISPLAY_UC8279_PIXELDRIVE=n` builds without it. The planner keeps a bit and a scan counter for every pixel in the Pro's PSRAM (244 KiB of it), so a change restarts the drive of the pixels that turned and of no others, for up to 15 scans a pixel; when the PSRAM is not found or fails its test at boot, it falls back to a compact layout in that kernel RAM, a bit per 2 × 2 pixels for 254 tiles at a time. `epd pixeldrive` says which is in use. Pros with the SSD1677 panel are refreshed as before, until the driver's SSD1677 path is given a port to the scans for that controller.
+PixelDrive takes 6 KiB of kernel RAM. `-DCONFIG_DISPLAY_UC8279_PIXELDRIVE=n` builds without it. The planner keeps a bit and a scan counter for every pixel in the Pro's PSRAM (244 KiB of it), so a change restarts the drive of the pixels that turned and of no others, for up to 15 scans a pixel; when the PSRAM is not found or fails its test at boot, it falls back to a compact layout in that kernel RAM, a bit per 2 × 2 pixels for 254 tiles at a time. `epd pixeldrive` says which is in use.
+
+The controllers differ in what suits them. The SSD1677 starts a scan about a millisecond after it is asked, so short scans cost it nothing: eight scans of two frames a pixel. The UC8179 reads its planes only as a refresh starts and adds five frames to every one, so it is given four scans of sixteen frames instead. The defaults follow the panel the reader identifies at boot.
 
 **PSRAM.** `CONFIG_SOC_ESP32S3_PSRAM` (on for the X4 Pro) finds the 8 MiB octal PSRAM at boot, runs it at 40 MHz, maps it at `0x3d000000` and tests it; `pbl_psram_alloc()` hands it out, and nothing is given back. It is not part of the kernel or app heaps. The board boots without the memory when the chip does not answer or fails the test, and the `psram` shell command reports the state and the chip's mode registers. `-DCONFIG_SOC_ESP32S3_PSRAM=n` leaves the memory bus as the ROM set it.
 

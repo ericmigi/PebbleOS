@@ -36,7 +36,6 @@ struct pbl_display_ssd1677_window uc8279_x4_scan_rect(const struct pbl_display_s
                                                       unsigned left, unsigned top, unsigned right,
                                                       unsigned bottom);
 // Enter partial mode on a controller window.
-void uc8279_x4_scan_outside(bool outside);
 int uc8279_x4_partial_window(const struct pbl_display_ssd1677 *epd,
                              const struct pbl_display_ssd1677_window *w);
 

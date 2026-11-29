@@ -401,18 +401,11 @@ static bool prv_dirty_window(const struct pbl_display_ssd1677 *epd,
   return true;
 }
 
-// Whether a refresh scans the gates outside its partial window too
-static bool s_scan_outside = true;
-
-void uc8279_x4_scan_outside(bool outside) {
-  s_scan_outside = outside;
-}
-
 int uc8279_x4_partial_window(const struct pbl_display_ssd1677 *epd,
                              const struct pbl_display_ssd1677_window *w) {
   uint16_t x0 = w->x0 * 8U, x1 = w->x1 * 8U + 7U;
   uint16_t y0 = w->y0 + 120U, y1 = w->y1 + 120U;
-  const uint8_t coords[] = {x0 >> 8, x0, x1 >> 8, x1, y0 >> 8, y0, y1 >> 8, y1, s_scan_outside};
+  const uint8_t coords[] = {x0 >> 8, x0, x1 >> 8, x1, y0 >> 8, y0, y1 >> 8, y1, 1};
   int ret = epaper_write_command(epd, 0x91, nullptr, 0);
   return ret != 0 ? ret : epaper_write_command(epd, 0x90, coords, sizeof(coords));
 }
@@ -659,64 +652,6 @@ static int prv_cmd_repair(const struct pbl_shell *sh, size_t argc, char **argv) 
 PBL_SHELL_SUBCMD_ADD(sub_epd, repair, nullptr, "Watchface contrast repair [on|off]", prv_cmd_repair,
                      1, 1);
 
-#ifndef CONFIG_DISPLAY_UC8279_SIM
-// vcom [measure]: the VCOM the controller holds, or measures on the glass first
-static int prv_cmd_vcom(const struct pbl_shell *sh, size_t argc, char **argv) {
-  const struct pbl_display_ssd1677 *epd = nullptr;
-  const struct pbl_device *dev;
-  PBL_DEVICE_CLASS_FOREACH(&pbl_display_class, dev) {
-    const struct pbl_display_ssd1677 *candidate =
-        PBL_CONTAINER_OF(dev, const struct pbl_display_ssd1677, disp.dev);
-    if (candidate->state->uc8279) {
-      epd = candidate;
-      break;
-    }
-  }
-  if (epd == nullptr) {
-    return -ENODEV;
-  }
-  struct pbl_display_ssd1677_state *state = epd->state;
-  const struct pbl_pinctrl pins = PBL_PINCTRL(epd->probe_restore, nullptr, 0);
-  int ret = 0;
-  uint8_t value = 0;
-  (void)pbl_mutex_lock(&state->lock, PBL_FOREVER);
-  if (argc > 1) {
-    if (!state->powered) {
-      ret = epaper_write_command(epd, 0x04, nullptr, 0);
-      if (ret == 0) {
-        ret = uc8279_x4_wait(epd);
-      }
-      state->powered = ret == 0;
-    }
-    // Five seconds of measurement with the gates scanning and the sources at ground
-    const uint8_t amv = 0x11;
-    if (ret == 0) {
-      ret = epaper_write_command(epd, 0x80, &amv, 1);
-    }
-    if (ret == 0) {
-      pbl_sleep_ms(50);
-      ret = PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 1, 10, 12000U);
-    }
-  }
-  if (ret == 0) {
-    (void)pbl_sem_take(&epd->spi.bus->state->lock, PBL_FOREVER);
-    prv_probe_reg(epd, 0x81, &value, 1);
-    ret = pbl_pinctrl_select_state(&pins, PBL_PINCTRL_STATE_DEFAULT);
-    pbl_sem_give(&epd->spi.bus->state->lock);
-  }
-  // A stock refresh starts from the registers it sets itself
-  state->need_half = true;
-  pbl_mutex_unlock(&state->lock);
-  if (ret != 0) {
-    return ret;
-  }
-  pbl_shell_print(sh, "VCOM register 0x%02x: -%u mV", value, 100U + 50U * (value & 0x7fU));
-  return 0;
-}
-
-PBL_SHELL_SUBCMD_ADD(sub_epd, vcom, nullptr, "Read the panel's VCOM [measure]", prv_cmd_vcom, 1, 1);
-#endif
-
 static int prv_motion(const struct pbl_shell *sh, size_t argc, char **argv) {
   unsigned long frames = 0;
   bool fast = strcmp(argv[1], "fast") == 0;
@@ -839,12 +774,10 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
   state->repair_armed = false;
   // Leaving an animation: its short drives leave the ink of the tiles they touched unevenly
   // driven, which a differential refresh passes by. The clearing waveform evens it out.
-  uint16_t handoff[PBL_ARRAY_SIZE(state->repair_tiles)] = {0};
   bool handoff_any = false;
   if (!buf->continuous && !state->need_half && !state->last_was_grey) {
-    for (unsigned row = 0; row < PBL_ARRAY_SIZE(handoff); ++row) {
-      handoff[row] = state->repair_tiles[row];
-      handoff_any |= handoff[row] != 0U;
+    for (unsigned row = 0; row < PBL_ARRAY_SIZE(state->repair_tiles); ++row) {
+      handoff_any |= state->repair_tiles[row] != 0U;
     }
   }
   if (!buf->continuous || state->need_half || state->last_was_grey) {
@@ -903,13 +836,6 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
   partial = cursor || continuous || clock_tick ||
             ((partial || motion_window) && (bounded || !state->unsettled_pulses));
   // The same on the way between the system's screens and an app's or a watchface's
-  // Experiment: why this refresh, and of which buffer
-  extern void epaper_log_note(uint8_t flags, uint16_t tag);
-  epaper_log_note((uint8_t)(0x80U | (buf->system_ui ? 1U : 0U) | (buf->continuous ? 2U : 0U) |
-                            (buf->diffed ? 4U : 0U) | (buf->settle ? 8U : 0U) |
-                            (state->need_half ? 0x10U : 0U) | (handoff_any ? 0x20U : 0U) |
-                            (state->next_retains_grey ? 0x40U : 0U)),
-                  (uint16_t)(uintptr_t)buf->data);
   const bool crossed = buf->system_ui != state->last_system_ui;
   state->last_system_ui = buf->system_ui;
   if ((handoff_any || crossed) && !cursor) {
