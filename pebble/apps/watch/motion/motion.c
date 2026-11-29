@@ -4,85 +4,138 @@
 #include "motion.h"
 
 #include <pbl/kernel/time.h>
+#include <pbl/services/clock.h>
 #include <pbl/util/trig.h>
 
 #include <applib/app.h>
 #include <applib/app_malloc.h>
 #include <applib/app_timer.h>
 #include <applib/graphics/graphics.h>
+#include <applib/graphics/graphics_circle.h>
 #include <applib/graphics/gtypes.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/window.h>
 #include <process_state/app_state/app_state.h>
 
-// A watchface that never rests, for judging animation on an e-paper panel: a box that slides,
-// a hand that sweeps a turn every ten seconds and a row of cells of which one moves on with
-// every frame. No text, so no grey pass holds its frames back.
+// An analog clock that never rests, for judging animation on an e-paper panel: the time on
+// three hands with the second hand sweeping, a moon and its satellite on a track around the
+// dial, and under it the hours of the day and a bar the minute fills. Everything that moves
+// travels: no pixel is turned back and forth where it stands. No text, so no grey pass holds
+// the frames back.
 
-#define FRAME_MS 33
-#define SWEEP_MS 10000
-#define CELLS    8
+#define FRAME_MS     33
+#define MOON_MS      12000
+#define SATELLITE_MS 2000
 
 typedef struct {
   Window window;
-  uint32_t frame;
-  int64_t start_ms;
   int64_t next_ms;
 } MotionData;
 
+static GPoint prv_polar(GPoint centre, int32_t angle, int32_t radius) {
+  return GPoint(centre.x + (int16_t)(sin_lookup(angle) * radius / TRIG_MAX_RATIO),
+                centre.y - (int16_t)(cos_lookup(angle) * radius / TRIG_MAX_RATIO));
+}
+
+static void prv_radial_line(GContext *ctx, GPoint centre, int32_t angle, int32_t from, int32_t to,
+                            uint8_t width) {
+  graphics_context_set_stroke_width(ctx, width);
+  graphics_draw_line(ctx, prv_polar(centre, angle, from), prv_polar(centre, angle, to));
+}
+
 static void prv_update(Layer *layer, GContext *ctx) {
-  MotionData *data = app_state_get_user_data();
   const GRect bounds = layer->bounds;
   const int16_t w = bounds.size.w;
   const int16_t h = bounds.size.h;
-  const uint32_t elapsed = (uint32_t)(pbl_realtime_ms() - data->start_ms);
+  const int64_t now_ms = (int64_t)pbl_realtime_ms();
+  struct pbl_tm now;
+  clock_get_time_tm(&now);
+  // The second hand sweeps: the wall clock's second, and how far into it
+  const uint32_t minute_ms = (uint32_t)now.tm_sec * 1000U + (uint32_t)(now_ms % 1000);
 
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, &bounds);
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_context_set_stroke_color(ctx, GColorBlack);
 
-  // The box: there and back across the top in four seconds
-  const int16_t box = w / 6;
-  const int16_t span = w - box;
-  const uint32_t phase = elapsed % 4000U;
-  const int16_t travel = (int16_t)((phase < 2000U ? phase : 4000U - phase) * span / 2000U);
-  graphics_fill_rect(ctx, &GRect(travel, h / 16, box, box));
-
-  // The hand, on a dial of twelve ticks
-  const GPoint centre = GPoint(w / 2, h / 2);
+  // The dial: a tick a minute, heavier on the hours and heaviest on the quarters
+  const GPoint centre = GPoint(w / 2, (int16_t)(h * 2 / 5));
   const int16_t radius = (int16_t)(w * 3 / 8);
-  for (int tick = 0; tick < 12; tick++) {
-    const int32_t angle = TRIG_MAX_ANGLE * tick / 12;
-    const GPoint outer = GPoint(centre.x + (int16_t)(sin_lookup(angle) * radius / TRIG_MAX_RATIO),
-                                centre.y - (int16_t)(cos_lookup(angle) * radius / TRIG_MAX_RATIO));
-    graphics_fill_rect(ctx, &GRect(outer.x - 2, outer.y - 2, 4, 4));
-  }
-  const int32_t angle = (int32_t)((uint64_t)(elapsed % SWEEP_MS) * TRIG_MAX_ANGLE / SWEEP_MS);
-  const int16_t reach = radius - 8;
-  const GPoint tip = GPoint(centre.x + (int16_t)(sin_lookup(angle) * reach / TRIG_MAX_RATIO),
-                            centre.y - (int16_t)(cos_lookup(angle) * reach / TRIG_MAX_RATIO));
-  graphics_context_set_stroke_width(ctx, 3);
-  graphics_draw_line(ctx, centre, tip);
-  graphics_fill_circle(ctx, centre, 5);
-
-  // The cells: the filled one moves on with every frame, the others stay outlines
-  const int16_t cell = w / (CELLS + 2);
-  const int16_t top = h - h / 16 - cell;
-  graphics_context_set_stroke_width(ctx, 1);
-  for (unsigned i = 0; i < CELLS; i++) {
-    const GRect rect = GRect(cell + (int16_t)i * cell + 2, top, cell - 4, cell - 4);
-    if (i == data->frame % CELLS) {
-      graphics_fill_rect(ctx, &rect);
+  for (int tick = 0; tick < 60; tick++) {
+    const int32_t angle = TRIG_MAX_ANGLE * tick / 60;
+    if (tick % 15 == 0) {
+      prv_radial_line(ctx, centre, angle, radius - 30, radius, 7);
+    } else if (tick % 5 == 0) {
+      prv_radial_line(ctx, centre, angle, radius - 20, radius, 5);
     } else {
-      graphics_draw_rect(ctx, &rect);
+      prv_radial_line(ctx, centre, angle, radius - 7, radius, 1);
     }
+  }
+
+  // The moon's track, the moon on it and a satellite around the moon
+  const int16_t track = radius + 26;
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_circle(ctx, centre, (uint16_t)track);
+  const int32_t moon_angle =
+      TRIG_MAX_ANGLE - (int32_t)((uint64_t)(now_ms % MOON_MS) * TRIG_MAX_ANGLE / MOON_MS);
+  const GPoint moon = prv_polar(centre, moon_angle, track);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_circle(ctx, moon, 15);
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_circle(ctx, moon, 11);
+  const int32_t satellite_angle =
+      (int32_t)((uint64_t)(now_ms % SATELLITE_MS) * TRIG_MAX_ANGLE / SATELLITE_MS);
+  graphics_fill_circle(ctx, prv_polar(moon, satellite_angle, 24), 4);
+
+  // The hands
+  const int32_t minute_angle =
+      (int32_t)(((uint64_t)now.tm_min * 60000U + minute_ms) * TRIG_MAX_ANGLE / 3600000U);
+  const int32_t hour_angle = (int32_t)(((uint64_t)(now.tm_hour % 12) * 3600U +
+                                        (uint64_t)now.tm_min * 60U + (uint64_t)now.tm_sec) *
+                                       TRIG_MAX_ANGLE / 43200U);
+  const int32_t second_angle = (int32_t)((uint64_t)minute_ms * TRIG_MAX_ANGLE / 60000U);
+  prv_radial_line(ctx, centre, hour_angle, -18, radius * 11 / 20, 11);
+  prv_radial_line(ctx, centre, minute_angle, -18, radius * 17 / 20, 7);
+  // The second hand: a counterweight, and a ring it carries near its tip
+  prv_radial_line(ctx, centre, second_angle, -44, radius - 58, 3);
+  prv_radial_line(ctx, centre, second_angle, radius - 34, radius - 12, 3);
+  graphics_context_set_stroke_width(ctx, 3);
+  graphics_draw_circle(ctx, prv_polar(centre, second_angle, radius - 46), 12);
+  graphics_fill_circle(ctx, prv_polar(centre, second_angle, -44), 7);
+  graphics_fill_circle(ctx, centre, 10);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_circle(ctx, centre, 3);
+  graphics_context_set_fill_color(ctx, GColorBlack);
+
+  // The hours of the day: those gone by are filled
+  const int16_t margin = w / 10;
+  const int16_t span = w - 2 * margin;
+  const int16_t hours_y = (int16_t)(h * 13 / 16);
+  for (int hour = 0; hour < 24; hour++) {
+    const GPoint pip = GPoint(margin + (int16_t)(span * (2 * hour + 1) / 48), hours_y);
+    if (hour < now.tm_hour) {
+      graphics_fill_circle(ctx, pip, 4);
+    } else if (hour == now.tm_hour) {
+      graphics_fill_circle(ctx, pip, 7);
+    } else {
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_circle(ctx, pip, 4);
+    }
+  }
+
+  // The minute: a bar that fills as it passes
+  const GRect bar = GRect(margin, hours_y + 34, span, 18);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_round_rect(ctx, &bar, 9);
+  const int16_t filled = (int16_t)((uint32_t)(span - 8) * minute_ms / 60000U);
+  if (filled >= 10) {
+    graphics_fill_round_rect(ctx, &GRect(bar.origin.x + 4, bar.origin.y + 4, filled, 10), 5,
+                             GCornersAll);
   }
 }
 
 static void prv_frame(void *unused) {
   MotionData *data = app_state_get_user_data();
-  data->frame++;
   layer_mark_dirty(&data->window.layer);
 
   // Frames keep to their schedule whatever drawing one takes; a late one does not push the rest
@@ -97,8 +150,7 @@ static void prv_frame(void *unused) {
 static void prv_main(void) {
   MotionData *data = app_zalloc_check(sizeof(MotionData));
   app_state_set_user_data(data);
-  data->start_ms = (int64_t)pbl_realtime_ms();
-  data->next_ms = data->start_ms + FRAME_MS;
+  data->next_ms = (int64_t)pbl_realtime_ms() + FRAME_MS;
 
   Window *window = &data->window;
   window_init(window, WINDOW_NAME("Motion"));
@@ -120,6 +172,7 @@ const PebbleProcessMd *motion_face_get_app_info(void) {
                0x7f, 0x36},
           .main_func = prv_main,
           .process_type = ProcessTypeWatchface,
+          .whole_display = true,
         },
     .name = "Motion",
   };

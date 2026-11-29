@@ -222,8 +222,9 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
     .tile_rows = 8U,
     .budget = DEFAULT_BUDGET,
     .window_rows = WINDOW_ROWS,
-    // A full budget for every turn: the clearing refresh on the way out evens the ink
-    .turn_extra = 15U,
+    // Two scans on top of what a turn has to undo. A full budget for every turn looks
+    // cleaner in motion and left an image in a panel after an afternoon of it.
+    .turn_extra = 2U,
   };
   static struct fi_pd_buffers exact_mem;
   // Taken once: the memory is not given back
@@ -260,11 +261,10 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
   } else {
     fi_pd_panel_uc8279_x4(&s_pixeldrive.seq.cfg);
   }
-  // The UC8179's frames are a quarter as long on its scan clock
-  const uint8_t frames = epd->state->uc8179 ? 4U : DEFAULT_FRAMES;
-  s_pixeldrive.seq.cfg.frames_black = frames;
-  s_pixeldrive.seq.cfg.frames_white = frames;
-  // A counter a pixel counts every scan: each scan then waits for all its uploads
+  // The UC8179's frames are a quarter as long on its scan clock, and its ink returns to white
+  // less readily than it leaves: twice the frames towards white, found clean on an X4 Pro
+  s_pixeldrive.seq.cfg.frames_black = epd->state->uc8179 ? 4U : DEFAULT_FRAMES;
+  s_pixeldrive.seq.cfg.frames_white = epd->state->uc8179 ? 8U : DEFAULT_FRAMES;
   s_pixeldrive.seq.cfg.upload_limit =
       (use != &config && mem->count != nullptr) ? 0U : DEFAULT_UPLOAD_LIMIT;
   // A framebuffer of the panel's size, shown pixel for pixel
@@ -534,6 +534,75 @@ const uint8_t *uc8279_pixeldrive_frame(void) {
 #ifdef CONFIG_SHELL
 #include <pbl/shell/shell.h>
 
+// Experiment: does the controller take plane writes while a refresh runs? One long refresh of
+// every table, and half a second into it a black block written to NEW in the middle of the
+// panel. The block shows only if the write was taken and the refresh reads the planes as it goes.
+static int prv_live_test(const struct pbl_display_ssd1677 *epd, uint32_t *busy_ms) {
+  struct pbl_display_ssd1677_state *state = epd->state;
+  static const uint8_t cdi[] = {0x21, 0x07};
+  static const uint8_t psr[] = {0x37, 0x0a};
+  static const uint8_t window[] = {0x01, 0x60, 0x01, 0xbf, 0x01, 0x68, 0x01, 0xc7, 0x01};
+  static uint8_t block[12U * 96U];
+  int ret = 0;
+  if (!state->powered) {
+    ret = epaper_write_command(epd, 0x04, nullptr, 0);
+    if (ret == 0) {
+      ret = uc8279_x4_wait(epd);
+    }
+    state->powered = ret == 0;
+  }
+  if (ret == 0) {
+    ret = epaper_write_command(epd, 0x50, cdi, sizeof(cdi));
+  }
+  if (ret == 0) {
+    ret = epaper_write_command(epd, 0x00, psr, sizeof(psr));
+  }
+  const uint8_t vdcs = s_pixeldrive.seq.cfg.u.uc.vdcs;
+  const uint8_t fast = 0x0f;
+  const uint8_t slow = 0x06;
+  if (ret == 0) {
+    ret = epaper_write_command(epd, 0x82, &vdcs, 1);
+  }
+  if (ret == 0) {
+    ret = epaper_write_command(epd, 0x30, &fast, 1);
+  }
+  struct fi_pd_panel_config cfg = s_pixeldrive.seq.cfg;
+  cfg.frames_black = cfg.frames_white = 63;
+  for (unsigned i = 0; i < 5U && ret == 0; i++) {
+    uint8_t lut[FI_PD_UC_LUT_BYTES + FI_PD_UC_LUT_PAD_MAX] = {0};
+    fi_pd_panel_uc_lut(&cfg, i, lut);
+    // Eight times over: about two and a half seconds
+    lut[5] = 8;
+    ret = epaper_write_command(epd, (uint8_t)(0x20U + i), lut,
+                               FI_PD_UC_LUT_BYTES + (i == 1U ? 0U : FI_PD_UC_LUT_PAD_MAX));
+  }
+  const uint32_t start = (uint32_t)pbl_uptime_ms();
+  if (ret == 0) {
+    ret = epaper_write_command(epd, 0x12, nullptr, 0);
+  }
+  pbl_sleep_ms(500);
+  if (ret == 0) {
+    ret = epaper_write_command(epd, 0x91, nullptr, 0);
+  }
+  if (ret == 0) {
+    ret = epaper_write_command(epd, 0x90, window, sizeof(window));
+  }
+  if (ret == 0) {
+    ret = epaper_write_command(epd, 0x13, block, sizeof(block));
+  }
+  if (ret == 0) {
+    ret = uc8279_x4_wait(epd);
+  }
+  *busy_ms = (uint32_t)pbl_uptime_ms() - start;
+  (void)epaper_write_command(epd, 0x92, nullptr, 0);
+  (void)epaper_write_command(epd, 0x30, &slow, 1);
+  // The planes are no longer what the planner or the stock path think they are
+  fi_pd_invalidate(&s_pixeldrive.tb);
+  s_pixeldrive.seq.entered = false;
+  state->need_half = true;
+  return ret;
+}
+
 static int prv_cmd_pixeldrive(const struct pbl_shell *sh, size_t argc, char **argv) {
   const struct pbl_display_ssd1677 *epd = s_pixeldrive.port.ctx;
   if (!s_pixeldrive.ready || epd == nullptr) {
@@ -589,6 +658,10 @@ static int prv_cmd_pixeldrive(const struct pbl_shell *sh, size_t argc, char **ar
     for (size_t i = 4; i < argc; i++) {
       s_extra.data[i - 4] = (uint8_t)v[i - 2];
     }
+  } else if (argc == 2 && strcmp(argv[1], "live") == 0 && epd->state->uc8179) {
+    uint32_t busy_ms = 0;
+    ret = prv_live_test(epd, &busy_ms);
+    pbl_shell_print(sh, "live test: refresh ran %u ms, result %d", (unsigned)busy_ms, ret);
   } else if (argc == 3 && strcmp(argv[1], "extra") == 0 && v[0] <= 15) {
     s_pixeldrive.tb.cfg.turn_extra = (uint8_t)v[0];
   } else if (argc == 3 && strcmp(argv[1], "limit") == 0) {
