@@ -12,6 +12,8 @@
 
 [Setup, firmware, apps and development for e-ink devices](extras/eink-devices/README.md)
 
+[T-Deck Pro display experiments and results](docs/development/tdeck-pro-display/README.md)
+
 ## Resources
 
 Here's a quick summary of resources to help you find your way around:

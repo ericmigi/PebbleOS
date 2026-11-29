@@ -1,0 +1,471 @@
+T-Deck Pro controller counters and on-device trial commands
+Fast counts describe controller BUSY completions. App draw counts and camera
+observations are separate. Logs without a completed trial may lack a final
+timing sample. Older prototypes used different argument defaults.
+
+[tdeck-factory-100-1-0-0-1-1]
+uc8253 stat ['refreshes=3 fast=0 last_ms=751 prepare_ms=90 busy_ms=661 completed_at_ms=5881', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 factory 100 1 0 0 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=151 fast=146 last_ms=50 prepare_ms=17 busy_ms=33 completed_at_ms=17217', 'fast_span_ms=9671 fast_prepare_total_ms=2349 fast_busy_total_ms=4729']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 56 | Game 59 FPS draw 0 FPS ROM vblank 116 | Game 58 FPS draw 0 FPS ROM vblank 175 | … | Game 44 FPS draw 14 FPS ROM vblank 210 | Game 45 FPS draw 15 FPS ROM vblank 2 | Game 52 FPS draw 8 FPS ROM vblank 55 | Game 59 FPS draw 0 FPS ROM vblank 115 (17 unique logged samples)
+
+[tdeck-factory-140-1-0-0-1-0-0]
+uc8253 stat ['refreshes=702 fast=181 last_ms=763 prepare_ms=103 busy_ms=660 completed_at_ms=79859', 'fast_span_ms=9800 fast_prepare_total_ms=2470 fast_busy_total_ms=3711']
+uc8253 factory 140 1 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=877 fast=172 last_ms=37 prepare_ms=13 busy_ms=24 completed_at_ms=91477', 'fast_span_ms=9218 fast_prepare_total_ms=2312 fast_busy_total_ms=4111']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 64 | Game 59 FPS draw 1 FPS ROM vblank 124 | Game 59 FPS draw 0 FPS ROM vblank 184 | … | Game 55 FPS draw 18 FPS ROM vblank 51 | Game 55 FPS draw 18 FPS ROM vblank 108 | Game 59 FPS draw 10 FPS ROM vblank 168 | Game 59 FPS draw 0 FPS ROM vblank 228 (90 unique logged samples)
+
+[tdeck-factory-140-2-1-1-1-1]
+uc8253 stat ['refreshes=157 fast=146 last_ms=766 prepare_ms=105 busy_ms=661 completed_at_ms=24207', 'fast_span_ms=9671 fast_prepare_total_ms=2349 fast_busy_total_ms=4729']
+uc8253 factory 140 2 1 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=308 fast=148 last_ms=52 prepare_ms=14 busy_ms=38 completed_at_ms=36002', 'fast_span_ms=9371 fast_prepare_total_ms=1977 fast_busy_total_ms=5636']
+Emulator samples (game/app draw): Game 60 FPS draw 1 FPS ROM vblank 39 | Game 58 FPS draw 0 FPS ROM vblank 99 | Game 60 FPS draw 1 FPS ROM vblank 160 | … | Game 47 FPS draw 15 FPS ROM vblank 210 | Game 47 FPS draw 15 FPS ROM vblank 2 | Game 60 FPS draw 0 FPS ROM vblank 63 | Game 59 FPS draw 0 FPS ROM vblank 123 (36 unique logged samples)
+
+[tdeck-factory-140-2-1-1-1]
+uc8253 stat ['refreshes=184 fast=149 last_ms=754 prepare_ms=94 busy_ms=660 completed_at_ms=42954', 'fast_span_ms=9255 fast_prepare_total_ms=1991 fast_busy_total_ms=3940']
+uc8253 factory 140 2 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=374 fast=188 last_ms=50 prepare_ms=12 busy_ms=38 completed_at_ms=54370', 'fast_span_ms=9756 fast_prepare_total_ms=2147 fast_busy_total_ms=7119']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 122 | Game 59 FPS draw 0 FPS ROM vblank 182 | Game 59 FPS draw 1 FPS ROM vblank 242 | … | Game 56 FPS draw 19 FPS ROM vblank 105 | Game 54 FPS draw 18 FPS ROM vblank 161 | Game 59 FPS draw 8 FPS ROM vblank 222 | Game 59 FPS draw 0 FPS ROM vblank 26 (54 unique logged samples)
+
+[tdeck-factory-160-1-0-0-1-0-1]
+uc8253 stat ['refreshes=513 fast=193 last_ms=762 prepare_ms=102 busy_ms=660 completed_at_ms=61461', 'fast_span_ms=9707 fast_prepare_total_ms=2146 fast_busy_total_ms=5686']
+uc8253 factory 160 1 0 0 1 0 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=696 fast=181 last_ms=34 prepare_ms=14 busy_ms=20 completed_at_ms=72897', 'fast_span_ms=9800 fast_prepare_total_ms=2470 fast_busy_total_ms=3711']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 41 | Game 59 FPS draw 1 FPS ROM vblank 101 | Game 59 FPS draw 0 FPS ROM vblank 161 | … | Game 55 FPS draw 18 FPS ROM vblank 22 | Game 55 FPS draw 18 FPS ROM vblank 79 | Game 60 FPS draw 4 FPS ROM vblank 140 | Game 59 FPS draw 0 FPS ROM vblank 200 (72 unique logged samples)
+
+[tdeck-factory-160-1-0-0-1-1]
+uc8253 stat ['refreshes=314 fast=148 last_ms=756 prepare_ms=96 busy_ms=660 completed_at_ms=42961', 'fast_span_ms=9371 fast_prepare_total_ms=1977 fast_busy_total_ms=5636']
+uc8253 factory 160 1 0 0 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=496 fast=180 last_ms=34 prepare_ms=14 busy_ms=20 completed_at_ms=54344', 'fast_span_ms=9747 fast_prepare_total_ms=2461 fast_busy_total_ms=3677']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 243 | Game 59 FPS draw 0 FPS ROM vblank 47 | Game 59 FPS draw 0 FPS ROM vblank 107 | … | Game 56 FPS draw 18 FPS ROM vblank 220 | Game 55 FPS draw 18 FPS ROM vblank 21 | Game 61 FPS draw 2 FPS ROM vblank 83 | Game 59 FPS draw 0 FPS ROM vblank 143 (54 unique logged samples)
+
+[tdeck-factory-180-1-1-1-1]
+uc8253 stat ['refreshes=568 fast=180 last_ms=761 prepare_ms=101 busy_ms=660 completed_at_ms=79720', 'fast_span_ms=9786 fast_prepare_total_ms=2446 fast_busy_total_ms=4809']
+uc8253 factory 180 1 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=770 fast=200 last_ms=36 prepare_ms=11 busy_ms=25 completed_at_ms=91191', 'fast_span_ms=9830 fast_prepare_total_ms=2255 fast_busy_total_ms=4779']
+Emulator samples (game/app draw): Game 60 FPS draw 1 FPS ROM vblank 220 | Game 59 FPS draw 0 FPS ROM vblank 24 | Game 59 FPS draw 1 FPS ROM vblank 84 | … | Game 59 FPS draw 20 FPS ROM vblank 178 | Game 59 FPS draw 20 FPS ROM vblank 240 | Game 61 FPS draw 15 FPS ROM vblank 46 | Game 59 FPS draw 0 FPS ROM vblank 166 (90 unique logged samples)
+
+[tdeck-factory-180-2-1-1-1-1-0]
+uc8253 stat ['refreshes=312 fast=143 last_ms=762 prepare_ms=102 busy_ms=660 completed_at_ms=43134', 'fast_span_ms=9467 fast_prepare_total_ms=2315 fast_busy_total_ms=2392']
+uc8253 factory 180 2 1 1 1 1 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=507 fast=193 last_ms=40 prepare_ms=12 busy_ms=28 completed_at_ms=54497', 'fast_span_ms=9707 fast_prepare_total_ms=2146 fast_busy_total_ms=5686']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 242 | Game 59 FPS draw 0 FPS ROM vblank 46 | Game 59 FPS draw 0 FPS ROM vblank 106 | … | Game 59 FPS draw 19 FPS ROM vblank 248 | Game 59 FPS draw 19 FPS ROM vblank 55 | Game 61 FPS draw 2 FPS ROM vblank 117 | Game 59 FPS draw 0 FPS ROM vblank 177 (54 unique logged samples)
+
+[tdeck-factory-200-1-0-0-1-0-0]
+uc8253 stat ['refreshes=3 fast=0 last_ms=745 prepare_ms=84 busy_ms=661 completed_at_ms=5898', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 factory 200 1 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=154 fast=149 last_ms=32 prepare_ms=16 busy_ms=16 completed_at_ms=17303', 'fast_span_ms=9762 fast_prepare_total_ms=2350 fast_busy_total_ms=2556']
+Emulator samples (game/app draw): Game 60 FPS draw 0 FPS ROM vblank 115 | Game 59 FPS draw 0 FPS ROM vblank 175 | Game 59 FPS draw 1 FPS ROM vblank 235 | … | Game 45 FPS draw 15 FPS ROM vblank 222 | Game 45 FPS draw 15 FPS ROM vblank 14 | Game 53 FPS draw 8 FPS ROM vblank 68 | Game 59 FPS draw 0 FPS ROM vblank 128 (17 unique logged samples)
+
+[tdeck-factory-200-1-0-0-1-1-0]
+uc8253 stat ['refreshes=160 fast=149 last_ms=758 prepare_ms=98 busy_ms=660 completed_at_ms=24286', 'fast_span_ms=9762 fast_prepare_total_ms=2350 fast_busy_total_ms=2556']
+uc8253 factory 200 1 0 0 1 1 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=306 fast=143 last_ms=31 prepare_ms=15 busy_ms=16 completed_at_ms=36139', 'fast_span_ms=9467 fast_prepare_total_ms=2315 fast_busy_total_ms=2392']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 52 | Game 58 FPS draw 1 FPS ROM vblank 112 | Game 60 FPS draw 0 FPS ROM vblank 173 | … | Game 44 FPS draw 14 FPS ROM vblank 208 | Game 45 FPS draw 14 FPS ROM vblank 1 | Game 61 FPS draw 0 FPS ROM vblank 62 | Game 59 FPS draw 0 FPS ROM vblank 122 (36 unique logged samples)
+
+[tdeck-factory-200-1-0-0-1-1]
+uc8253 stat ['refreshes=611 fast=101 last_ms=762 prepare_ms=102 busy_ms=660 completed_at_ms=79857', 'fast_span_ms=9851 fast_prepare_total_ms=1534 fast_busy_total_ms=8007']
+uc8253 factory 200 1 0 0 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=787 fast=173 last_ms=30 prepare_ms=12 busy_ms=18 completed_at_ms=91523', 'fast_span_ms=9264 fast_prepare_total_ms=2337 fast_busy_total_ms=2906']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 126 | Game 59 FPS draw 1 FPS ROM vblank 186 | Game 60 FPS draw 0 FPS ROM vblank 247 | … | Game 55 FPS draw 18 FPS ROM vblank 114 | Game 59 FPS draw 16 FPS ROM vblank 174 | Game 59 FPS draw 0 FPS ROM vblank 234 | Game 59 FPS draw 0 FPS ROM vblank 38 (91 unique logged samples)
+
+[tdeck-factory-200-2-1-0-1]
+uc8253 stat ['refreshes=380 fast=188 last_ms=760 prepare_ms=99 busy_ms=661 completed_at_ms=61319', 'fast_span_ms=9756 fast_prepare_total_ms=2147 fast_busy_total_ms=7119']
+uc8253 factory 200 2 1 0 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=562 fast=180 last_ms=41 prepare_ms=13 busy_ms=28 completed_at_ms=72753', 'fast_span_ms=9786 fast_prepare_total_ms=2446 fast_busy_total_ms=4809']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 146 | Game 59 FPS draw 0 FPS ROM vblank 206 | Game 59 FPS draw 1 FPS ROM vblank 10 | … | Game 53 FPS draw 17 FPS ROM vblank 122 | Game 53 FPS draw 17 FPS ROM vblank 176 | Game 59 FPS draw 12 FPS ROM vblank 236 | Game 59 FPS draw 0 FPS ROM vblank 40 (72 unique logged samples)
+
+[tdeck-factory-200-2-1-1-1]
+uc8253 stat ['refreshes=26 fast=15 last_ms=762 prepare_ms=99 busy_ms=663 completed_at_ms=24324', 'fast_span_ms=9201 fast_prepare_total_ms=202 fast_busy_total_ms=8970']
+uc8253 factory 200 2 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=178 fast=149 last_ms=41 prepare_ms=15 busy_ms=26 completed_at_ms=35990', 'fast_span_ms=9255 fast_prepare_total_ms=1991 fast_busy_total_ms=3940']
+Emulator samples (game/app draw): Game 60 FPS draw 0 FPS ROM vblank 177 | Game 59 FPS draw 0 FPS ROM vblank 237 | Game 58 FPS draw 0 FPS ROM vblank 40 | … | Game 47 FPS draw 15 FPS ROM vblank 93 | Game 47 FPS draw 15 FPS ROM vblank 141 | Game 56 FPS draw 5 FPS ROM vblank 198 | Game 59 FPS draw 0 FPS ROM vblank 2 (36 unique logged samples)
+
+[tdeck-factory-50-20-10-1-1]
+uc8253 stat ['refreshes=3 fast=0 last_ms=739 prepare_ms=79 busy_ms=660 completed_at_ms=5864', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 factory 50 20 10 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=20 fast=15 last_ms=656 prepare_ms=16 busy_ms=640 completed_at_ms=17335', 'fast_span_ms=9201 fast_prepare_total_ms=202 fast_busy_total_ms=8970']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 56 | Game 60 FPS draw 0 FPS ROM vblank 117 | Game 58 FPS draw 0 FPS ROM vblank 177 | … | Game 59 FPS draw 1 FPS ROM vblank 73 | Game 60 FPS draw 1 FPS ROM vblank 133 | Game 59 FPS draw 1 FPS ROM vblank 193 | Game 59 FPS draw 0 FPS ROM vblank 253 (17 unique logged samples)
+
+[tdeck-factory-65-2-1-0-1-1]
+uc8253 stat ['refreshes=502 fast=180 last_ms=761 prepare_ms=101 busy_ms=660 completed_at_ms=61317', 'fast_span_ms=9747 fast_prepare_total_ms=2461 fast_busy_total_ms=3677']
+uc8253 factory 65 2 1 0 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=605 fast=101 last_ms=97 prepare_ms=17 busy_ms=80 completed_at_ms=72873', 'fast_span_ms=9851 fast_prepare_total_ms=1534 fast_busy_total_ms=8007']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 7 | Game 59 FPS draw 1 FPS ROM vblank 67 | Game 59 FPS draw 0 FPS ROM vblank 127 | … | Game 59 FPS draw 10 FPS ROM vblank 21 | Game 59 FPS draw 9 FPS ROM vblank 81 | Game 60 FPS draw 4 FPS ROM vblank 142 | Game 59 FPS draw 0 FPS ROM vblank 202 (72 unique logged samples)
+
+[tdeck-factory-calibration-10-double]
+uc8253 stat ['refreshes=678 fast=174 last_ms=757 prepare_ms=97 busy_ms=660 completed_at_ms=94602', 'fast_span_ms=9742 fast_prepare_total_ms=2338 fast_busy_total_ms=2903']
+uc8253 vcom 10 ['Factory test VCOM trim 10']
+uc8253 clean 0 ['Factory test uses a full clean every 0 fast scans (0 disables it)']
+uc8253 factory 200 2 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=845 fast=164 last_ms=39 prepare_ms=17 busy_ms=22 completed_at_ms=106308', 'fast_span_ms=9297 fast_prepare_total_ms=2291 fast_busy_total_ms=3590']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 88 | Game 59 FPS draw 0 FPS ROM vblank 148 | Game 59 FPS draw 0 FPS ROM vblank 208 | … | Game 50 FPS draw 16 FPS ROM vblank 51 | Game 51 FPS draw 17 FPS ROM vblank 105 | Game 59 FPS draw 6 FPS ROM vblank 165 | Game 59 FPS draw 0 FPS ROM vblank 225 (94 unique logged samples)
+
+[tdeck-factory-calibration-10]
+uc8253 stat ['refreshes=496 fast=172 last_ms=757 prepare_ms=97 busy_ms=660 completed_at_ms=76254', 'fast_span_ms=9683 fast_prepare_total_ms=2333 fast_busy_total_ms=2877']
+uc8253 vcom 10 ['Factory test VCOM trim 10']
+uc8253 clean 0 ['Factory test uses a full clean every 0 fast scans (0 disables it)']
+uc8253 factory 200 1 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=672 fast=174 last_ms=29 prepare_ms=13 busy_ms=16 completed_at_ms=87631', 'fast_span_ms=9742 fast_prepare_total_ms=2338 fast_busy_total_ms=2903']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 88 | Game 59 FPS draw 0 FPS ROM vblank 148 | Game 59 FPS draw 0 FPS ROM vblank 208 | … | Game 53 FPS draw 17 FPS ROM vblank 251 | Game 51 FPS draw 17 FPS ROM vblank 49 | Game 52 FPS draw 16 FPS ROM vblank 102 | Game 61 FPS draw 0 FPS ROM vblank 164 (83 unique logged samples)
+
+[tdeck-factory-calibration-11]
+uc8253 stat ['refreshes=148 fast=136 last_ms=763 prepare_ms=103 busy_ms=660 completed_at_ms=24586', 'fast_span_ms=9289 fast_prepare_total_ms=2220 fast_busy_total_ms=2275']
+uc8253 vcom 11 ['Factory test VCOM trim 11']
+uc8253 clean 0 ['Factory test uses a full clean every 0 fast scans (0 disables it)']
+uc8253 factory 200 1 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=291 fast=140 last_ms=34 prepare_ms=18 busy_ms=16 completed_at_ms=36542', 'fast_span_ms=9559 fast_prepare_total_ms=2279 fast_busy_total_ms=2378']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 36 | Game 59 FPS draw 0 FPS ROM vblank 96 | Game 59 FPS draw 0 FPS ROM vblank 156 | … | Game 44 FPS draw 14 FPS ROM vblank 186 | Game 43 FPS draw 14 FPS ROM vblank 231 | Game 52 FPS draw 7 FPS ROM vblank 28 | Game 59 FPS draw 0 FPS ROM vblank 88 (36 unique logged samples)
+
+[tdeck-factory-calibration-13]
+uc8253 stat ['refreshes=297 fast=140 last_ms=759 prepare_ms=99 busy_ms=660 completed_at_ms=43530', 'fast_span_ms=9559 fast_prepare_total_ms=2279 fast_busy_total_ms=2378']
+uc8253 vcom 13 ['Factory test VCOM trim 13']
+uc8253 clean 0 ['Factory test uses a full clean every 0 fast scans (0 disables it)']
+uc8253 factory 200 1 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=471 fast=172 last_ms=31 prepare_ms=13 busy_ms=18 completed_at_ms=54848', 'fast_span_ms=9683 fast_prepare_total_ms=2333 fast_busy_total_ms=2877']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 208 | Game 59 FPS draw 0 FPS ROM vblank 12 | Game 59 FPS draw 1 FPS ROM vblank 72 | … | Game 50 FPS draw 16 FPS ROM vblank 176 | Game 50 FPS draw 16 FPS ROM vblank 227 | Game 59 FPS draw 9 FPS ROM vblank 31 | Game 59 FPS draw 0 FPS ROM vblank 91 (54 unique logged samples)
+
+[tdeck-factory-calibration-9]
+uc8253 stat ['refreshes=3 fast=0 last_ms=750 prepare_ms=87 busy_ms=663 completed_at_ms=5880', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 vcom 9 ['Factory test VCOM trim 9']
+uc8253 clean 0 ['Factory test uses a full clean every 0 fast scans (0 disables it)']
+uc8253 factory 200 1 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=142 fast=136 last_ms=31 prepare_ms=15 busy_ms=16 completed_at_ms=17576', 'fast_span_ms=9289 fast_prepare_total_ms=2220 fast_busy_total_ms=2275']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 113 | Game 57 FPS draw 0 FPS ROM vblank 173 | Game 61 FPS draw 1 FPS ROM vblank 235 | … | Game 44 FPS draw 14 FPS ROM vblank 3 | Game 46 FPS draw 13 FPS ROM vblank 50 | Game 61 FPS draw 0 FPS ROM vblank 112 | Game 59 FPS draw 0 FPS ROM vblank 172 (18 unique logged samples)
+
+[tdeck-factory-clean-40]
+uc8253 stat ['refreshes=335 fast=15 last_ms=757 prepare_ms=96 busy_ms=661 completed_at_ms=62210', 'fast_span_ms=7112 fast_prepare_total_ms=327 fast_busy_total_ms=415']
+uc8253 clean 40 ['Factory test uses a full clean every 40 fast scans (0 disables it)']
+uc8253 factory 180 2 1 1 1 1 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=420 fast=80 last_ms=744 prepare_ms=95 busy_ms=649 completed_at_ms=75029', 'fast_span_ms=7259 fast_prepare_total_ms=986 fast_busy_total_ms=2346']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 111 | Game 59 FPS draw 0 FPS ROM vblank 171 | Game 59 FPS draw 0 FPS ROM vblank 231 | … | Game 60 FPS draw 11 FPS ROM vblank 64 | Game 59 FPS draw 0 FPS ROM vblank 124 | Game 59 FPS draw 0 FPS ROM vblank 184 | Game 59 FPS draw 0 FPS ROM vblank 244 (72 unique logged samples)
+
+[tdeck-factory-clean-5]
+uc8253 stat ['refreshes=306 fast=143 last_ms=761 prepare_ms=101 busy_ms=660 completed_at_ms=43437', 'fast_span_ms=9403 fast_prepare_total_ms=2296 fast_busy_total_ms=2414']
+uc8253 vcom 0 ['Factory test VCOM trim 0']
+uc8253 clean 5 ['Factory test uses a full clean every 5 fast scans (0 disables it)']
+uc8253 factory 180 2 1 1 1 1 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=327 fast=15 last_ms=759 prepare_ms=99 busy_ms=660 completed_at_ms=56125', 'fast_span_ms=7112 fast_prepare_total_ms=327 fast_busy_total_ms=415']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 254 | Game 59 FPS draw 1 FPS ROM vblank 58 | Game 59 FPS draw 0 FPS ROM vblank 118 | … | Game 59 FPS draw 0 FPS ROM vblank 7 | Game 59 FPS draw 0 FPS ROM vblank 67 | Game 59 FPS draw 0 FPS ROM vblank 127 | Game 59 FPS draw 1 FPS ROM vblank 187 (54 unique logged samples)
+
+[tdeck-factory-trim-15]
+uc8253 stat ['refreshes=3 fast=0 last_ms=749 prepare_ms=89 busy_ms=660 completed_at_ms=5875', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 vcom 15 ['Factory test VCOM trim 15']
+uc8253 clean 0 ['Factory test uses a full clean every 0 fast scans (0 disables it)']
+uc8253 factory 200 1 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=148 fast=142 last_ms=31 prepare_ms=15 busy_ms=16 completed_at_ms=17611', 'fast_span_ms=9322 fast_prepare_total_ms=2281 fast_busy_total_ms=2369']
+Emulator samples (game/app draw): Game 60 FPS draw 0 FPS ROM vblank 115 | Game 57 FPS draw 0 FPS ROM vblank 173 | Game 61 FPS draw 1 FPS ROM vblank 236 | … | Game 45 FPS draw 15 FPS ROM vblank 25 | Game 49 FPS draw 12 FPS ROM vblank 75 | Game 59 FPS draw 0 FPS ROM vblank 135 | Game 59 FPS draw 0 FPS ROM vblank 195 (18 unique logged samples)
+
+[tdeck-factory-trim-7]
+uc8253 stat ['refreshes=154 fast=142 last_ms=760 prepare_ms=100 busy_ms=660 completed_at_ms=24612', 'fast_span_ms=9322 fast_prepare_total_ms=2281 fast_busy_total_ms=2369']
+uc8253 vcom 7 ['Factory test VCOM trim 7']
+uc8253 factory 200 1 0 0 1 0 0 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=300 fast=143 last_ms=34 prepare_ms=18 busy_ms=16 completed_at_ms=36456', 'fast_span_ms=9403 fast_prepare_total_ms=2296 fast_busy_total_ms=2414']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 60 | Game 59 FPS draw 0 FPS ROM vblank 120 | Game 58 FPS draw 1 FPS ROM vblank 180 | … | Game 45 FPS draw 15 FPS ROM vblank 224 | Game 46 FPS draw 15 FPS ROM vblank 16 | Game 57 FPS draw 3 FPS ROM vblank 74 | Game 59 FPS draw 0 FPS ROM vblank 134 (36 unique logged samples)
+
+[tdeck-freeink-100-4-2-1-0-0-0-1]
+uc8253 stat ['refreshes=106 fast=95 last_ms=758 prepare_ms=98 busy_ms=660 completed_at_ms=24245', 'fast_span_ms=9731 fast_prepare_total_ms=6467 fast_busy_total_ms=2792']
+uc8253 freeink 100 4 2 1 0 0 0 1 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=173 fast=64 last_ms=150 prepare_ms=78 busy_ms=72 completed_at_ms=36227', 'fast_span_ms=9524 fast_prepare_total_ms=4839 fast_busy_total_ms=4550']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 166 | Game 59 FPS draw 0 FPS ROM vblank 226 | Game 59 FPS draw 1 FPS ROM vblank 30 | … | Game 60 FPS draw 7 FPS ROM vblank 181 | Game 59 FPS draw 6 FPS ROM vblank 241 | Game 59 FPS draw 2 FPS ROM vblank 45 | Game 59 FPS draw 0 FPS ROM vblank 105 (36 unique logged samples)
+
+[tdeck-freeink-100-4-3-1-0-0-1]
+uc8253 stat ['refreshes=536 fast=186 last_ms=756 prepare_ms=96 busy_ms=660 completed_at_ms=61404', 'fast_span_ms=9682 fast_prepare_total_ms=2127 fast_busy_total_ms=5489']
+uc8253 freeink 100 4 3 1 0 0 1 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=658 fast=120 last_ms=79 prepare_ms=7 busy_ms=72 completed_at_ms=72814', 'fast_span_ms=9683 fast_prepare_total_ms=877 fast_busy_total_ms=8570']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 97 | Game 59 FPS draw 1 FPS ROM vblank 157 | Game 59 FPS draw 0 FPS ROM vblank 217 | … | Game 59 FPS draw 11 FPS ROM vblank 111 | Game 59 FPS draw 12 FPS ROM vblank 171 | Game 60 FPS draw 5 FPS ROM vblank 232 | Game 59 FPS draw 0 FPS ROM vblank 36 (72 unique logged samples)
+
+[tdeck-freeink-140-4-2-1-0-0]
+uc8253 stat ['refreshes=192 fast=152 last_ms=762 prepare_ms=100 busy_ms=662 completed_at_ms=43104', 'fast_span_ms=9782 fast_prepare_total_ms=2078 fast_busy_total_ms=6082']
+uc8253 freeink 140 4 2 1 0 0 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=341 fast=147 last_ms=63 prepare_ms=11 busy_ms=52 completed_at_ms=54417', 'fast_span_ms=9641 fast_prepare_total_ms=1677 fast_busy_total_ms=7688']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 120 | Game 59 FPS draw 0 FPS ROM vblank 180 | Game 59 FPS draw 1 FPS ROM vblank 240 | … | Game 58 FPS draw 14 FPS ROM vblank 135 | Game 58 FPS draw 15 FPS ROM vblank 196 | Game 61 FPS draw 6 FPS ROM vblank 2 | Game 59 FPS draw 0 FPS ROM vblank 62 (54 unique logged samples)
+
+[tdeck-freeink-180-2-1-1-0-0-0-1]
+uc8253 stat ['refreshes=3 fast=0 last_ms=745 prepare_ms=84 busy_ms=661 completed_at_ms=5899', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 freeink 180 2 1 1 0 0 0 1 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=100 fast=95 last_ms=102 prepare_ms=72 busy_ms=30 completed_at_ms=17285', 'fast_span_ms=9731 fast_prepare_total_ms=6467 fast_busy_total_ms=2792']
+Emulator samples (game/app draw): Game 60 FPS draw 0 FPS ROM vblank 115 | Game 57 FPS draw 0 FPS ROM vblank 175 | Game 61 FPS draw 1 FPS ROM vblank 237 | … | Game 56 FPS draw 9 FPS ROM vblank 63 | Game 58 FPS draw 9 FPS ROM vblank 123 | Game 58 FPS draw 6 FPS ROM vblank 182 | Game 59 FPS draw 0 FPS ROM vblank 242 (17 unique logged samples)
+
+[tdeck-freeink-180-2-1-1-0-0-0]
+uc8253 stat ['refreshes=342 fast=158 last_ms=755 prepare_ms=95 busy_ms=660 completed_at_ms=43110', 'fast_span_ms=9379 fast_prepare_total_ms=1614 fast_busy_total_ms=2642']
+uc8253 freeink 180 2 1 1 0 0 0 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=530 fast=186 last_ms=40 prepare_ms=12 busy_ms=28 completed_at_ms=54448', 'fast_span_ms=9682 fast_prepare_total_ms=2127 fast_busy_total_ms=5489']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 56 | Game 59 FPS draw 1 FPS ROM vblank 116 | Game 60 FPS draw 1 FPS ROM vblank 176 | … | Game 56 FPS draw 18 FPS ROM vblank 55 | Game 56 FPS draw 18 FPS ROM vblank 112 | Game 60 FPS draw 5 FPS ROM vblank 173 | Game 59 FPS draw 0 FPS ROM vblank 233 (54 unique logged samples)
+
+[tdeck-freeink-180-2-1-1-0-0-1]
+uc8253 stat ['refreshes=3 fast=0 last_ms=753 prepare_ms=91 busy_ms=662 completed_at_ms=5899', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 freeink 180 2 1 1 0 0 1 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=169 fast=164 last_ms=41 prepare_ms=11 busy_ms=30 completed_at_ms=17335', 'fast_span_ms=9752 fast_prepare_total_ms=1694 fast_busy_total_ms=4873']
+Emulator samples (game/app draw): Game 60 FPS draw 0 FPS ROM vblank 113 | Game 57 FPS draw 0 FPS ROM vblank 173 | Game 61 FPS draw 1 FPS ROM vblank 235 | … | Game 50 FPS draw 16 FPS ROM vblank 250 | Game 50 FPS draw 16 FPS ROM vblank 45 | Game 53 FPS draw 12 FPS ROM vblank 99 | Game 59 FPS draw 0 FPS ROM vblank 159 (17 unique logged samples)
+
+[tdeck-freeink-180-2-1-1-0-0]
+uc8253 stat ['refreshes=347 fast=147 last_ms=759 prepare_ms=99 busy_ms=660 completed_at_ms=61370', 'fast_span_ms=9641 fast_prepare_total_ms=1677 fast_busy_total_ms=7688']
+uc8253 freeink 180 2 1 1 0 0 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=540 fast=191 last_ms=41 prepare_ms=11 busy_ms=30 completed_at_ms=72814', 'fast_span_ms=9791 fast_prepare_total_ms=2198 fast_busy_total_ms=5630']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 182 | Game 59 FPS draw 0 FPS ROM vblank 242 | Game 59 FPS draw 1 FPS ROM vblank 46 | … | Game 59 FPS draw 19 FPS ROM vblank 185 | Game 58 FPS draw 19 FPS ROM vblank 245 | Game 60 FPS draw 12 FPS ROM vblank 50 | Game 59 FPS draw 0 FPS ROM vblank 110 (72 unique logged samples)
+
+[tdeck-freeink-180-4-2-1-0-0]
+uc8253 stat ['refreshes=32 fast=20 last_ms=761 prepare_ms=101 busy_ms=660 completed_at_ms=24663', 'fast_span_ms=9118 fast_prepare_total_ms=275 fast_busy_total_ms=8786']
+uc8253 freeink 180 4 2 1 0 0 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=186 fast=152 last_ms=51 prepare_ms=11 busy_ms=40 completed_at_ms=36138', 'fast_span_ms=9782 fast_prepare_total_ms=2078 fast_busy_total_ms=6082']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 176 | Game 59 FPS draw 0 FPS ROM vblank 236 | Game 60 FPS draw 1 FPS ROM vblank 41 | … | Game 45 FPS draw 15 FPS ROM vblank 92 | Game 46 FPS draw 15 FPS ROM vblank 140 | Game 55 FPS draw 6 FPS ROM vblank 196 | Game 59 FPS draw 0 FPS ROM vblank 0 (36 unique logged samples)
+
+[tdeck-freeink-180-4-2-1-0-1-0-1]
+uc8253 stat ['refreshes=179 fast=64 last_ms=761 prepare_ms=101 busy_ms=660 completed_at_ms=43193', 'fast_span_ms=9524 fast_prepare_total_ms=4839 fast_busy_total_ms=4550']
+uc8253 freeink 180 4 2 1 0 1 0 1 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=269 fast=88 last_ms=110 prepare_ms=70 busy_ms=40 completed_at_ms=54542', 'fast_span_ms=9691 fast_prepare_total_ms=6030 fast_busy_total_ms=3485']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 225 | Game 59 FPS draw 0 FPS ROM vblank 29 | Game 59 FPS draw 1 FPS ROM vblank 89 | … | Game 59 FPS draw 8 FPS ROM vblank 237 | Game 59 FPS draw 8 FPS ROM vblank 41 | Game 59 FPS draw 5 FPS ROM vblank 102 | Game 59 FPS draw 0 FPS ROM vblank 162 (54 unique logged samples)
+
+[tdeck-freeink-180-4-2-1-0-1]
+uc8253 stat ['refreshes=546 fast=191 last_ms=754 prepare_ms=94 busy_ms=660 completed_at_ms=79755', 'fast_span_ms=9791 fast_prepare_total_ms=2198 fast_busy_total_ms=5630']
+uc8253 freeink 180 4 2 1 0 1 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=735 fast=187 last_ms=51 prepare_ms=11 busy_ms=40 completed_at_ms=91299', 'fast_span_ms=9885 fast_prepare_total_ms=2118 fast_busy_total_ms=7444']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 34 | Game 59 FPS draw 0 FPS ROM vblank 94 | Game 59 FPS draw 1 FPS ROM vblank 154 | … | Game 54 FPS draw 18 FPS ROM vblank 18 | Game 56 FPS draw 16 FPS ROM vblank 75 | Game 59 FPS draw 0 FPS ROM vblank 135 | Game 59 FPS draw 0 FPS ROM vblank 195 (91 unique logged samples)
+
+[tdeck-freeink-200-1-1-0-0-0-1]
+uc8253 stat ['refreshes=175 fast=164 last_ms=756 prepare_ms=96 busy_ms=660 completed_at_ms=24307', 'fast_span_ms=9752 fast_prepare_total_ms=1694 fast_busy_total_ms=4873']
+uc8253 freeink 200 1 1 0 0 0 1 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=336 fast=158 last_ms=27 prepare_ms=11 busy_ms=16 completed_at_ms=36117', 'fast_span_ms=9379 fast_prepare_total_ms=1614 fast_busy_total_ms=2642']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 82 | Game 59 FPS draw 0 FPS ROM vblank 142 | Game 59 FPS draw 1 FPS ROM vblank 202 | … | Game 50 FPS draw 16 FPS ROM vblank 22 | Game 50 FPS draw 16 FPS ROM vblank 73 | Game 58 FPS draw 4 FPS ROM vblank 132 | Game 59 FPS draw 0 FPS ROM vblank 192 (36 unique logged samples)
+
+[tdeck-freeink-50-20-15-1-2-0]
+uc8253 stat ['refreshes=3 fast=0 last_ms=739 prepare_ms=79 busy_ms=660 completed_at_ms=5695', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 freeink 50 20 15 1 2 0 ['Volatile FreeInk-style scan enabled for 10000 ms']
+uc8253 stat ['refreshes=26 fast=20 last_ms=477 prepare_ms=16 busy_ms=461 completed_at_ms=17665', 'fast_span_ms=9118 fast_prepare_total_ms=275 fast_busy_total_ms=8786']
+Emulator samples (game/app draw): Game 61 FPS draw 0 FPS ROM vblank 116 | Game 57 FPS draw 0 FPS ROM vblank 176 | Game 62 FPS draw 1 FPS ROM vblank 239 | … | Game 59 FPS draw 1 FPS ROM vblank 131 | Game 60 FPS draw 1 FPS ROM vblank 192 | Game 59 FPS draw 0 FPS ROM vblank 252 | Game 59 FPS draw 0 FPS ROM vblank 56 (18 unique logged samples)
+
+[tdeck-inkboy-100-2-swap]
+uc8253 stat ['refreshes=5 fast=0 last_ms=762 prepare_ms=100 busy_ms=662 completed_at_ms=13788']
+uc8253 fast 100 2 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=21 fast=14 last_ms=51 prepare_ms=9 busy_ms=42 completed_at_ms=16187']
+uc8253 stat ['refreshes=38 fast=31 last_ms=56 prepare_ms=14 busy_ms=42 completed_at_ms=17200']
+uc8253 stat ['refreshes=74 fast=67 last_ms=58 prepare_ms=16 busy_ms=42 completed_at_ms=19210']
+uc8253 stat ['refreshes=110 fast=103 last_ms=61 prepare_ms=19 busy_ms=42 completed_at_ms=21224']
+uc8253 stat ['refreshes=145 fast=138 last_ms=57 prepare_ms=12 busy_ms=45 completed_at_ms=23198']
+uc8253 stat ['refreshes=171 fast=164 last_ms=52 prepare_ms=9 busy_ms=43 completed_at_ms=24678']
+uc8253 stat ['refreshes=181 fast=174 last_ms=51 prepare_ms=9 busy_ms=42 completed_at_ms=25232']
+uc8253 stat ['refreshes=182 fast=174 last_ms=742 prepare_ms=81 busy_ms=661 completed_at_ms=25975']
+
+[tdeck-inkboy-140-1-std]
+uc8253 stat ['refreshes=449 fast=254 last_ms=761 prepare_ms=101 busy_ms=660 completed_at_ms=45251']
+uc8253 fast 140 1 0 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=458 fast=7 last_ms=34 prepare_ms=10 busy_ms=24 completed_at_ms=47113']
+uc8253 stat ['refreshes=487 fast=36 last_ms=39 prepare_ms=15 busy_ms=24 completed_at_ms=48103']
+uc8253 stat ['refreshes=543 fast=92 last_ms=35 prepare_ms=11 busy_ms=24 completed_at_ms=50111']
+uc8253 stat ['refreshes=598 fast=147 last_ms=33 prepare_ms=9 busy_ms=24 completed_at_ms=52118']
+uc8253 stat ['refreshes=653 fast=202 last_ms=34 prepare_ms=11 busy_ms=23 completed_at_ms=54138']
+uc8253 stat ['refreshes=692 fast=241 last_ms=34 prepare_ms=10 busy_ms=24 completed_at_ms=55616']
+uc8253 stat ['refreshes=706 fast=255 last_ms=31 prepare_ms=7 busy_ms=24 completed_at_ms=56130']
+uc8253 stat ['refreshes=708 fast=255 last_ms=761 prepare_ms=101 busy_ms=660 completed_at_ms=57608']
+
+[tdeck-inkboy-140-1-swap]
+uc8253 stat ['refreshes=187 fast=174 last_ms=764 prepare_ms=101 busy_ms=663 completed_at_ms=29808']
+uc8253 fast 140 1 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=195 fast=6 last_ms=40 prepare_ms=16 busy_ms=24 completed_at_ms=31655']
+uc8253 stat ['refreshes=224 fast=35 last_ms=29 prepare_ms=6 busy_ms=23 completed_at_ms=32686']
+uc8253 stat ['refreshes=279 fast=90 last_ms=37 prepare_ms=13 busy_ms=24 completed_at_ms=34696']
+uc8253 stat ['refreshes=333 fast=144 last_ms=33 prepare_ms=8 busy_ms=25 completed_at_ms=36684']
+uc8253 stat ['refreshes=387 fast=198 last_ms=36 prepare_ms=11 busy_ms=25 completed_at_ms=38670']
+uc8253 stat ['refreshes=430 fast=241 last_ms=39 prepare_ms=15 busy_ms=24 completed_at_ms=40191']
+uc8253 stat ['refreshes=443 fast=254 last_ms=35 prepare_ms=12 busy_ms=23 completed_at_ms=40706']
+uc8253 stat ['refreshes=444 fast=254 last_ms=730 prepare_ms=70 busy_ms=660 completed_at_ms=41437']
+
+[tdeck-inkboy-140-window]
+uc8253 stat ['refreshes=184 fast=140 last_ms=763 prepare_ms=94 busy_ms=669 completed_at_ms=49248']
+uc8253 fast 140 1 1 8 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=357 fast=171 last_ms=38 prepare_ms=14 busy_ms=24 completed_at_ms=60540']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 178 | Game 59 FPS draw 0 FPS ROM vblank 238 | Game 59 FPS draw 1 FPS ROM vblank 42 | … | Game 51 FPS draw 17 FPS ROM vblank 142 | Game 50 FPS draw 16 FPS ROM vblank 193 | Game 58 FPS draw 10 FPS ROM vblank 251 | Game 59 FPS draw 0 FPS ROM vblank 55 (60 unique logged samples)
+
+[tdeck-inkboy-180-0]
+uc8253 stat ['refreshes=3 fast=0 last_ms=737 prepare_ms=89 busy_ms=648 completed_at_ms=5855']
+uc8253 fast 180 1 0 8 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=144 fast=139 last_ms=33 prepare_ms=15 busy_ms=18 completed_at_ms=17036']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 117 | Game 58 FPS draw 0 FPS ROM vblank 176 | Game 57 FPS draw 0 FPS ROM vblank 234 | … | Game 43 FPS draw 14 FPS ROM vblank 205 | Game 43 FPS draw 14 FPS ROM vblank 250 | Game 51 FPS draw 9 FPS ROM vblank 46 | Game 59 FPS draw 0 FPS ROM vblank 106 (17 unique logged samples)
+
+[tdeck-inkboy-core-first-run]
+uc8253 stat ['refreshes=8 fast=0 last_ms=763 prepare_ms=103 busy_ms=660 completed_at_ms=10371']
+uc8253 fast 140 1 1 0 0 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=10 fast=0 last_ms=783 prepare_ms=107 busy_ms=676 completed_at_ms=11932']
+uc8253 stat ['refreshes=10 fast=0 last_ms=783 prepare_ms=107 busy_ms=676 completed_at_ms=11932']
+uc8253 stat ['refreshes=11 fast=0 last_ms=3172 prepare_ms=110 busy_ms=3062 completed_at_ms=15309']
+uc8253 stat ['refreshes=11 fast=0 last_ms=3172 prepare_ms=110 busy_ms=3062 completed_at_ms=15309']
+uc8253 stat ['refreshes=12 fast=0 last_ms=3177 prepare_ms=112 busy_ms=3065 completed_at_ms=18688']
+uc8253 stat ['refreshes=12 fast=0 last_ms=3177 prepare_ms=112 busy_ms=3065 completed_at_ms=18688']
+uc8253 stat ['refreshes=13 fast=0 last_ms=3182 prepare_ms=107 busy_ms=3075 completed_at_ms=22060']
+uc8253 stat ['refreshes=14 fast=0 last_ms=765 prepare_ms=104 busy_ms=661 completed_at_ms=22827']
+Emulator samples (game/app draw): Game 57 FPS draw 0 FPS ROM vblank 109 | Game 58 FPS draw 1 FPS ROM vblank 167 | Game 56 FPS draw 1 FPS ROM vblank 224 | … | Game 59 FPS draw 0 FPS ROM vblank 101 | Game 59 FPS draw 0 FPS ROM vblank 161 | Game 56 FPS draw 0 FPS ROM vblank 219 | Game 57 FPS draw 1 FPS ROM vblank 21 (18 unique logged samples)
+
+[tdeck-inkboy-core-prio-run]
+uc8253 stat ['refreshes=3 fast=0 last_ms=759 prepare_ms=93 busy_ms=666 completed_at_ms=5718']
+uc8253 fast 140 1 1 1 0 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=24 fast=19 last_ms=42 prepare_ms=19 busy_ms=23 completed_at_ms=8522']
+uc8253 stat ['refreshes=35 fast=30 last_ms=43 prepare_ms=20 busy_ms=23 completed_at_ms=9212']
+uc8253 stat ['refreshes=100 fast=95 last_ms=42 prepare_ms=17 busy_ms=25 completed_at_ms=13318']
+uc8253 stat ['refreshes=115 fast=110 last_ms=42 prepare_ms=17 busy_ms=25 completed_at_ms=14265']
+uc8253 stat ['refreshes=132 fast=127 last_ms=42 prepare_ms=19 busy_ms=23 completed_at_ms=15347']
+uc8253 stat ['refreshes=159 fast=154 last_ms=42 prepare_ms=18 busy_ms=24 completed_at_ms=17049']
+uc8253 stat ['refreshes=159 fast=154 last_ms=42 prepare_ms=18 busy_ms=24 completed_at_ms=17049']
+uc8253 stat ['refreshes=159 fast=154 last_ms=42 prepare_ms=18 busy_ms=24 completed_at_ms=17049']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 115 | Game 46 FPS draw 0 FPS ROM vblank 162 | Game 50 FPS draw 1 FPS ROM vblank 213 | … | Game 31 FPS draw 15 FPS ROM vblank 76 | Game 31 FPS draw 15 FPS ROM vblank 108 | Game 36 FPS draw 12 FPS ROM vblank 145 | Game 59 FPS draw 0 FPS ROM vblank 205 (17 unique logged samples)
+
+[tdeck-inkboy-final-140-2-0-8-1]
+uc8253 stat ['refreshes=155 fast=143 last_ms=759 prepare_ms=99 busy_ms=660 completed_at_ms=24559', 'fast_span_ms=9403 fast_prepare_total_ms=2281 fast_busy_total_ms=3143']
+uc8253 fast 140 2 0 8 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=298 fast=140 last_ms=48 prepare_ms=16 busy_ms=32 completed_at_ms=36371', 'fast_span_ms=9394 fast_prepare_total_ms=2239 fast_busy_total_ms=4302']
+Emulator samples (game/app draw): Game 60 FPS draw 1 FPS ROM vblank 55 | Game 59 FPS draw 0 FPS ROM vblank 115 | Game 59 FPS draw 0 FPS ROM vblank 175 | … | Game 45 FPS draw 15 FPS ROM vblank 212 | Game 44 FPS draw 14 FPS ROM vblank 1 | Game 55 FPS draw 5 FPS ROM vblank 57 | Game 59 FPS draw 0 FPS ROM vblank 117 (36 unique logged samples)
+
+[tdeck-inkboy-final-200-2-1-8-1]
+uc8253 stat ['refreshes=3 fast=0 last_ms=749 prepare_ms=89 busy_ms=660 completed_at_ms=5780', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 fast 200 2 1 8 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=149 fast=143 last_ms=37 prepare_ms=15 busy_ms=22 completed_at_ms=17578', 'fast_span_ms=9403 fast_prepare_total_ms=2281 fast_busy_total_ms=3143']
+Emulator samples (game/app draw): Game 60 FPS draw 0 FPS ROM vblank 118 | Game 57 FPS draw 0 FPS ROM vblank 176 | Game 62 FPS draw 2 FPS ROM vblank 238 | … | Game 45 FPS draw 15 FPS ROM vblank 22 | Game 45 FPS draw 14 FPS ROM vblank 69 | Game 60 FPS draw 0 FPS ROM vblank 130 | Game 59 FPS draw 0 FPS ROM vblank 190 (18 unique logged samples)
+
+[tdeck-inkboy-final-200-3-0-8-1]
+uc8253 stat ['refreshes=304 fast=140 last_ms=759 prepare_ms=99 busy_ms=660 completed_at_ms=43352', 'fast_span_ms=9394 fast_prepare_total_ms=2239 fast_busy_total_ms=4302']
+uc8253 fast 200 3 0 8 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=485 fast=179 last_ms=40 prepare_ms=14 busy_ms=26 completed_at_ms=54659', 'fast_span_ms=9660 fast_prepare_total_ms=2384 fast_busy_total_ms=4790']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 237 | Game 59 FPS draw 0 FPS ROM vblank 41 | Game 59 FPS draw 1 FPS ROM vblank 101 | … | Game 56 FPS draw 18 FPS ROM vblank 216 | Game 55 FPS draw 18 FPS ROM vblank 17 | Game 59 FPS draw 7 FPS ROM vblank 77 | Game 59 FPS draw 0 FPS ROM vblank 137 (54 unique logged samples)
+
+[tdeck-inkboy-first-run]
+uc8253 stat ['refreshes=5 fast=0 last_ms=748 completed_at_ms=7579']
+uc8253 fast ['Volatile one-pulse scan enabled for 10000 ms']
+uc8253 stat ['refreshes=15 fast=8 last_ms=64 completed_at_ms=9709']
+uc8253 stat ['refreshes=30 fast=23 last_ms=63 completed_at_ms=10707']
+uc8253 stat ['refreshes=61 fast=54 last_ms=65 completed_at_ms=12710']
+uc8253 stat ['refreshes=92 fast=85 last_ms=66 completed_at_ms=14708']
+uc8253 stat ['refreshes=123 fast=116 last_ms=65 completed_at_ms=16715']
+uc8253 stat ['refreshes=147 fast=140 last_ms=65 completed_at_ms=18232']
+uc8253 stat ['refreshes=155 fast=148 last_ms=67 completed_at_ms=18759']
+uc8253 stat ['refreshes=156 fast=148 last_ms=757 completed_at_ms=19519']
+
+[tdeck-inkboy-live]
+uc8253 clean 0 ['Factory test uses a full clean every 0 fast scans (0 disables it)']
+uc8253 vcom 0 ['Factory test VCOM trim 0']
+uc8253 factory 180 1 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=3099 fast=177 last_ms=3140 prepare_ms=80 busy_ms=3060 completed_at_ms=1699801', 'fast_span_ms=9377 fast_prepare_total_ms=2002 fast_busy_total_ms=4227']
+uc8253 factory 180 1 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=3278 fast=177 last_ms=3151 prepare_ms=89 busy_ms=3062 completed_at_ms=1713405', 'fast_span_ms=9540 fast_prepare_total_ms=2027 fast_busy_total_ms=4234']
+uc8253 factory 180 1 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=3460 fast=180 last_ms=3139 prepare_ms=78 busy_ms=3061 completed_at_ms=1727033', 'fast_span_ms=9593 fast_prepare_total_ms=2059 fast_busy_total_ms=4304']
+uc8253 factory 180 1 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+uc8253 stat ['refreshes=3642 fast=180 last_ms=3141 prepare_ms=81 busy_ms=3060 completed_at_ms=1740655', 'fast_span_ms=9573 fast_prepare_total_ms=2030 fast_busy_total_ms=4299']
+uc8253 factory 180 1 1 1 1 ['Volatile factory-derived scan enabled for 10000 ms']
+
+[tdeck-inkboy-masks-140-1-1-8-1]
+uc8253 stat ['refreshes=156 fast=144 last_ms=747 prepare_ms=101 busy_ms=646 completed_at_ms=24568', 'fast_span_ms=9366 fast_prepare_total_ms=2316 fast_busy_total_ms=2715']
+uc8253 fast 140 1 1 8 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=301 fast=142 last_ms=40 prepare_ms=16 busy_ms=24 completed_at_ms=36307', 'fast_span_ms=9330 fast_prepare_total_ms=2254 fast_busy_total_ms=3402']
+Emulator samples (game/app draw): Game 59 FPS draw 1 FPS ROM vblank 56 | Game 59 FPS draw 0 FPS ROM vblank 116 | Game 59 FPS draw 0 FPS ROM vblank 176 | … | Game 45 FPS draw 15 FPS ROM vblank 222 | Game 46 FPS draw 15 FPS ROM vblank 14 | Game 58 FPS draw 2 FPS ROM vblank 74 | Game 59 FPS draw 0 FPS ROM vblank 134 (35 unique logged samples)
+
+[tdeck-inkboy-masks-180-1-0-8-1]
+uc8253 stat ['refreshes=3 fast=0 last_ms=757 prepare_ms=90 busy_ms=667 completed_at_ms=5827', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 fast 180 1 0 8 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=150 fast=144 last_ms=33 prepare_ms=14 busy_ms=19 completed_at_ms=17590', 'fast_span_ms=9366 fast_prepare_total_ms=2316 fast_busy_total_ms=2715']
+Emulator samples (game/app draw): Game 60 FPS draw 0 FPS ROM vblank 115 | Game 58 FPS draw 0 FPS ROM vblank 174 | Game 61 FPS draw 1 FPS ROM vblank 236 | … | Game 45 FPS draw 15 FPS ROM vblank 22 | Game 48 FPS draw 14 FPS ROM vblank 71 | Game 60 FPS draw 0 FPS ROM vblank 132 | Game 59 FPS draw 0 FPS ROM vblank 192 (18 unique logged samples)
+
+[tdeck-inkboy-masks-200-1-1-8-1]
+uc8253 stat ['refreshes=307 fast=142 last_ms=769 prepare_ms=102 busy_ms=667 completed_at_ms=43276', 'fast_span_ms=9330 fast_prepare_total_ms=2254 fast_busy_total_ms=3402']
+uc8253 fast 200 1 1 8 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=490 fast=181 last_ms=31 prepare_ms=15 busy_ms=16 completed_at_ms=54614', 'fast_span_ms=9716 fast_prepare_total_ms=2470 fast_busy_total_ms=3040']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 254 | Game 59 FPS draw 1 FPS ROM vblank 58 | Game 59 FPS draw 0 FPS ROM vblank 118 | … | Game 53 FPS draw 17 FPS ROM vblank 240 | Game 54 FPS draw 18 FPS ROM vblank 41 | Game 61 FPS draw 2 FPS ROM vblank 103 | Game 59 FPS draw 0 FPS ROM vblank 163 (53 unique logged samples)
+
+[tdeck-inkboy-prio-100-1-0-4-1]
+uc8253 stat ['refreshes=43 fast=0 last_ms=737 prepare_ms=77 busy_ms=660 completed_at_ms=36417', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 fast 100 1 0 4 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=209 fast=161 last_ms=45 prepare_ms=13 busy_ms=32 completed_at_ms=49570', 'fast_span_ms=9218 fast_prepare_total_ms=2052 fast_busy_total_ms=5150']
+Emulator samples (game/app draw): Game 59 FPS draw 27 FPS ROM vblank 185 | Game 59 FPS draw 27 FPS ROM vblank 245 | Game 59 FPS draw 28 FPS ROM vblank 49 | … | Game 51 FPS draw 17 FPS ROM vblank 200 | Game 58 FPS draw 24 FPS ROM vblank 3 | Game 59 FPS draw 30 FPS ROM vblank 63 | Game 59 FPS draw 30 FPS ROM vblank 123 (50 unique logged samples)
+W Sat Nov 28 13:46:47 2026 task_wdt.c:173> task_wdt: Task watchdog: channels fed 0xe active 0xf
+W Sat Nov 28 13:46:48 2026 task_wdt.c:255> task_wdt: Task watchdog: recovered from a stall
+
+[tdeck-inkboy-prio-200-1-0-2-1]
+uc8253 stat ['refreshes=217 fast=161 last_ms=747 prepare_ms=87 busy_ms=660 completed_at_ms=58030', 'fast_span_ms=9218 fast_prepare_total_ms=2052 fast_busy_total_ms=5150']
+uc8253 fast 200 1 0 2 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=395 fast=174 last_ms=28 prepare_ms=12 busy_ms=16 completed_at_ms=70743', 'fast_span_ms=9554 fast_prepare_total_ms=2203 fast_busy_total_ms=2903']
+Emulator samples (game/app draw): Game 59 FPS draw 29 FPS ROM vblank 107 | Game 59 FPS draw 28 FPS ROM vblank 167 | Game 59 FPS draw 26 FPS ROM vblank 227 | … | Game 60 FPS draw 27 FPS ROM vblank 207 | Game 59 FPS draw 30 FPS ROM vblank 11 | Game 59 FPS draw 30 FPS ROM vblank 71 | Game 60 FPS draw 28 FPS ROM vblank 131 (72 unique logged samples)
+W Sat Nov 28 13:46:47 2026 task_wdt.c:173> task_wdt: Task watchdog: channels fed 0xe active 0xf
+W Sat Nov 28 13:46:48 2026 task_wdt.c:255> task_wdt: Task watchdog: recovered from a stall
+
+[tdeck-inkboy-topup-100]
+uc8253 stat ['refreshes=465 fast=223 last_ms=771 prepare_ms=111 busy_ms=660 completed_at_ms=35394']
+uc8253 fast 100 1 1 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=472 fast=5 last_ms=46 prepare_ms=14 busy_ms=32 completed_at_ms=37239']
+uc8253 stat ['refreshes=494 fast=27 last_ms=41 prepare_ms=9 busy_ms=32 completed_at_ms=38241']
+uc8253 stat ['refreshes=536 fast=69 last_ms=41 prepare_ms=8 busy_ms=33 completed_at_ms=40232']
+uc8253 stat ['refreshes=578 fast=111 last_ms=42 prepare_ms=9 busy_ms=33 completed_at_ms=42232']
+uc8253 stat ['refreshes=620 fast=153 last_ms=46 prepare_ms=14 busy_ms=32 completed_at_ms=44241']
+uc8253 stat ['refreshes=652 fast=185 last_ms=50 prepare_ms=18 busy_ms=32 completed_at_ms=45737']
+uc8253 stat ['refreshes=663 fast=196 last_ms=44 prepare_ms=12 busy_ms=32 completed_at_ms=46296']
+uc8253 stat ['refreshes=663 fast=196 last_ms=44 prepare_ms=12 busy_ms=32 completed_at_ms=46296']
+
+[tdeck-inkboy-topup-140-standard]
+uc8253 stat ['refreshes=237 fast=232 last_ms=768 prepare_ms=107 busy_ms=661 completed_at_ms=19776']
+uc8253 fast 140 1 0 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=246 fast=7 last_ms=33 prepare_ms=9 busy_ms=24 completed_at_ms=21672']
+uc8253 stat ['refreshes=270 fast=31 last_ms=36 prepare_ms=13 busy_ms=23 completed_at_ms=22634']
+uc8253 stat ['refreshes=318 fast=79 last_ms=31 prepare_ms=8 busy_ms=23 completed_at_ms=24640']
+uc8253 stat ['refreshes=365 fast=126 last_ms=41 prepare_ms=16 busy_ms=25 completed_at_ms=26646']
+uc8253 stat ['refreshes=413 fast=174 last_ms=45 prepare_ms=20 busy_ms=25 completed_at_ms=28658']
+uc8253 stat ['refreshes=450 fast=211 last_ms=38 prepare_ms=14 busy_ms=24 completed_at_ms=30138']
+uc8253 stat ['refreshes=462 fast=223 last_ms=54 prepare_ms=29 busy_ms=25 completed_at_ms=30678']
+uc8253 stat ['refreshes=462 fast=223 last_ms=54 prepare_ms=29 busy_ms=25 completed_at_ms=30678']
+
+[tdeck-inkboy-topup-140]
+uc8253 stat ['refreshes=0 fast=0 last_ms=0 prepare_ms=0 busy_ms=0 completed_at_ms=0']
+uc8253 fast 140 1 1 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=20 fast=18 last_ms=35 prepare_ms=10 busy_ms=25 completed_at_ms=6047']
+uc8253 stat ['refreshes=44 fast=42 last_ms=41 prepare_ms=18 busy_ms=23 completed_at_ms=7040']
+uc8253 stat ['refreshes=91 fast=89 last_ms=37 prepare_ms=13 busy_ms=24 completed_at_ms=9047']
+uc8253 stat ['refreshes=138 fast=136 last_ms=35 prepare_ms=11 busy_ms=24 completed_at_ms=11044']
+uc8253 stat ['refreshes=185 fast=183 last_ms=33 prepare_ms=10 busy_ms=23 completed_at_ms=13047']
+uc8253 stat ['refreshes=222 fast=220 last_ms=42 prepare_ms=17 busy_ms=25 completed_at_ms=14541']
+uc8253 stat ['refreshes=234 fast=232 last_ms=40 prepare_ms=16 busy_ms=24 completed_at_ms=15079']
+uc8253 stat ['refreshes=234 fast=232 last_ms=40 prepare_ms=16 busy_ms=24 completed_at_ms=15079']
+
+[tdeck-inkboy-trim-140-1-1-8-1-1]
+uc8253 stat ['refreshes=160 fast=149 last_ms=754 prepare_ms=94 busy_ms=660 completed_at_ms=24231', 'fast_span_ms=9771 fast_prepare_total_ms=2405 fast_busy_total_ms=2508']
+uc8253 fast 140 1 1 8 1 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=305 fast=142 last_ms=39 prepare_ms=15 busy_ms=24 completed_at_ms=36044', 'fast_span_ms=9408 fast_prepare_total_ms=2299 fast_busy_total_ms=3388']
+Emulator samples (game/app draw): Game 59 FPS draw 0 FPS ROM vblank 54 | Game 59 FPS draw 1 FPS ROM vblank 114 | Game 59 FPS draw 0 FPS ROM vblank 174 | … | Game 44 FPS draw 14 FPS ROM vblank 208 | Game 46 FPS draw 14 FPS ROM vblank 255 | Game 61 FPS draw 0 FPS ROM vblank 60 | Game 59 FPS draw 0 FPS ROM vblank 120 (36 unique logged samples)
+
+[tdeck-inkboy-trim-200-1-1-8-1-1]
+uc8253 stat ['refreshes=3 fast=0 last_ms=749 prepare_ms=89 busy_ms=660 completed_at_ms=5848', 'fast_span_ms=0 fast_prepare_total_ms=0 fast_busy_total_ms=0']
+uc8253 fast 200 1 1 8 1 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=154 fast=149 last_ms=33 prepare_ms=17 busy_ms=16 completed_at_ms=17254', 'fast_span_ms=9771 fast_prepare_total_ms=2405 fast_busy_total_ms=2508']
+Emulator samples (game/app draw): Game 60 FPS draw 0 FPS ROM vblank 115 | Game 58 FPS draw 0 FPS ROM vblank 176 | Game 60 FPS draw 1 FPS ROM vblank 238 | … | Game 45 FPS draw 15 FPS ROM vblank 224 | Game 46 FPS draw 15 FPS ROM vblank 16 | Game 53 FPS draw 7 FPS ROM vblank 70 | Game 59 FPS draw 0 FPS ROM vblank 130 (17 unique logged samples)
+
+[tdeck-inkboy-window-100]
+uc8253 stat ['refreshes=436 fast=236 last_ms=758 prepare_ms=98 busy_ms=660 completed_at_ms=34741']
+uc8253 fast 100 2 0 1 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=452 fast=14 last_ms=51 prepare_ms=9 busy_ms=42 completed_at_ms=37159']
+uc8253 stat ['refreshes=469 fast=31 last_ms=57 prepare_ms=13 busy_ms=44 completed_at_ms=38179']
+uc8253 stat ['refreshes=503 fast=65 last_ms=55 prepare_ms=12 busy_ms=43 completed_at_ms=40159']
+uc8253 stat ['refreshes=539 fast=101 last_ms=56 prepare_ms=13 busy_ms=43 completed_at_ms=42215']
+uc8253 stat ['refreshes=574 fast=136 last_ms=55 prepare_ms=13 busy_ms=42 completed_at_ms=44191']
+uc8253 stat ['refreshes=601 fast=163 last_ms=52 prepare_ms=11 busy_ms=41 completed_at_ms=45697']
+uc8253 stat ['refreshes=610 fast=172 last_ms=58 prepare_ms=17 busy_ms=41 completed_at_ms=46221']
+uc8253 stat ['refreshes=610 fast=172 last_ms=58 prepare_ms=17 busy_ms=41 completed_at_ms=46221']
+
+[tdeck-inkboy-window-140-fast]
+uc8253 stat ['refreshes=196 fast=191 last_ms=778 prepare_ms=115 busy_ms=663 completed_at_ms=19324']
+uc8253 fast 140 1 1 1 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=216 fast=18 last_ms=43 prepare_ms=19 busy_ms=24 completed_at_ms=21769']
+uc8253 stat ['refreshes=240 fast=42 last_ms=33 prepare_ms=8 busy_ms=25 completed_at_ms=22782']
+uc8253 stat ['refreshes=287 fast=89 last_ms=39 prepare_ms=15 busy_ms=24 completed_at_ms=24773']
+uc8253 stat ['refreshes=336 fast=138 last_ms=43 prepare_ms=19 busy_ms=24 completed_at_ms=26764']
+uc8253 stat ['refreshes=385 fast=187 last_ms=38 prepare_ms=14 busy_ms=24 completed_at_ms=28778']
+uc8253 stat ['refreshes=420 fast=222 last_ms=31 prepare_ms=7 busy_ms=24 completed_at_ms=30264']
+uc8253 stat ['refreshes=434 fast=236 last_ms=38 prepare_ms=15 busy_ms=23 completed_at_ms=30813']
+uc8253 stat ['refreshes=434 fast=236 last_ms=38 prepare_ms=15 busy_ms=23 completed_at_ms=30813']
+
+[tdeck-inkboy-window-140]
+uc8253 stat ['refreshes=1 fast=0 last_ms=3167 prepare_ms=109 busy_ms=3058 completed_at_ms=4392']
+uc8253 fast 140 2 1 1 1 ['Volatile scan enabled for 10000 ms']
+uc8253 stat ['refreshes=8 fast=5 last_ms=52 prepare_ms=22 busy_ms=30 completed_at_ms=6306']
+uc8253 stat ['refreshes=28 fast=25 last_ms=54 prepare_ms=23 busy_ms=31 completed_at_ms=7333']
+uc8253 stat ['refreshes=70 fast=67 last_ms=45 prepare_ms=14 busy_ms=31 completed_at_ms=9326']
+uc8253 stat ['refreshes=110 fast=107 last_ms=50 prepare_ms=18 busy_ms=32 completed_at_ms=11314']
+uc8253 stat ['refreshes=151 fast=148 last_ms=47 prepare_ms=15 busy_ms=32 completed_at_ms=13334']
+uc8253 stat ['refreshes=183 fast=180 last_ms=43 prepare_ms=13 busy_ms=30 completed_at_ms=14831']
+uc8253 stat ['refreshes=194 fast=191 last_ms=48 prepare_ms=17 busy_ms=31 completed_at_ms=15373']
+uc8253 stat ['refreshes=194 fast=191 last_ms=48 prepare_ms=17 busy_ms=31 completed_at_ms=15373']
