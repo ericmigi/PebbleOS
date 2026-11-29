@@ -6,8 +6,8 @@
  */
 
 // The OS adaptation of the ESP32-C3 Bluetooth controller library and its bring-up, from ESP-IDF
-// 5.5.5 components/bt/controller/esp32c3/bt.c, for BLE only: no coexistence, no modem sleep, no
-// power management, the controller library linked whole in flash (BT_CTRL_RUN_IN_FLASH_ONLY). The
+// 5.5.5 components/bt/controller/esp32c3/bt.c, for BLE only, without coexistence or system
+// power management. The
 // FreeRTOS calls of the wrappers map to the PebbleOS kernel; they keep FreeRTOS's results, 1 for
 // success and 0 for failure, as the library expects.
 
@@ -152,6 +152,39 @@ extern void btdm_controller_rom_data_init(void);
 /* Low Power Clock */
 extern bool btdm_lpclk_select_src(uint32_t sel);
 extern bool btdm_lpclk_set_div(uint32_t div);
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+// ESP-IDF's vendor offload slot for Bluetooth sleep and wake requests.
+#define BTDM_WAKE_OFFLOAD 0
+extern void btdm_controller_enable_sleep(bool enable);
+extern void btdm_in_wakeup_requesting_set(bool requesting);
+extern uint8_t btdm_sleep_clock_sync(void);
+extern void btdm_wakeup_request(void);
+extern int btdm_vnd_offload_task_register(int signal, void (*callback)(void *));
+extern int r_btdm_vnd_offload_post(int signal, void *arg);
+
+static PBL_MUTEX_DEFINE(s_wake_lock);
+static PBL_SEM_DEFINE(s_wake_requested, 0, 1);
+static uint32_t s_modem_sleeps;
+
+uint32_t esp32s3_bt_modem_sleep_count(void) {
+  return __atomic_load_n(&s_modem_sleeps, __ATOMIC_RELAXED);
+}
+
+static void prv_wake_from_controller(void *context) {
+  btdm_wakeup_request();
+  pbl_sem_give(&s_wake_requested);
+}
+
+// Keep the controller awake until the host is done submitting the packet.
+static void prv_request_wake(void) {
+  btdm_in_wakeup_requesting_set(true);
+  if (!btdm_power_state_active()) {
+    r_btdm_vnd_offload_post(BTDM_WAKE_OFFLOAD, nullptr);
+    (void)pbl_sem_take(&s_wake_requested, PBL_FOREVER);
+  }
+}
+#endif
+
 /* VHCI */
 extern bool API_vhci_host_check_send_available(void);
 extern void API_vhci_host_send_packet(uint8_t *data, uint16_t len);
@@ -550,7 +583,7 @@ static int rand_wrapper(void) {
   return (int)r;
 }
 
-/* Low power clock and sleep: modem sleep is off */
+/* Low power clock and sleep */
 
 static uint32_t btdm_lpcycles_2_hus(uint32_t cycles, uint32_t *error_corr) {
   uint64_t local_error_corr = (error_corr == NULL) ? 0 : (uint64_t)(*error_corr);
@@ -584,9 +617,18 @@ static void btdm_sleep_enter_phase1_wrapper(uint32_t lpcycles) {
 }
 
 static void btdm_sleep_enter_phase2_wrapper(void) {
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  esp_phy_disable(PHY_MODEM_BT);
+  __atomic_add_fetch(&s_modem_sleeps, 1, __ATOMIC_RELAXED);
+#endif
 }
 
 static void btdm_sleep_exit_phase3_wrapper(void) {
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  esp_phy_enable(PHY_MODEM_BT);
+  while (btdm_sleep_clock_sync()) {
+  }
+#endif
 }
 
 /* Coexistence: none */
@@ -781,7 +823,15 @@ static int btdm_low_power_mode_init(esp_bt_controller_config_t *cfg) {
   bool select_src_ret;
   bool set_div_ret;
 
-  // Modem sleep off: the low power clock is the main crystal, which stays on
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  cfg->sleep_mode = ESP_BT_SLEEP_MODE_1;
+  cfg->sleep_clock = ESP_BT_SLEEP_CLOCK_MAIN_XTAL;
+  if (btdm_vnd_offload_task_register(BTDM_WAKE_OFFLOAD, prv_wake_from_controller) != 0) {
+    return -EIO;
+  }
+#endif
+
+  // The main crystal clocks the controller between radio events.
   esp_bt_init_stage(EspBtStage_LpClock);
   select_src_ret = btdm_lpclk_select_src(BTDM_LPCLK_SEL_XTAL);
   esp_bt_init_stage(EspBtStage_LpDiv);
@@ -894,7 +944,7 @@ int esp32c3_bt_controller_enable(void) {
     return -EINVAL;
   }
 
-  // Modem sleep is off (XTAL LP clock): stopping digital clocks in light sleep breaks active BLE
+  // The controller still requires the digital clocks during CPU idle.
   prv_light_sleep_set_blocked(true);
 
   /* Notice the init order: esp_phy_enable() -> bt_bb_v2_init_cmplx() -> coex_pti_v2() */
@@ -906,7 +956,13 @@ int esp32c3_bt_controller_enable(void) {
   sdk_config_extend_set_pll_track(false);
 
   esp_bt_init_stage(EspBtStage_Enable);
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  btdm_controller_enable_sleep(true);
+#endif
   if (btdm_controller_enable(ESP_BT_MODE_BLE) != 0) {
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+    btdm_controller_enable_sleep(false);
+#endif
     esp_phy_disable(PHY_MODEM_BT);
     return -EIO;
   }
@@ -923,13 +979,27 @@ int esp32c3_bt_controller_disable(void) {
   if (btdm_controller_status != BTDM_STATUS_ENABLED) {
     return 0;
   }
-  // Modem sleep is disabled. Only shut down a controller that is awake.
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  pbl_mutex_lock(&s_wake_lock, PBL_FOREVER);
+  prv_request_wake();
+  while (!btdm_power_state_active()) {
+    ets_delay_us(10);
+  }
+#else
   if (!btdm_power_state_active()) {
     return -EBUSY;
   }
+#endif
   btdm_controller_disable();
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  btdm_in_wakeup_requesting_set(false);
+  btdm_controller_enable_sleep(false);
+#endif
   esp_phy_disable(PHY_MODEM_BT);
   btdm_controller_status = BTDM_STATUS_INITED;
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  pbl_mutex_unlock(&s_wake_lock);
+#endif
   prv_light_sleep_set_blocked(false);
   return 0;
 }
@@ -953,7 +1023,17 @@ void esp32c3_bt_vhci_send(uint8_t *data, uint16_t len) {
   if (btdm_controller_status != BTDM_STATUS_ENABLED) {
     return;
   }
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  pbl_mutex_lock(&s_wake_lock, PBL_FOREVER);
+  if (btdm_controller_status == BTDM_STATUS_ENABLED) {
+    prv_request_wake();
+    API_vhci_host_send_packet(data, len);
+    btdm_in_wakeup_requesting_set(false);
+  }
+  pbl_mutex_unlock(&s_wake_lock);
+#else
   API_vhci_host_send_packet(data, len);
+#endif
 }
 
 int esp32c3_bt_vhci_register(const struct esp32c3_bt_vhci_callbacks *cb) {

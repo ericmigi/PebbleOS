@@ -289,6 +289,9 @@ static int prv_cmd_status(const struct pbl_shell *sh, size_t argc, char **argv) 
     uint32_t source, count;
 
     pbl_shell_print(sh, "version: %s", esp32c3_bt_controller_version());
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+    pbl_shell_print(sh, "modem sleep entries: %" PRIu32, esp32s3_bt_modem_sleep_count());
+#endif
     uint32_t isr_us, wake_us;
 
     esp32c3_bt_timing_stats(&isr_us, &wake_us);

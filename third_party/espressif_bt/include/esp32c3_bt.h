@@ -68,6 +68,10 @@ int esp32c3_bt_controller_init(void);
 int esp32c3_bt_controller_enable(void);
 int esp32c3_bt_controller_disable(void);
 bool esp32c3_bt_controller_enabled(void);
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+uint32_t esp32s3_bt_modem_sleep_count(void);
+#endif
+
 const char *esp32c3_bt_controller_version(void);
 /** @brief The source and the call count of the controller's i-th interrupt, while there is one. */
 /** @brief The longest ISR and ISR-to-thread wake-up since the last call, in microseconds. */

@@ -8,6 +8,9 @@
 #include <pbl/drivers/watchdog.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/kernel/init.h>
+#ifdef CONFIG_BOARD_T_DECK_PRO
+#include <pbl/kernel/idle.h>
+#endif
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
 #include <pbl/kernel/reboot.h>
@@ -97,7 +100,7 @@ static void prv_rom_putc(char c) {
 #endif
 }
 
-#ifdef CONFIG_SOC_ESP32S3_POWER_LATCH
+#if defined(CONFIG_SOC_ESP32S3_POWER_LATCH) || defined(CONFIG_BOARD_T_DECK_PRO)
 // Preload the output before enabling it and releasing a hold retained through reset.
 static void prv_drive_early_output(uint32_t pin, bool high) {
   const bool low_bank = pin < 32U;
@@ -118,6 +121,26 @@ static void prv_drive_early_output(uint32_t pin, bool high) {
 }
 #endif
 
+#ifdef CONFIG_BOARD_T_DECK_PRO
+static void prv_idle_clock_set(uint32_t period, uint32_t mhz) {
+  pbl_modifyl(ESP32S3_SYSTEM_CPU_PER_CONF_CPUPERIOD_SEL_MASK,
+              PBL_FIELD_PREP(ESP32S3_SYSTEM_CPU_PER_CONF_CPUPERIOD_SEL_MASK, period),
+              SYSTEM(CPU_PER_CONF));
+  pbl_cycles_per_sec_set(mhz * 1000000U);
+  ROM_ETS_UPDATE_CPU_FREQUENCY(mhz);
+}
+
+static void prv_idle_clock_enter(pbl_idle_state_id_t state, void *arg) {
+  prv_idle_clock_set(ESP32S3_SYSTEM_CPUPERIOD_SEL_80M, 80U);
+}
+
+static void prv_idle_clock_exit(pbl_idle_state_id_t state, void *arg) {
+  prv_idle_clock_set(ESP32S3_SYSTEM_CPUPERIOD_SEL_240M, 240U);
+}
+
+PBL_IDLE_HOOK_DEFINE(tdeck_cpu_clock, prv_idle_clock_enter, prv_idle_clock_exit, nullptr);
+#endif
+
 void pbl_soc_early_init(void) {
 #ifdef CONFIG_ESP32S3_SAMSA_SRAM2
   extern uint8_t __samsa_sram_start[], __samsa_sram_end[];
@@ -132,6 +155,14 @@ void pbl_soc_early_init(void) {
 #ifdef CONFIG_BOARD_XTEINK_X4_PRO
   x4_pro_release_sleep_pins();
 #endif
+#endif
+
+#ifdef CONFIG_BOARD_T_DECK_PRO
+  // Unused board rails and keyboard LED. The audio driver owns the modem supply.
+  prv_drive_early_output(38, false); // Gyroscope supply
+  prv_drive_early_output(39, false); // GPS supply
+  prv_drive_early_output(42, false); // Keyboard LED
+  prv_drive_early_output(46, false); // LoRa supply
 #endif
 
   // Disable ROM-armed watchdogs (TIMG0, TIMG1, RTC WDT, Super WDT)
@@ -153,6 +184,12 @@ void pbl_soc_early_init(void) {
   pbl_writel(RTC_STORE_VAL(XTAL_HZ / 1000000U), RTC_CNTL(STORE4));
   pbl_writel(RTC_STORE_VAL(apb_hz >> 12), RTC_CNTL(STORE5));
 
+#ifdef CONFIG_BOARD_T_DECK_PRO
+  // The CPU divider changes without stopping the PLL or changing the 80 MHz APB.
+  if (cpu_hz == 240000000U) {
+    pbl_idle_hook_set_times(PBL_IDLE_HOOK(tdeck_cpu_clock), 2000, 0);
+  }
+#endif
   ROM_ETS_INSTALL_PUTC1(prv_rom_putc);
 
   watchdog_init();
