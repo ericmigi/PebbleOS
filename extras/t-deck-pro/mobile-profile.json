@@ -4,6 +4,6 @@
   "board": "tdeck",
   "protocolNumber": 15,
   "nativePlatform": "tdeckpro",
-  "compatiblePlatforms": ["flint", "diorite", "aplite"],
-  "storePlatform": "flint"
+  "compatiblePlatforms": ["emery", "flint", "diorite", "aplite"],
+  "storePlatform": "emery"
 }

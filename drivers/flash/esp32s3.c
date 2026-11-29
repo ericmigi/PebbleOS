@@ -156,7 +156,10 @@ static int prv_write(const struct pbl_flash *flash, uint32_t addr, const void *b
   while (len > 0U) {
     uint32_t start = addr & ~3U;
     uint32_t skip = addr - start;
-    size_t chunk = PBL_MIN(len, CHUNK_SIZE - skip);
+    // Keep each ROM program operation within one physical page.
+    const size_t page_size = flash->geometry->page_size;
+    const size_t page_remaining = page_size - addr % page_size;
+    const size_t chunk = PBL_MIN(len, PBL_MIN(CHUNK_SIZE - skip, page_remaining));
     uint32_t span = (skip + chunk + 3U) & ~3U;
     int ret;
 

@@ -17,6 +17,9 @@ typedef struct TouchServiceState {
   // Raw slot: the app-facing subscription managed via touch_service_subscribe.
   TouchServiceHandler raw_handler;
   void *raw_context;
+#ifdef CONFIG_PLATFORM_TDECKPRO
+  bool raw_started_in_viewport;
+#endif
   // A single event-service subscription is shared by both slots.
   EventServiceInfo event_info;
   bool subscribed;

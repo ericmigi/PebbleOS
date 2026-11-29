@@ -8,6 +8,9 @@
 #include <pbl/kernel/fatal.h>
 
 #include <applib/event_service_client.h>
+#ifdef CONFIG_PLATFORM_TDECKPRO
+#include <applib/graphics/framebuffer.h>
+#endif
 #include <kernel/events.h>
 #include <kernel/kernel_applib_state.h>
 #include <kernel/pebble_tasks.h>
@@ -47,6 +50,25 @@ static void prv_handle_touch_event(PebbleEvent *e, void *context) {
     state->system_handler(&touch, state->system_context);
   }
   if (state->raw_handler) {
+#ifdef CONFIG_PLATFORM_TDECKPRO
+    if (pebble_task_get_current() == PebbleTask_App) {
+      TouchEvent app_touch = touch;
+      app_touch.x -= e->touch.app_origin_x;
+      app_touch.y -= e->touch.app_origin_y;
+      if (app_touch.type == TouchEvent_Touchdown) {
+        const GSize size = app_state_get_framebuffer()->size;
+        state->raw_started_in_viewport =
+            app_touch.x >= 0 && app_touch.x < size.w && app_touch.y >= 0 && app_touch.y < size.h;
+      }
+      if (state->raw_started_in_viewport) {
+        state->raw_handler(&app_touch, state->raw_context);
+      }
+      if (app_touch.type == TouchEvent_Liftoff) {
+        state->raw_started_in_viewport = false;
+      }
+      return;
+    }
+#endif
     state->raw_handler(&touch, state->raw_context);
   }
 }
@@ -85,6 +107,9 @@ void touch_service_subscribe(TouchServiceHandler handler, void *context) {
   }
   state->raw_handler = handler;
   state->raw_context = context;
+#ifdef CONFIG_PLATFORM_TDECKPRO
+  state->raw_started_in_viewport = false;
+#endif
   sys_touch_reset();
   sys_touch_set_raw_subscribed(handler != nullptr);
   prv_update_subscription(state);

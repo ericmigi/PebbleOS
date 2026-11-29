@@ -523,8 +523,12 @@ typedef struct PBL_PACKED { // 9 bytes
   bool dst_changed;
 } PebbleSetTimeEvent;
 
-typedef struct PBL_PACKED { // 6 bytes
+typedef struct PBL_PACKED {
   TouchEvent event;
+#ifdef CONFIG_PLATFORM_TDECKPRO
+  uint8_t app_origin_x;
+  uint8_t app_origin_y;
+#endif
 } PebbleTouchEvent;
 
 typedef struct PBL_PACKED { // 6 bytes

@@ -163,7 +163,7 @@ On the cellular hardware variant, the A7682E modem drives the speaker. Run `audi
 
 ### Native and legacy apps
 
-Use `tdeckpro` to build an app for the full 240 × 320 display. Existing compatible Flint, Diorite and Aplite PBWs run through Samsa in a centered viewport with a white frame. The phone prefers a native T-Deck Pro build when the bundle offers one. Install the current firmware and [import or re-import the T-Deck Pro profile](#import-a-device-profile) to enable the legacy fallbacks in MobileApp.
+Use `tdeckpro` to build an app for the full 240 × 320 display. Existing compatible Pebble Time 2 (Emery), Flint, Diorite and Aplite PBWs run through Samsa in a centered viewport with a white frame. Time 2 builds retain their 200 × 228 layout. Flint builds retain their 144 × 168 layout. Touch coordinates are relative to the app viewport. The phone prefers a native T-Deck Pro build when the bundle offers one, then the Time 2 build, followed by Flint, Diorite and Aplite. Install the current firmware and [import or re-import the T-Deck Pro profile](#import-a-device-profile) in MobileApp. Reinstall any apps for which you want MobileApp to select a different build.
 
 ### My Simple Analog watchface
 

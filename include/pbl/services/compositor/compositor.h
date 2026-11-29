@@ -266,6 +266,11 @@ void compositor_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
  */
 GRect compositor_get_scaled_app_frame(GSize app_size);
 
+#ifdef CONFIG_PLATFORM_TDECKPRO
+//! Screen position of the active app's unscaled framebuffer.
+GPoint compositor_get_app_viewport_origin(void);
+#endif
+
 /**
  * @brief compositor_scaled_app_fb_copy() with a vertical offset applied to the source.
  *

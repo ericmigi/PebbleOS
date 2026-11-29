@@ -383,6 +383,13 @@ static PBL_NOINLINE void prv_minimal_event_handler(PebbleEvent *e) {
       TouchEvent touch = e->touch.event;
       touch_wake_gate_stamp(&touch, gate);
       e->touch.event = touch;
+#ifdef CONFIG_PLATFORM_TDECKPRO
+      static_assert(PBL_DISPLAY_WIDTH / 2 <= UINT8_MAX && PBL_DISPLAY_HEIGHT / 2 <= UINT8_MAX,
+                    "Touch viewport offsets must fit in the event");
+      const GPoint origin = compositor_get_app_viewport_origin();
+      e->touch.app_origin_x = origin.x;
+      e->touch.app_origin_y = origin.y;
+#endif
       return;
     }
 #endif

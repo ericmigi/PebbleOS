@@ -893,6 +893,17 @@ static GPoint prv_bezel_origin(GSize app_size) {
                 PBL_CLAMP(timeline_peek_get_origin_y() - app_size.h, 0, bezel_height));
 }
 
+#ifdef CONFIG_PLATFORM_TDECKPRO
+GPoint compositor_get_app_viewport_origin(void) {
+  GSize size;
+  app_manager_get_framebuffer_size(&size);
+  if (gsize_equal(&size, &GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT))) {
+    return GPointZero;
+  }
+  return prv_bezel_origin(size);
+}
+#endif
+
 //! Whether the app frame is copied one to one, and if so where to: filling the display, or, on a
 //! black and white display, in the bezel at a whole byte.
 static bool prv_app_frame_one_to_one(const AppFrameFit *fit, GPoint *origin) {
