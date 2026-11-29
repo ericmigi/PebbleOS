@@ -55,6 +55,8 @@ static struct {
   const uint8_t *frame;
   bool ready;
   bool enabled;
+  // SSD1677: frames were shown since the stock path last refreshed, which it has no record of
+  bool ssd_shown;
   // A bit for every pixel, in external RAM, rather than the pool of 2x2 tiles
   bool exact;
   // Frames shown since the stock waveform last settled the image
@@ -106,9 +108,18 @@ static struct pbl_display_ssd1677_window prv_scan_window(const struct pbl_displa
   return uc8279_x4_scan_rect(epd, w->x0 * 8U, w->y0, w->x1 * 8U + 7U, w->y1);
 }
 
+// The module's SSD1677 rather than one of its UltraChip controllers
+static bool prv_ssd(const struct pbl_display_ssd1677 *epd) {
+  return !epd->state->uc8279;
+}
+
 // The panel shows these rows now: the stock path's view of them follows
 static void prv_note_shown(const struct pbl_display_ssd1677 *epd, const struct fi_pd_window *w) {
   struct pbl_display_ssd1677_state *state = epd->state;
+  if (prv_ssd(epd)) {
+    // The SSD1677 path is brought back with a clearing refresh instead
+    return;
+  }
   for (unsigned ty = w->y0 / STOCK_TILE; ty <= w->y1 / STOCK_TILE; ty++) {
     for (unsigned tx = w->x0 * 8U / STOCK_TILE; tx <= (w->x1 * 8U + 7U) / STOCK_TILE; tx++) {
       const uint8_t *data =
@@ -137,6 +148,10 @@ static int prv_port_command(void *ctx, uint8_t cmd, const uint8_t *data, size_t 
 }
 
 static int prv_port_scan_window(void *ctx, const struct fi_pd_window *w) {
+  if (prv_ssd(ctx)) {
+    // An SSD1677 scans its whole glass
+    return 0;
+  }
   const struct pbl_display_ssd1677_window scan = prv_scan_window(ctx, w);
   return uc8279_x4_partial_window(ctx, &scan);
 }
@@ -158,12 +173,18 @@ static int prv_port_write_plane(void *ctx, enum fi_pd_plane plane, const struct 
   // The rotation reads a whole framebuffer: one whose rows from y0 on are the tile's
   const uint8_t *frame = (const uint8_t *)((uintptr_t)tile - (uintptr_t)w->y0 * FB_PITCH);
   const struct pbl_display_ssd1677_window scan = prv_scan_window(epd, w);
-  int ret = uc8279_x4_partial_window(epd, &scan);
-  if (ret == 0) {
-    ret = epaper_write_window(epd, plane == FI_PD_PLANE_OLD ? 0x10 : 0x13, frame, &scan, false);
-  }
-  if (ret == 0) {
-    ret = epaper_write_command(epd, 0x92, nullptr, 0);
+  int ret;
+  if (prv_ssd(epd)) {
+    // NEW is the black and white RAM, OLD the red
+    ret = epaper_ssd_write_ram(epd, plane == FI_PD_PLANE_OLD ? 0x26 : 0x24, frame, &scan);
+  } else {
+    ret = uc8279_x4_partial_window(epd, &scan);
+    if (ret == 0) {
+      ret = epaper_write_window(epd, plane == FI_PD_PLANE_OLD ? 0x10 : 0x13, frame, &scan, false);
+    }
+    if (ret == 0) {
+      ret = epaper_write_command(epd, 0x92, nullptr, 0);
+    }
   }
   s_pixeldrive.write_ms += (uint32_t)pbl_uptime_ms() - start;
   return ret;
@@ -172,6 +193,15 @@ static int prv_port_write_plane(void *ctx, enum fi_pd_plane plane, const struct 
 static int prv_port_wait(void *ctx, bool refresh) {
   const struct pbl_display_ssd1677 *epd = ctx;
   const uint32_t start = (uint32_t)pbl_uptime_ms();
+  if (prv_ssd(epd)) {
+    // BUSY is high for as long as the controller works
+    pbl_busy_wait_us(200);
+    int ret = epaper_ssd_wait(epd);
+    if (refresh) {
+      s_pixeldrive.wait_ms += (uint32_t)pbl_uptime_ms() - start;
+    }
+    return ret;
+  }
   if (refresh) {
     int ret = PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 0, 1, 100);
     if (ret != 0) {
@@ -254,7 +284,9 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
     .unlock = prv_port_unlock,
   };
   // The values for this controller; another controller is another configuration
-  if (epd->state->uc8179) {
+  if (prv_ssd(epd)) {
+    fi_pd_panel_ssd1677_x4(&s_pixeldrive.seq.cfg);
+  } else if (epd->state->uc8179) {
     fi_pd_panel_uc8179_x4(&s_pixeldrive.seq.cfg);
     // This driver's scan direction, under which both controllers take the same rows
     s_pixeldrive.seq.cfg.u.uc.psr[0] = 0x37;
@@ -266,6 +298,12 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
   // four scans of 16 frames each way, found clean and black on an X4 Pro.
   s_pixeldrive.seq.cfg.frames_black = epd->state->uc8179 ? 16U : DEFAULT_FRAMES;
   s_pixeldrive.seq.cfg.frames_white = epd->state->uc8179 ? 16U : DEFAULT_FRAMES;
+  if (prv_ssd(epd)) {
+    // The SSD1677 starts a scan at once, so short scans cost it nothing in drive. Two frames
+    // a scan rather than one: the ink answers a 40 ms pulse better than two of 20
+    s_pixeldrive.seq.cfg.frames_black = 2U;
+    s_pixeldrive.seq.cfg.frames_white = 2U;
+  }
   s_pixeldrive.seq.cfg.upload_limit =
       (use != &config && mem->count != nullptr) ? 0U : DEFAULT_UPLOAD_LIMIT;
   // A framebuffer of the panel's size, shown pixel for pixel
@@ -275,6 +313,12 @@ void uc8279_pixeldrive_init(const struct pbl_display_ssd1677 *epd) {
   if (s_pixeldrive.ready && epd->state->uc8179) {
     fi_pd_set_budget(&s_pixeldrive.tb, 4U);
     s_pixeldrive.tb.cfg.turn_extra = 2U;
+  }
+  if (s_pixeldrive.ready && prv_ssd(epd)) {
+    // Eight of them a pixel, and four more for one that turns back, which is what clears
+    // the trail behind a moving shape: found clean on an X4 Pro
+    fi_pd_set_budget(&s_pixeldrive.tb, 8U);
+    s_pixeldrive.tb.cfg.turn_extra = 4U;
   }
 }
 
@@ -378,6 +422,7 @@ bool uc8279_pixeldrive_submit(const struct pbl_display_ssd1677 *epd,
   }
   prv_unlock();
   if (taken) {
+    s_pixeldrive.ssd_shown = true;
     pbl_sem_give(&epd->state->frame_ready);
   }
   return taken;
@@ -474,7 +519,7 @@ int uc8279_pixeldrive_step(const struct pbl_display_ssd1677 *epd) {
     state->need_half = true;
   }
   state->idle_since_ms = now;
-  if (state->powered && epd->power_off_ms != 0U) {
+  if (!prv_ssd(epd) && state->powered && epd->power_off_ms != 0U) {
     (void)pbl_delayed_work_reschedule(&pbl_sys_workq, &state->idle, PBL_MSEC(epd->power_off_ms));
   }
   return ret;
@@ -498,6 +543,15 @@ int uc8279_pixeldrive_finish(const struct pbl_display_ssd1677 *epd, bool frame_i
   bool settle = s_pixeldrive.settle_request;
   s_pixeldrive.settle_request = false;
   prv_unlock();
+  if (prv_ssd(epd)) {
+    // The stock path's record of the planes and of the glass is from before these frames:
+    // it starts over with a clearing refresh
+    if (s_pixeldrive.ssd_shown) {
+      prv_abandon(epd);
+      state->need_half = true;
+    }
+    return ret;
+  }
   if (settle && ret == 0 && !state->repair_disabled) {
     // An update without changes drives the tiles PixelDrive touched with the stock waveform
     state->repair_armed = true;
@@ -522,6 +576,7 @@ void uc8279_pixeldrive_synced(const struct pbl_display_ssd1677 *epd,
   }
   s_pixeldrive.frame = buf->data;
   if (ok) {
+    s_pixeldrive.ssd_shown = false;
     fi_pd_reset(&s_pixeldrive.tb, nullptr, 0);
   } else {
     fi_pd_invalidate(&s_pixeldrive.tb);
@@ -745,3 +800,51 @@ PBL_SHELL_SUBCMD_ADD(sub_epd, pixeldrive, nullptr,
                      "PixelDrive [on|off|reset|budget N|frames B W|clock PLL|limit BYTES]",
                      prv_cmd_pixeldrive, 1, 10);
 #endif
+
+// --- SSD1677 ----------------------------------------------------------------
+// The UltraChip path has a panel thread of its own. The SSD1677's refreshes end in an
+// interrupt and a work item, so its scans get this thread: it scans while pixels are in
+// flight and the stock path is at rest.
+
+bool uc8279_pixeldrive_holds_panel(const struct pbl_display_ssd1677 *epd) {
+  return s_pixeldrive.ready && prv_ssd(epd) &&
+         (s_pixeldrive.ssd_shown || uc8279_pixeldrive_busy(epd));
+}
+
+static void prv_ssd_thread(void *arg) {
+  const struct pbl_display_ssd1677 *epd = arg;
+  struct pbl_display_ssd1677_state *state = epd->state;
+  for (;;) {
+    (void)pbl_sem_take(&state->frame_ready,
+                       uc8279_pixeldrive_busy(epd) ? PBL_NO_WAIT : PBL_FOREVER);
+    bool stepped = false;
+    (void)pbl_mutex_lock(&state->lock, PBL_FOREVER);
+    if (epaper_ssd_stock_idle(epd) && uc8279_pixeldrive_busy(epd)) {
+      (void)uc8279_pixeldrive_step(epd);
+      stepped = true;
+    }
+    pbl_mutex_unlock(&state->lock);
+    // Whatever waits for the display lock gets it between scans: this thread would take it
+    // straight back otherwise
+    pbl_sleep_ms(stepped ? 1 : 5);
+  }
+}
+
+int uc8279_pixeldrive_ssd_init(const struct pbl_display_ssd1677 *epd) {
+  struct pbl_display_ssd1677_state *state = epd->state;
+  pbl_sem_init(&state->frame_ready, 0, 1);
+  uc8279_pixeldrive_init(epd);
+  if (!s_pixeldrive.ready) {
+    return 0;
+  }
+  const struct pbl_thread_attr attr = {
+    .name = "PixelDrive",
+    .entry = prv_ssd_thread,
+    .arg = (void *)epd,
+    .prio = CONFIG_KERNEL_MAIN_THREAD_PRIO,
+    .privileged = true,
+    .stack = state->panel_stack,
+    .stack_size = sizeof(state->panel_stack),
+  };
+  return pbl_thread_create(&state->panel_thread, &attr);
+}

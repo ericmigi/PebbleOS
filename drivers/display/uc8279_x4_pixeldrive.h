@@ -70,3 +70,15 @@ static inline const uint8_t *uc8279_pixeldrive_frame(void) {
 }
 
 #endif
+
+// The module's SSD1677: its own setup, with a thread for the scans.
+int uc8279_pixeldrive_ssd_init(const struct pbl_display_ssd1677 *epd);
+// Frames shown, or pixels in flight, that the SSD1677's stock path knows nothing of: its own
+// idle refreshes wait.
+bool uc8279_pixeldrive_holds_panel(const struct pbl_display_ssd1677 *epd);
+
+// From the SSD1677 path of the driver.
+int epaper_ssd_write_ram(const struct pbl_display_ssd1677 *epd, uint8_t ram, const uint8_t *frame,
+                         const struct pbl_display_ssd1677_window *w);
+int epaper_ssd_wait(const struct pbl_display_ssd1677 *epd);
+bool epaper_ssd_stock_idle(const struct pbl_display_ssd1677 *epd);

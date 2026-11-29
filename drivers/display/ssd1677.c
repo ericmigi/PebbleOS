@@ -646,6 +646,22 @@ static int prv_write_plane(const struct pbl_display_ssd1677 *epd, uint8_t ram,
   return ret != 0 ? ret : prv_write_rows(epd, w, src);
 }
 
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+int epaper_ssd_write_ram(const struct pbl_display_ssd1677 *epd, uint8_t ram, const uint8_t *frame,
+                         const struct pbl_display_ssd1677_window *w) {
+  const struct plane_src src = {.frame = frame};
+  return prv_write_plane(epd, ram, w, &src);
+}
+
+int epaper_ssd_wait(const struct pbl_display_ssd1677 *epd) {
+  return prv_wait_busy(epd);
+}
+
+bool epaper_ssd_stock_idle(const struct pbl_display_ssd1677 *epd) {
+  return !epd->state->refreshing && !epd->state->post_pending && pbl_gpio_get(&epd->busy) == 0;
+}
+#endif
+
 #ifdef CONFIG_DISPLAY_UC8279_X4
 bool pbl_display_ssd1677_text_grey_supported(const struct pbl_display *disp) {
   const struct pbl_display_ssd1677 *epd = prv_epd(disp);
@@ -660,7 +676,7 @@ uint32_t pbl_display_uc8279_motion_settle(const struct pbl_display *disp, bool a
   uint32_t delay = 0;
 #ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
   // Answered without the display lock, which the panel thread holds through a scan
-  if (state->uc8279 && uc8279_pixeldrive_settle(prv_epd(disp), arm, &delay)) {
+  if (uc8279_pixeldrive_settle(prv_epd(disp), arm, &delay)) {
     return delay;
   }
 #endif
@@ -888,6 +904,12 @@ static int prv_init(const struct pbl_display *disp) {
   }
   if (state->uc8279) {
     return uc8279_x4_init(epd);
+  }
+#endif
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  ret = uc8279_pixeldrive_ssd_init(epd);
+  if (ret != 0) {
+    return ret;
   }
 #endif
 
@@ -1444,6 +1466,18 @@ static void prv_post(struct pbl_work *work) {
     (void)pbl_delayed_work_reschedule(&pbl_sys_workq, &state->idle, PBL_MSEC(epd->idle_ms));
   }
   state->post_pending = false;
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  if (!state->own) {
+    // Both planes hold the frame again: an animation may start from it
+    uint32_t lo, hi;
+    const struct pbl_display_buffer shown = {
+      .data = (uint8_t *)state->frame,
+      .pitch = (uint16_t)((disp->props.width + 7U) / 8U),
+    };
+    uc8279_pixeldrive_synced(epd, &shown,
+                             status == 0 && !prv_rows_range(epd, epd->unsynced_rows, &lo, &hi));
+  }
+#endif
   if (!state->own) {
     pbl_display_complete(disp, status);
   }
@@ -1718,6 +1752,14 @@ static void prv_idle_work(struct pbl_work *work) {
 #endif
     return;
   }
+
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  // An animation has the panel: the planes are its own until the next stock refresh
+  if (uc8279_pixeldrive_holds_panel(epd)) {
+    pbl_mutex_unlock(&state->lock);
+    return;
+  }
+#endif
 
 #ifdef CONFIG_DISPLAY_UC8279_X4
   if (epd->state->uc8279) {
@@ -2002,7 +2044,7 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
 #ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
   // A watchface frame whose changes were reported is on its way already: the panel thread
   // scans its pixels while the next frame is drawn
-  if (state->uc8279 && uc8279_pixeldrive_submit(epd, buf)) {
+  if (uc8279_pixeldrive_submit(epd, buf)) {
     pbl_display_complete(disp, 0);
     return 0;
   }
@@ -2039,6 +2081,10 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
     pbl_mutex_unlock(&state->lock);
     return -ETIMEDOUT;
   }
+#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
+  // The pixels of an animation land, and what follows starts from a clearing refresh
+  (void)uc8279_pixeldrive_finish(epd, buf->diffed);
+#endif
 
   // Still busy with a refresh that timed out: start the controller over, and its planes with it
   if (pbl_gpio_get(&epd->busy) != 0) {
@@ -2237,7 +2283,7 @@ int pbl_display_ssd1677_grey(const struct pbl_display *disp, const uint8_t *old_
 #ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
 static bool prv_diff_begin(const struct pbl_display *disp) {
   const struct pbl_display_ssd1677 *epd = prv_epd(disp);
-  return epd->state->uc8279 && uc8279_pixeldrive_diff_begin(epd);
+  return uc8279_pixeldrive_diff_begin(epd);
 }
 
 static void prv_diff_row(const struct pbl_display *disp, uint16_t y, uint16_t x,
@@ -2250,7 +2296,7 @@ static void prv_diff_end(const struct pbl_display *disp) {
 }
 
 static bool prv_animates(const struct pbl_display *disp) {
-  return prv_epd(disp)->state->uc8279 && uc8279_pixeldrive_enabled();
+  return uc8279_pixeldrive_enabled();
 }
 #endif
 

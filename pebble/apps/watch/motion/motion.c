@@ -23,7 +23,8 @@
 // travels: no pixel is turned back and forth where it stands. No text, so no grey pass holds
 // the frames back.
 
-#define FRAME_MS     33
+// Twenty frames a second: more than either panel shows, and room for the rest of the system
+#define FRAME_MS     50
 #define MOON_MS      12000
 #define SATELLITE_MS 2000
 
