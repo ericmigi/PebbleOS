@@ -1,0 +1,3 @@
+config DEMO_APP_INKBOY
+    bool "InkBoy display demo"
+    depends on BOARD_T_DECK_PRO

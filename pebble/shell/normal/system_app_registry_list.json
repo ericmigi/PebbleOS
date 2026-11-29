@@ -643,6 +643,12 @@
       ]
     },
     {
+      "id": -252,
+      "enum": "INKBOY_DISPLAY",
+      "md_fn": "inkboy_demo_get_app_info",
+      "ifdefs": ["CONFIG_DEMO_APP_INKBOY"]
+    },
+    {
       "id": -90,
       "enum": "REMINDERS",
       "md_fn": "reminder_app_get_info",
