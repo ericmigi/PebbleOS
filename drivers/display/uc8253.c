@@ -91,6 +91,8 @@ static int prv_wait(const struct uc8253 *panel) {
 #define PD_TURN_EXTRA 2U
 // Without frames for this long the controller is powered off
 #define PD_IDLE_MS 400U
+// Rows sent in one write
+#define PD_BATCH_ROWS 32U
 
 static struct {
   // The panel, the planner and the image buffers
@@ -107,6 +109,10 @@ static struct {
   bool traded;
   // Frames shown since a stock waveform last drew the image
   bool used;
+  uint32_t used_ms;
+  // Seconds of frames before a full stock refresh clears what the scans left, 0 for never
+  uint32_t clean_s;
+  uint32_t cleans;
   uint32_t frames;
   uint32_t scans;
   uint32_t scan_ms;
@@ -119,6 +125,7 @@ static uint8_t s_pd_flight[FI_PD_FLIGHT_BYTES(PD_PITCH, PD_HEIGHT, 1U)];
 static uint8_t s_pd_left[FI_PD_TILE_BYTES(PD_PITCH, PD_HEIGHT, 1U, 8U)];
 static uint8_t s_pd_dirty[FI_PD_DIRTY_BYTES(PD_PITCH, PD_HEIGHT, 1U, 8U)];
 static uint8_t s_pd_count[FI_PD_COUNT_BYTES(PD_PITCH, PD_HEIGHT)];
+static uint8_t s_pd_rows[PD_PITCH * PD_BATCH_ROWS];
 PBL_THREAD_STACK_DEFINE(s_pd_stack, 2048);
 
 static void prv_pd_lock(void) {
@@ -149,11 +156,15 @@ static int prv_pd_rows(const struct uc8253 *panel, enum fi_pd_plane plane,
   int ret = prv_send(panel, old ? OLD_IMAGE : NEW_IMAGE, nullptr, 0);
   if (!ret)
     ret = pbl_gpio_set(&panel->dc, true);
+  const unsigned bytes = w->x1 - w->x0 + 1U;
+  unsigned held = 0;
   for (unsigned y = w->y0; !ret && y <= w->y1; ++y) {
-    uint8_t row[PD_PITCH];
     const struct fi_pd_window line = {.x0 = w->x0, .x1 = w->x1, .y0 = y, .y1 = y};
-    fi_pd_read(&s_pd.tb, plane, nullptr, 0, &line, row, sizeof(row));
-    ret = pbl_spi_write(&panel->spi, row, w->x1 - w->x0 + 1U);
+    fi_pd_read(&s_pd.tb, plane, nullptr, 0, &line, &s_pd_rows[held * bytes], bytes);
+    if (++held == PD_BATCH_ROWS || y == w->y1) {
+      ret = pbl_spi_write(&panel->spi, s_pd_rows, held * bytes);
+      held = 0;
+    }
   }
   return ret;
 }
@@ -282,6 +293,14 @@ static void prv_pd_finish(const struct uc8253 *panel) {
 static bool prv_pd_take(const struct uc8253 *panel, const struct pbl_display_buffer *buf) {
   if (!s_pd.ready || !s_pd.enabled || !buf->continuous || !panel->state->valid ||
       !fi_pd_valid(&s_pd.tb)) {
+    return false;
+  }
+  const uint32_t now = (uint32_t)pbl_uptime_ms();
+  if (!s_pd.used) {
+    s_pd.used_ms = now;
+  } else if (s_pd.clean_s != 0 && now - s_pd.used_ms >= s_pd.clean_s * 1000U) {
+    // The stock path draws this frame with a full refresh
+    s_pd.cleans++;
     return false;
   }
   (void)fi_pd_submit(&s_pd.tb, panel->next, PD_PITCH, 0, PD_HEIGHT - 1U);
@@ -601,6 +620,8 @@ static int prv_cmd_pixeldrive(const struct pbl_shell *sh, size_t argc, char **ar
     s_pd.seq.cfg.u.uc.pll_scan = (uint8_t)v[0];
   } else if (argc == 3 && strcmp(argv[1], "vcom") == 0 && v[0] <= 0x7f) {
     s_pd.seq.cfg.u.uc.vdcs = (uint8_t)v[0];
+  } else if (argc == 3 && strcmp(argv[1], "clean") == 0 && v[0] <= 86400) {
+    s_pd.clean_s = v[0];
   } else if (planes && strcmp(argv[2], "swap") == 0) {
     s_pd.swap = true;
   } else if (planes && strcmp(argv[2], "fixed") == 0) {
@@ -617,7 +638,7 @@ static int prv_cmd_pixeldrive(const struct pbl_shell *sh, size_t argc, char **ar
   if (ret != 0) {
     pbl_shell_error(sh,
                     "pixeldrive [on|off|reset|budget <scans>|frames <black> <white>|"
-                    "extra <scans>|clock <pll>|vcom <code>|planes fixed|swap]");
+                    "extra <scans>|clock <pll>|vcom <code>|clean <seconds>|planes fixed|swap]");
     return ret;
   }
 
@@ -636,13 +657,15 @@ static int prv_cmd_pixeldrive(const struct pbl_shell *sh, size_t argc, char **ar
                   s_pd.scans ? (unsigned)(s_pd.write_ms / s_pd.scans) : 0U);
   pbl_shell_print(sh, "%u plane bytes in %u windows, %u old plane rewrites",
                   (unsigned)stats.upload_bytes, (unsigned)stats.uploads, (unsigned)stats.restarts);
+  pbl_shell_print(sh, "cleaning refresh every %u s (0 is never), %u so far", (unsigned)s_pd.clean_s,
+                  (unsigned)s_pd.cleans);
   return 0;
 }
 
 static const struct pbl_shell_cmd sub_epd[] = {
   PBL_SHELL_CMD_ARG(
       pixeldrive, nullptr,
-      "PixelDrive [on|off|reset|budget N|frames B W|extra N|clock N|vcom N|planes MODE]",
+      "PixelDrive [on|off|reset|budget N|frames B W|extra N|clock N|vcom N|clean S|planes MODE]",
       prv_cmd_pixeldrive, 1, 3),
   PBL_SHELL_SUBCMD_SET_END,
 };

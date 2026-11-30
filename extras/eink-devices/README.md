@@ -115,6 +115,7 @@ Tune and measure from the USB console:
 | `epd pixeldrive extra N` | Scans a pixel that turns back on its way gets on top of those it has had to undo. Too few leaves a grey trail behind a moving shape; a full budget every time pushes the ink of a busy pixel further one way than the other |
 | `epd pixeldrive clock PLL` | Frame rate code of a scan, 0x0f by default |
 | `epd pixeldrive limit BYTES` | Plane bytes uploaded before a scan goes ahead with what it has, 4096 by default; 0 for no limit |
+| `epd pixeldrive clean SECONDS` | T-Deck Pro only: after this long of animation the next frame is drawn with a full stock refresh, which clears what the scans left. 0, the default, for never |
 | `epd pixeldrive on`, `off`, `reset` | Enable, disable, clear the counters |
 | `epd repair off` | Skip the stock waveform after motion, to see what the scans alone leave |
 

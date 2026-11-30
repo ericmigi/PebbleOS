@@ -147,7 +147,7 @@
 	display: display@0 {
 		compatible = "ultrachip,uc8253";
 		reg = <0>;
-		spi-max-frequency = <4000000>;
+		spi-max-frequency = <10000000>;
 		dc-gpios = <&gpio 35 GPIO_ACTIVE_HIGH>;
 		busy-gpios = <&gpio 37 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
 		// Leave the other devices on the shared bus deselected.
