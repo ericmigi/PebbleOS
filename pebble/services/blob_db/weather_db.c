@@ -1,23 +1,35 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
+
 #include <pbl/fs/fs.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/blob_db/weather_db.h>
-#include <pbl/services/weather/weather_service.h>
 #include <pbl/settings/settings.h>
 #include <pbl/util/units.h>
 
-#include <system/status_errno.h>
+#include <pebble/services/blob_db/weather_db.h>
+#include <pebble/services/weather/weather_service.h>
 
 PBL_LOG_MODULE_DECLARE(service_blob_db, CONFIG_SERVICE_BLOB_DB_LOG_LEVEL);
 
 #define SETTINGS_FILE_NAME "/weatherdb"
 
 #define SETTINGS_FILE_SIZE (PBL_KIB(30))
+
+#ifndef UNITTEST
+// The phone writes v4 records at these offsets (weather_db_v4_example.md). The unit tests' host
+// build lays enums out wider, so the check holds on the watch only.
+static_assert(WEATHER_DB_V4_5_FIXED_SIZE == 250, "v4.5 strings offset moved");
+static_assert(WEATHER_DB_V4_FIXED_SIZE == 348, "v4.6 strings offset moved");
+#endif
+static_assert(MAX_ENTRY_SIZE >= sizeof(WeatherDBEntry) +
+                                    WEATHER_SERVICE_MAX_WEATHER_LOCATION_BUFFER_SIZE +
+                                    WEATHER_SERVICE_MAX_SHORT_PHRASE_BUFFER_SIZE,
+              "a current record with the longest strings must fit");
 
 static struct {
   struct pbl_settings_file settings_file;
@@ -33,11 +45,11 @@ typedef struct WeatherDBIteratorData {
 // Weather DB API
 ///////////////////////////
 
-static status_t prv_lock_mutex_and_open_file(void) {
+static int prv_lock_mutex_and_open_file(void) {
   pbl_mutex_lock(&s_weather_db.mutex, PBL_FOREVER);
-  status_t rv = status_from_errno(pbl_settings_open_growable(
-      &s_weather_db.settings_file, SETTINGS_FILE_NAME, SETTINGS_FILE_SIZE, PBL_KIB(4)));
-  if (rv != S_SUCCESS) {
+  int rv = pbl_settings_open_growable(&s_weather_db.settings_file, SETTINGS_FILE_NAME,
+                                      SETTINGS_FILE_SIZE, PBL_KIB(4));
+  if (rv != 0) {
     pbl_mutex_unlock(&s_weather_db.mutex);
   }
   return rv;
@@ -51,8 +63,7 @@ static void prv_close_file_and_unlock_mutex(void) {
 // Every byte past the fixed fields is phone-controlled, so the trailing string
 // block must be fully bounded by val_len before a record is accepted: the
 // struct pbl_serialized_array header, its data_size, and every pstring16 a reader can be
-// handed. The walk mirrors pstring.c (traversal advances by the LOW byte of a
-// pstring's length; the full uint16 length is what gets read back out).
+// handed. The walk mirrors pstring.c, advancing by each pstring's full length.
 static bool prv_strings_block_is_valid(const uint8_t *val, size_t val_len, size_t strings_offset) {
   if (strings_offset + sizeof(struct pbl_serialized_array) > val_len) {
     return false;
@@ -73,9 +84,32 @@ static bool prv_strings_block_is_valid(const uint8_t *val, size_t val_len, size_
     if (str_length > block_size - off - sizeof(uint16_t)) {
       return false;
     }
-    off += strings->data[off] + sizeof(uint16_t);
+    off += str_length + sizeof(uint16_t);
   } while (block_size - off >= sizeof(uint16_t));
   return true;
+}
+
+// Whether a record can be handed to a reader: a version the firmware parses, the fixed fields of
+// its minor, and its strings inside val_len. Stored records are checked as well, since a reader
+// takes the strings offset of a sized record from the record itself.
+static bool prv_record_is_valid(const uint8_t *val, size_t val_len) {
+  if (val_len < MIN_ENTRY_SIZE) {
+    return false;
+  }
+  const WeatherDBEntry *entry = (const WeatherDBEntry *)val;
+  if (!weather_db_entry_is_supported(entry)) {
+    return false;
+  }
+  const uint8_t minor = (entry->version >= WEATHER_DB_CURRENT_VERSION) ? entry->minor_version : 0;
+  size_t strings_offset = weather_db_entry_strings_offset(entry->version, minor);
+  if (minor >= WEATHER_DB_SIZED_MINOR_VERSION) {
+    // The stated size covers at least the fields this firmware reads for that minor
+    if (val_len < strings_offset || entry->fixed_size < strings_offset) {
+      return false;
+    }
+    strings_offset = entry->fixed_size;
+  }
+  return prv_strings_block_is_valid(val, val_len, strings_offset);
 }
 
 static bool prv_weather_db_for_each_cb(struct pbl_settings_file *file,
@@ -89,8 +123,8 @@ static bool prv_weather_db_for_each_cb(struct pbl_settings_file *file,
 
   WeatherDBEntry *entry = pbl_zalloc_check(info->val_len);
   pbl_settings_read_val(file, entry, info->val_len);
-  if (!weather_db_entry_is_supported(entry)) {
-    PBL_LOG_WRN("Unsupported weather entry version: %" PRIu8, entry->version);
+  if (!prv_record_is_valid((const uint8_t *)entry, info->val_len)) {
+    PBL_LOG_WRN("Unsupported or malformed weather entry, version %" PRIu8, entry->version);
     goto cleanup;
   }
 
@@ -102,9 +136,9 @@ cleanup:
   return true;
 }
 
-status_t weather_db_for_each(WeatherDBIteratorCallback callback, void *context) {
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+int weather_db_for_each(WeatherDBIteratorCallback callback, void *context) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return rv;
   }
 
@@ -113,7 +147,7 @@ status_t weather_db_for_each(WeatherDBIteratorCallback callback, void *context) 
   pbl_settings_each(&s_weather_db.settings_file, prv_weather_db_for_each_cb, &data);
 
   prv_close_file_and_unlock_mutex();
-  return S_SUCCESS;
+  return 0;
 }
 
 /////////////////////////
@@ -126,69 +160,68 @@ void weather_db_init(void) {
   pbl_mutex_init(&s_weather_db.mutex);
 }
 
-status_t weather_db_flush(void) {
+int weather_db_flush(void) {
   if (!weather_service_supported_by_phone()) {
-    // return E_RANGE, so the phone receives BLOB_DB_INVALID_DATABASE_ID and stops sending
+    // return -ENODEV, so the phone receives BLOB_DB_INVALID_DATABASE_ID and stops sending
     // unwelcome weather records
-    return E_RANGE;
+    return -ENODEV;
   }
   pbl_mutex_lock(&s_weather_db.mutex, PBL_FOREVER);
   pbl_fs_unlink(SETTINGS_FILE_NAME);
   pbl_mutex_unlock(&s_weather_db.mutex);
 
-  return S_SUCCESS;
+  return 0;
 }
 
-status_t weather_db_compact(void) {
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+int weather_db_compact(void) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return rv;
   }
-  rv = status_from_errno(pbl_settings_compact(&s_weather_db.settings_file));
+  rv = pbl_settings_compact(&s_weather_db.settings_file);
   prv_close_file_and_unlock_mutex();
   return rv;
 }
 
-status_t weather_db_insert(const uint8_t *key, int key_len, const uint8_t *val, int val_len) {
+int weather_db_insert(const uint8_t *key, int key_len, const uint8_t *val, int val_len) {
   if (!weather_service_supported_by_phone()) {
-    return E_RANGE;
+    return -ENODEV;
   }
   if (key_len != sizeof(WeatherDBKey) || val_len < (int)MIN_ENTRY_SIZE ||
       val_len > (int)MAX_ENTRY_SIZE) {
-    return E_INVALID_ARGUMENT;
+    return -EINVAL;
   }
 
   const WeatherDBEntry *entry = (WeatherDBEntry *)val;
   if (!weather_db_entry_is_supported(entry)) {
     PBL_LOG_WRN("Unsupported weather entry on insert: %" PRIu8, entry->version);
-    return E_INVALID_ARGUMENT;
+    return -EINVAL;
   }
   // The record must carry the fixed fields for ITS version+minor (per-MINOR, never
   // "the newest": demanding the current minor's size rejects every record from a
   // phone that has not shipped the latest block yet), and the trailing string block
   // must lie fully inside val_len.
   const uint8_t minor = (entry->version >= WEATHER_DB_CURRENT_VERSION) ? entry->minor_version : 0;
-  const size_t strings_offset = weather_db_entry_strings_offset(entry->version, minor);
-  if (!prv_strings_block_is_valid(val, (size_t)val_len, strings_offset)) {
+  if (!prv_record_is_valid(val, (size_t)val_len)) {
     PBL_LOG_WRN("Malformed v%" PRIu8 ".%" PRIu8 " weather record (len %d)", entry->version, minor,
                 val_len);
-    return E_INVALID_ARGUMENT;
+    return -EINVAL;
   }
 
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return rv;
   }
 
-  rv = status_from_errno(pbl_settings_set(&s_weather_db.settings_file, key, key_len, val, val_len));
+  rv = pbl_settings_set(&s_weather_db.settings_file, key, key_len, val, val_len);
 
   prv_close_file_and_unlock_mutex();
   return rv;
 }
 
 int weather_db_get_len(const uint8_t *key, int key_len) {
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return 0;
   }
 
@@ -200,46 +233,51 @@ int weather_db_get_len(const uint8_t *key, int key_len) {
   return entry_len;
 }
 
-status_t weather_db_read(const uint8_t *key, int key_len, uint8_t *val_out, int val_out_len) {
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+int weather_db_read(const uint8_t *key, int key_len, uint8_t *val_out, int val_out_len) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return rv;
   }
 
   PBL_ASSERTN(key_len == sizeof(WeatherDBKey));
 
-  rv = status_from_errno(
-      pbl_settings_get(&s_weather_db.settings_file, key, key_len, val_out, val_out_len));
-  if ((rv == S_SUCCESS) && !weather_db_entry_is_supported((WeatherDBEntry *)val_out)) {
+  // A record replaced by a longer one since the caller's get_len would be read cut short.
+  if (pbl_settings_get_len(&s_weather_db.settings_file, key, key_len) > (size_t)val_out_len) {
+    prv_close_file_and_unlock_mutex();
+    return -EINVAL;
+  }
+
+  rv = pbl_settings_get(&s_weather_db.settings_file, key, key_len, val_out, val_out_len);
+  if ((rv == 0) && !prv_record_is_valid(val_out, (size_t)val_out_len)) {
     // We might as well clear out the unparseable entry
-    PBL_LOG_WRN("Read an unsupported weather DB entry");
+    PBL_LOG_WRN("Read an unsupported or malformed weather DB entry");
     pbl_settings_delete(&s_weather_db.settings_file, key, key_len);
-    rv = E_DOES_NOT_EXIST;
+    rv = -ENOENT;
   }
 
   prv_close_file_and_unlock_mutex();
   return rv;
 }
 
-status_t weather_db_delete(const uint8_t *key, int key_len) {
+int weather_db_delete(const uint8_t *key, int key_len) {
   if (!weather_service_supported_by_phone()) {
-    return E_RANGE;
+    return -ENODEV;
   }
   if (key_len != sizeof(WeatherDBKey)) {
-    return E_INVALID_ARGUMENT;
+    return -EINVAL;
   }
 
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return rv;
   }
 
   if (!pbl_settings_exists(&s_weather_db.settings_file, key, key_len)) {
     prv_close_file_and_unlock_mutex();
-    return E_DOES_NOT_EXIST;
+    return -ENOENT;
   }
 
-  rv = status_from_errno(pbl_settings_delete(&s_weather_db.settings_file, key, key_len));
+  rv = pbl_settings_delete(&s_weather_db.settings_file, key, key_len);
 
   prv_close_file_and_unlock_mutex();
   return rv;
@@ -275,9 +313,9 @@ static bool prv_each_inspect_keys(struct pbl_settings_file *file, struct pbl_set
   return true;
 }
 
-status_t weather_db_get_num_keys(uint16_t *val_out) {
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+int weather_db_get_num_keys(uint16_t *val_out) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return rv;
   }
 
@@ -289,12 +327,12 @@ status_t weather_db_get_num_keys(uint16_t *val_out) {
   *val_out = key_helper.key_count;
 
   prv_close_file_and_unlock_mutex();
-  return S_SUCCESS;
+  return 0;
 }
 
-status_t weather_db_get_keys(WeatherDBKey *keys) {
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+int weather_db_get_keys(WeatherDBKey *keys) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return rv;
   }
 
@@ -305,18 +343,18 @@ status_t weather_db_get_keys(WeatherDBKey *keys) {
   pbl_settings_each(&s_weather_db.settings_file, prv_each_inspect_keys, &key_helper);
 
   prv_close_file_and_unlock_mutex();
-  return S_SUCCESS;
+  return 0;
 }
 
-status_t weather_db_insert_stale(const uint8_t *key, int key_len, const uint8_t *val, int val_len) {
+int weather_db_insert_stale(const uint8_t *key, int key_len, const uint8_t *val, int val_len) {
   // Quick and dirty insert which doesn't do any error checking. Used to insert stale entries
   // for testing
-  status_t rv = prv_lock_mutex_and_open_file();
-  if (rv != S_SUCCESS) {
+  int rv = prv_lock_mutex_and_open_file();
+  if (rv != 0) {
     return rv;
   }
 
-  rv = status_from_errno(pbl_settings_set(&s_weather_db.settings_file, key, key_len, val, val_len));
+  rv = pbl_settings_set(&s_weather_db.settings_file, key, key_len, val, val_len);
 
   prv_close_file_and_unlock_mutex();
   return rv;

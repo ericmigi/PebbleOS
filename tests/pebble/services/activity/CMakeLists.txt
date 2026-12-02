@@ -20,6 +20,7 @@ pbl_clar_test(test_activity
   DEFINES
     DUMA_DISABLED
     CAPABILITY_HAS_HEALTH_TRACKING=1
+    CONFIG_ALS_BITS=12
     CONFIG_HRM
     CONFIG_SERVICE_ACTIVITY_BATCH_SAMPLES=25
     CONFIG_SERVICE_LIGHT_DARK_THRESHOLD=0
@@ -54,6 +55,12 @@ pbl_clar_test(test_kraepelin_algorithm
     tests/pebble/services/activity/kraepelin_reference/ProjectK_worker.c
     tests/pebble/services/activity/kraepelin_reference/raw_stats.c
   LIBS libkraepelin
+  DEFINES DUMA_DISABLED
+  OVERRIDES dummy_board
+)
+
+pbl_clar_test(test_vanhees
+  LIBS libvanhees libkraepelin
   DEFINES DUMA_DISABLED
   OVERRIDES dummy_board
 )
@@ -102,5 +109,14 @@ pbl_clar_test(test_workout_service
 pbl_clar_test(test_activity_calculators
   SOURCES
     pebble/services/activity/activity_calculators.c
+  OVERRIDES dummy_board
+)
+
+pbl_clar_test(test_health_permission
+  SOURCES
+    pebble/services/activity/health_permission.c
+    pebble/services/blob_db/app_db.c
+    tests/fakes/fake_settings.c
+  DEFINES CONFIG_SERVICE_ACTIVITY
   OVERRIDES dummy_board
 )

@@ -16,33 +16,6 @@
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/blob_db/ios_notif_pref_db.h>
-#include <pbl/services/blob_db/pin_db.h>
-#include <pbl/services/blob_db/reminder_db.h>
-#include <pbl/services/bluetooth/bluetooth_persistent_storage.h>
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/imaging.h>
-#include <pbl/services/light.h>
-#include <pbl/services/notifications/alerts.h>
-#include <pbl/services/notifications/alerts_preferences.h>
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/notifications/alerts_private.h>
-#include <pbl/services/notifications/ancs/ancs_filtering.h>
-#include <pbl/services/notifications/do_not_disturb.h>
-#include <pbl/services/notifications/notification_image.h>
-#include <pbl/services/notifications/notification_storage.h>
-#include <pbl/services/notifications/notification_types.h>
-#include <pbl/services/notifications/notifications.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/actions_endpoint.h>
-#include <pbl/services/timeline/attribute.h>
-#include <pbl/services/timeline/notification_layout.h>
-#include <pbl/services/timeline/swap_layer.h>
-#include <pbl/services/timeline/timeline.h>
-#include <pbl/services/timeline/timeline_actions.h>
-#include <pbl/services/timeline/timeline_resources.h>
-#include <pbl/services/vibes/vibe_client.h>
-#include <pbl/services/vibes/vibe_score.h>
 #include <pbl/util/math.h>
 #include <pbl/util/misc.h>
 #include <pbl/util/testing.h>
@@ -64,6 +37,33 @@
 #include <apps/system/timeline/peek_layer.h>
 #include <kernel/event_loop.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <pebble/services/app_session.h>
+#include <pebble/services/blob_db/ios_notif_pref_db.h>
+#include <pebble/services/blob_db/pin_db.h>
+#include <pebble/services/blob_db/reminder_db.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/imaging.h>
+#include <pebble/services/light.h>
+#include <pebble/services/notifications/alerts.h>
+#include <pebble/services/notifications/alerts_preferences.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/notifications/alerts_private.h>
+#include <pebble/services/notifications/ancs/ancs_filtering.h>
+#include <pebble/services/notifications/do_not_disturb.h>
+#include <pebble/services/notifications/notification_image.h>
+#include <pebble/services/notifications/notification_storage.h>
+#include <pebble/services/notifications/notification_types.h>
+#include <pebble/services/notifications/notifications.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/actions_endpoint.h>
+#include <pebble/services/timeline/attribute.h>
+#include <pebble/services/timeline/notification_layout.h>
+#include <pebble/services/timeline/swap_layer.h>
+#include <pebble/services/timeline/timeline.h>
+#include <pebble/services/timeline/timeline_actions.h>
+#include <pebble/services/timeline/timeline_resources.h>
+#include <pebble/services/vibes/vibe_client.h>
+#include <pebble/services/vibes/vibe_score.h>
 #include <process_management/process_manager.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
@@ -532,7 +532,7 @@ PBL_T_STATIC LayoutLayer *prv_get_layout_handler(SwapLayer *swap_layer, int8_t r
   } else if (type == NotificationReminder) {
     // validate reminder
     int rv = reminder_db_read_item(item, id);
-    if (rv != S_SUCCESS) {
+    if (rv != 0) {
       PBL_LOG_ERR("Failed to read reminder");
       goto cleanup;
     }
@@ -543,7 +543,7 @@ PBL_T_STATIC LayoutLayer *prv_get_layout_handler(SwapLayer *swap_layer, int8_t r
       attribute_get_uint32(&item->attr_list, AttributeIdIconTiny, TIMELINE_RESOURCE_INVALID);
   TimelineItem pin;
   if (timeline_resources_is_system(icon) ||
-      pin_db_read_item_header(&pin, &item->header.parent_id) != S_SUCCESS) {
+      pin_db_read_item_header(&pin, &item->header.parent_id) != 0) {
     data->notification_app_id = (Uuid)UUID_INVALID;
   } else {
     data->notification_app_id = pin.header.parent_id;
@@ -623,7 +623,7 @@ static void prv_pop_notification_window_after_delay(NotificationWindowData *data
 
 static time_t prv_get_stale_time(TimelineItem *item) {
   // Reminders become stale 10 minutes after their start time, or when the event is over
-  return item->header.timestamp + MAX(10, item->header.duration) * PBL_SEC_PER_MIN;
+  return item->header.timestamp + PBL_MAX(10, item->header.duration) * PBL_SEC_PER_MIN;
 }
 
 static void prv_clear_if_stale_reminder(Uuid *id, NotificationType type, void *cb_data) {
@@ -634,13 +634,13 @@ static void prv_clear_if_stale_reminder(Uuid *id, NotificationType type, void *c
   }
 
   TimelineItem reminder;
-  if (S_SUCCESS != reminder_db_read_item(&reminder, id)) {
+  if (reminder_db_read_item(&reminder, id) != 0) {
     return;
   }
   timeline_item_free_allocated_buffer(&reminder);
 
   TimelineItem item;
-  if (S_SUCCESS != pin_db_get(&reminder.header.parent_id, &item)) {
+  if (pin_db_get(&reminder.header.parent_id, &item) != 0) {
     return;
   }
   timeline_item_free_allocated_buffer(&item);
@@ -648,7 +648,7 @@ static void prv_clear_if_stale_reminder(Uuid *id, NotificationType type, void *c
   // Use the latest stale time to auto-hide the reminder.
   const time_t reminder_stale_time = prv_get_stale_time(&reminder);
   const time_t event_stale_time = prv_get_stale_time(&item);
-  const time_t stale_time = MAX(reminder_stale_time, event_stale_time);
+  const time_t stale_time = PBL_MAX(reminder_stale_time, event_stale_time);
   const time_t now = pbl_realtime();
 
   if (stale_time <= now && window_data->is_modal) {
@@ -661,7 +661,8 @@ static void prv_clear_stale_reminders(void *data) {
 }
 
 static void prv_clear_stale_reminders_timer_cb(struct pbl_work *work) {
-  NotificationWindowData *data = container_of(work, NotificationWindowData, reminder_watchdog.work);
+  NotificationWindowData *data =
+      PBL_CONTAINER_OF(work, NotificationWindowData, reminder_watchdog.work);
   // This functionality only exists for popups (modal windows) which currently all
   // run on Kernel Main
   launcher_task_add_callback(prv_clear_stale_reminders, data);
@@ -741,8 +742,8 @@ static void prv_snooze_reminder_cb(ActionMenu *action_menu, const ActionMenuItem
   TimelineItem *item = prv_get_current_notification(window_data);
 
   // Snooze reminder.
-  // It's highly unlikely we'll get E_INVALID_OPERATION based on the snooze logic parameters.
-  if (reminders_snooze((Reminder *)item) == S_SUCCESS) {
+  // It's highly unlikely we'll get -ENOTSUP based on the snooze logic parameters.
+  if (reminders_snooze((Reminder *)item) == 0) {
     prv_push_snooze_dialog();
   }
 
@@ -863,7 +864,7 @@ static void prv_mute_notification_today(ActionMenu *action_menu,
 
 static bool prv_has_mute_action(TimelineItem *item) {
   struct pbl_pp_capabilities capabilities;
-  bt_persistent_storage_get_cached_system_capabilities(&capabilities);
+  app_session_get_system_capabilities(&capabilities);
 
   return timeline_item_is_ancs_notif(item) && capabilities.notification_filtering_support;
 }
@@ -1189,8 +1190,12 @@ static void prv_maybe_request_notification_image(LayoutLayer *layout, TimelineIt
   GSize size;
   uint8_t token;
   if (!notification_layout_get_image_size(layout, &size) ||
-      !imaging_is_type_supported(ImagingImageTypeNotification) ||
-      !notification_image_claim(&item->header.id, &token)) {
+      !imaging_is_type_supported(ImagingImageTypeNotification)) {
+    return;
+  }
+  if (!notification_image_claim(&item->header.id, &token)) {
+    // An image kept from the last time it was shown may be back
+    layer_mark_dirty(&layout->layer);
     return;
   }
   imaging_request_notification_image(token, ImagingFormat4BitPalette, size.w, size.h,
@@ -1257,7 +1262,7 @@ static void prv_set_dnd_icon_visible(bool is_visible) {
   const uint16_t icon_layer_x_offset = PBL_IF_ROUND_ELSE(new_icon_layer_x_offset, 6);
   const GRect status_frame = data->status_layer.layer.frame;
   const int16_t icon_layer_y_offset =
-      status_frame.origin.y + MAX((status_frame.size.h - icon_rect.size.h) / 2, 0);
+      status_frame.origin.y + PBL_MAX((status_frame.size.h - icon_rect.size.h) / 2, 0);
   const GRect dnd_frame = (GRect){
     .origin = GPoint(icon_layer_x_offset, icon_layer_y_offset),
     .size = icon_rect.size,

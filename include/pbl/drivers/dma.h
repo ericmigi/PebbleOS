@@ -21,7 +21,7 @@
  *
  * @code{.c}
  * static const struct pbl_dma_chan s_rx =
- *     PBL_DMA_CHAN(&dt_dmac1, 5, SF32LB52_DMA_REQ_I2C2, SF32LB52_DMA_PL_HIGH);
+ *     PBL_DMA_CHAN(&dt_dmac1, 5, SF32LB52_DMA_REQ_I2C2, SF32LB_DMA_PL_HIGH);
  *
  * const struct pbl_dma_slave_config cfg = {
  *   .src_addr = fifo_addr,
@@ -66,6 +66,37 @@ enum pbl_dma_slave_buswidth {
   /** 4 bytes. */
   PBL_DMA_SLAVE_BUSWIDTH_4_BYTES = 4,
 };
+
+/**
+ * @brief Memory a bus master reaches at another address than the CPU, from the dma-ranges of its
+ * bus.
+ */
+struct pbl_dma_window {
+  /** Start, as the CPU sees it. */
+  uintptr_t cpu;
+  /** Start, as the bus master sees it. */
+  uintptr_t dma;
+  /** Size, 0 for none. */
+  size_t size;
+};
+
+/** @brief Initializer of a struct pbl_dma_window. */
+#define PBL_DMA_WINDOW(_cpu, _dma, _size) {.cpu = (_cpu), .dma = (_dma), .size = (_size)}
+
+/**
+ * @brief Address a bus master uses for a CPU address.
+ *
+ * @param window Window of the bus master.
+ * @param addr Address, as the CPU sees it.
+ * @return The address in the window, or @p addr outside it.
+ */
+static inline uintptr_t pbl_dma_window_addr(const struct pbl_dma_window *window, uintptr_t addr) {
+  if (addr - window->cpu < window->size) {
+    return addr - window->cpu + window->dma;
+  }
+
+  return addr;
+}
 
 /** @brief Peripheral side of a channel. */
 struct pbl_dma_slave_config {
@@ -170,14 +201,15 @@ struct pbl_dma_controller {
  * PBL_DMA_CONTROLLER_STATE_DEFINE().
  * @param _name Name.
  * @param _init Device init function, or NULL.
+ * @param _parent Parent device, or NULL.
  * @param _ops Driver operations.
  */
-#define PBL_DMA_CONTROLLER_INIT(sym, _name, _init, _ops)                               \
-  {                                                                                    \
-    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, _init, nullptr, nullptr, &pbl_dma_class), \
-    .ops = (_ops),                                                                     \
-    .chans = sym##_dma_chans,                                                          \
-    .num_channels = sizeof(sym##_dma_chans) / sizeof(sym##_dma_chans[0]),              \
+#define PBL_DMA_CONTROLLER_INIT(sym, _name, _init, _parent, _ops)             \
+  {                                                                           \
+    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, _init, _parent, &pbl_dma_class), \
+    .ops = (_ops),                                                            \
+    .chans = sym##_dma_chans,                                                 \
+    .num_channels = sizeof(sym##_dma_chans) / sizeof(sym##_dma_chans[0]),     \
   }
 
 /**

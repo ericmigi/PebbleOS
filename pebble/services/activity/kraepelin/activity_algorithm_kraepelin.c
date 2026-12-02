@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
 #include <stddef.h>
 
 #include <pbl/fs/fs.h>
@@ -11,15 +12,6 @@
 #include <pbl/kernel/work.h>
 #include <pbl/kraepelin/kraepelin.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/activity/activity_algorithm.h>
-#include <pbl/services/activity/activity_private.h>
-#include <pbl/services/activity/kraepelin/activity_algorithm_kraepelin.h>
-#include <pbl/services/battery/battery_state.h>
-#include <pbl/services/data_logging/data_logging_service.h>
-#include <pbl/services/hrm/hrm_manager_private.h>
-#include <pbl/services/light.h>
-#include <pbl/services/light_level.h>
-#include <pbl/services/time.h>
 #include <pbl/settings/settings.h>
 #include <pbl/task_wdt/task_wdt.h>
 #include <pbl/util/base64.h>
@@ -27,10 +19,19 @@
 #include <pbl/util/shared_cbuf.h>
 #include <pbl/util/units.h>
 #include <pbl/util/uuid.h>
+#include <pbl/vanhees/vanhees.h>
 
 #include <applib/accel_service.h>
 #include <applib/data_logging.h>
-#include <system/status_errno.h>
+#include <pebble/services/activity/activity_algorithm.h>
+#include <pebble/services/activity/activity_private.h>
+#include <pebble/services/activity/kraepelin/activity_algorithm_kraepelin.h>
+#include <pebble/services/battery/battery_state.h>
+#include <pebble/services/data_logging/data_logging_service.h>
+#include <pebble/services/hrm/hrm_manager_private.h>
+#include <pebble/services/light.h>
+#include <pebble/services/light_level.h>
+#include <pebble/services/time.h>
 
 PBL_LOG_MODULE_DECLARE(service_activity, CONFIG_SERVICE_ACTIVITY_LOG_LEVEL);
 
@@ -41,8 +42,8 @@ PBL_LOG_MODULE_DECLARE(service_activity, CONFIG_SERVICE_ACTIVITY_LOG_LEVEL);
 
 // How many records we need to store in our circular buffer
 // +1 for mgmt overhead
-#define ALG_MINUTE_CBUF_NUM_RECORDS                               \
-  (MAX(ALG_MINUTES_PER_DLS_RECORD, ALG_MINUTES_PER_FILE_RECORD) + \
+#define ALG_MINUTE_CBUF_NUM_RECORDS                                   \
+  (PBL_MAX(ALG_MINUTES_PER_DLS_RECORD, ALG_MINUTES_PER_FILE_RECORD) + \
    PBL_KRAEPELIN_MAX_UNCERTAIN_SLEEP_M + 1)
 
 #ifdef CONFIG_HRM
@@ -61,6 +62,7 @@ typedef struct {
   struct pbl_mutex mutex;
 
   struct pbl_kraepelin *k_state; // Pointer to Kraepelin state variables
+  struct pbl_vanhees *vh_state;  // Pointer to van Hees state variables
 
 #ifdef CONFIG_HRM
   // HR subscriptions held by the walk and run in progress
@@ -253,9 +255,9 @@ static void prv_create_activity_session_cb(void *context, enum pbl_kraepelin_act
     .ongoing = ongoing,
     .step_data = {
       .steps = steps,
-      .active_kcalories = ROUND(active_calories, ACTIVITY_CALORIES_PER_KCAL),
-      .resting_kcalories = ROUND(resting_calories, ACTIVITY_CALORIES_PER_KCAL),
-      .distance_meters = ROUND(distance_mm, PBL_MM_PER_M),
+      .active_kcalories = PBL_DIV_ROUND_CLOSEST(active_calories, ACTIVITY_CALORIES_PER_KCAL),
+      .resting_kcalories = PBL_DIV_ROUND_CLOSEST(resting_calories, ACTIVITY_CALORIES_PER_KCAL),
+      .distance_meters = PBL_DIV_ROUND_CLOSEST(distance_mm, PBL_MM_PER_M),
     },
   };
   if (delete) {
@@ -444,7 +446,7 @@ static struct pbl_settings_file *prv_validate_and_trim_minute_file(struct pbl_se
   time_t utc = pbl_realtime();
   uint32_t newest_valid_key = prv_minute_file_get_settings_key(utc) + 1;
   int32_t oldest_valid_key = (int32_t)newest_valid_key - max_records;
-  oldest_valid_key = MAX(0, oldest_valid_key);
+  oldest_valid_key = PBL_MAX(0, oldest_valid_key);
   AlgMinuteFileRewriteContext context = (AlgMinuteFileRewriteContext){
     .oldest_valid_key = oldest_valid_key,
     .newest_valid_key = newest_valid_key,
@@ -453,12 +455,11 @@ static struct pbl_settings_file *prv_validate_and_trim_minute_file(struct pbl_se
 
   // Rewrite the settings file, keeping only the keys we need
   PBL_LOG_DBG("Compacting minute file down to %" PRIu16 " records", max_records);
-  status_t status =
-      status_from_errno(pbl_settings_rewrite_filtered(file, prv_minute_file_rewrite_cb, &context));
+  int status = pbl_settings_rewrite_filtered(file, prv_minute_file_rewrite_cb, &context);
 
   // Error re-writing?
-  if (status != S_SUCCESS) {
-    PBL_LOG_ERR("Encountered error %" PRIi32 " rewriting settings file", (int32_t)status);
+  if (status < 0) {
+    PBL_LOG_ERR("Encountered error %d rewriting settings file", status);
     nuke_file = true;
   } else {
     s_alg_state->num_minute_records = context.num_keys_kept;
@@ -528,9 +529,8 @@ static bool prv_write_minute_file_record(AlgMinuteFileRecord *file_record) {
   }
 
   uint32_t key = prv_minute_file_get_settings_key(file_record->hdr.time_utc);
-  status_t status = status_from_errno(
-      pbl_settings_set(minute_file, &key, sizeof(key), file_record, sizeof(*file_record)));
-  if (status == E_OUT_OF_STORAGE) {
+  int status = pbl_settings_set(minute_file, &key, sizeof(key), file_record, sizeof(*file_record));
+  if (status == -ENOSPC) {
     uint16_t max_records = s_alg_state->num_minute_records / 2;
     PBL_LOG_INFO("Compacting minute file from %" PRIu16 " records to %" PRIu16 "",
                  s_alg_state->num_minute_records, max_records);
@@ -539,13 +539,12 @@ static bool prv_write_minute_file_record(AlgMinuteFileRecord *file_record) {
       goto exit;
     }
 
-    status = status_from_errno(
-        pbl_settings_set(minute_file, &key, sizeof(key), file_record, sizeof(*file_record)));
+    status = pbl_settings_set(minute_file, &key, sizeof(key), file_record, sizeof(*file_record));
   }
 
   // Was there an error writing the value out?
-  if (status != S_SUCCESS) {
-    PBL_LOG_ERR("Error %" PRIi32 " writing out minute data to minute file", (int32_t)status);
+  if (status < 0) {
+    PBL_LOG_ERR("Error %d writing out minute data to minute file", status);
   } else {
     s_alg_state->num_minute_records++;
     success = true;
@@ -601,7 +600,7 @@ static void PBL_NOINLINE prv_set_dls_minute_record_entry(AlgMinuteDLSRecord *dls
     PBL_LOG_DBG("Subtracting %" PRIu8 " steps that occurred during sleep",
                 dls_record->samples[sample_idx].base.steps);
     s_alg_state->steps -= dls_record->samples[sample_idx].base.steps;
-    s_alg_state->steps = MAX(0, s_alg_state->steps);
+    s_alg_state->steps = PBL_MAX(0, s_alg_state->steps);
     dls_record->samples[sample_idx].base.steps = 0;
     dls_record->samples[sample_idx].base.active = false;
     dls_record->samples[sample_idx].active_calories = 0;
@@ -631,7 +630,7 @@ static bool PBL_NOINLINE prv_prepare_minute_data(uint16_t uncertain_m, time_t sl
       (pbl_shared_cbuf_get_read_space_remaining(&s_alg_state->minute_data_cbuf, cbuf_client) /
        sizeof(AlgMinuteRecord)) -
       uncertain_m;
-  int minutes_this_record = MIN(certain_m, minutes_per_record);
+  int minutes_this_record = PBL_MIN(certain_m, minutes_per_record);
   if (minutes_this_record == 0) {
     // nothing to send, even if we really wanted to
     return false;
@@ -654,7 +653,7 @@ static bool PBL_NOINLINE prv_prepare_minute_data(uint16_t uncertain_m, time_t sl
     // <= end_value, so we need to subtract one minute from the end to see if the start of this
     // test minute is entirely within the sleep range.
     bool was_sleeping =
-        WITHIN(cbuf_record->utc_sec, sleep_start_utc, sleep_end_utc - PBL_SEC_PER_MIN);
+        PBL_IN_RANGE(cbuf_record->utc_sec, sleep_start_utc, sleep_end_utc - PBL_SEC_PER_MIN);
 
     // Handle writing the record out to PFS
     if (file_record) {
@@ -830,8 +829,8 @@ void activity_algorithm_post_process_sleep_sessions(uint16_t num_input_sessions,
     }
 
     if ((session->length_min > ALG_MAX_NAP_MINUTES) ||
-        !WITHIN(start_minute, ALG_PRIMARY_MORNING_MINUTE, ALG_PRIMARY_EVENING_MINUTE) ||
-        !WITHIN(end_minute, ALG_PRIMARY_MORNING_MINUTE, ALG_PRIMARY_EVENING_MINUTE)) {
+        !PBL_IN_RANGE(start_minute, ALG_PRIMARY_MORNING_MINUTE, ALG_PRIMARY_EVENING_MINUTE) ||
+        !PBL_IN_RANGE(end_minute, ALG_PRIMARY_MORNING_MINUTE, ALG_PRIMARY_EVENING_MINUTE)) {
       // If too long, or not within the primary sleep range, can't be a nap
       PBL_LOG_DBG("Not within nap time bounds or duration");
       continue;
@@ -872,18 +871,21 @@ bool activity_algorithm_init(AccelSamplingRate *sampling_rate) {
   // Allocate kraepelin state and our globals
   PBL_ASSERTN(s_alg_state == 0);
   struct pbl_kraepelin *k_state = pbl_zalloc(pbl_kraepelin_state_size());
-  if (k_state) {
+  struct pbl_vanhees *vh_state = pbl_zalloc(pbl_vanhees_state_size());
+  if (k_state && vh_state) {
     s_alg_state = pbl_zalloc(sizeof(AlgState));
   }
   if (!s_alg_state) {
     PBL_LOG_ERR("Not enough memory");
     pbl_free(k_state);
+    pbl_free(vh_state);
     return false;
   }
 
   // Init globals
   *s_alg_state = (AlgState){
     .k_state = k_state,
+    .vh_state = vh_state,
   };
   pbl_mutex_init(&s_alg_state->mutex);
   pbl_shared_cbuf_init(&s_alg_state->minute_data_cbuf, (uint8_t *)s_alg_state->minute_data_storage,
@@ -900,6 +902,7 @@ bool activity_algorithm_init(AccelSamplingRate *sampling_rate) {
     .not_worn_max_low_vmc_run_m = CONFIG_SERVICE_ACTIVITY_NOT_WORN_MAX_LOW_VMC_RUN_M,
   };
   pbl_kraepelin_init(k_state, &params, nullptr);
+  pbl_vanhees_init(vh_state);
 
   // Count # of records in minute file
   uint32_t num_records;
@@ -953,6 +956,7 @@ bool activity_algorithm_deinit(void) {
   }
 #endif
   pbl_free(s_alg_state->k_state);
+  pbl_free(s_alg_state->vh_state);
 
   pbl_free(s_alg_state);
   s_alg_state = nullptr;
@@ -976,6 +980,15 @@ void activity_algorithm_handle_accel(AccelRawData *data, uint32_t num_samples,
   static_assert(offsetof(AccelRawData, x) == offsetof(struct pbl_kraepelin_sample, x));
   static_assert(offsetof(AccelRawData, y) == offsetof(struct pbl_kraepelin_sample, y));
   static_assert(offsetof(AccelRawData, z) == offsetof(struct pbl_kraepelin_sample, z));
+  static_assert(sizeof(AccelRawData) == sizeof(struct pbl_vanhees_sample));
+  static_assert(offsetof(AccelRawData, x) == offsetof(struct pbl_vanhees_sample, x));
+  static_assert(offsetof(AccelRawData, y) == offsetof(struct pbl_vanhees_sample, y));
+  static_assert(offsetof(AccelRawData, z) == offsetof(struct pbl_vanhees_sample, z));
+  static_assert(PBL_VANHEES_SAMPLE_HZ == PBL_KRAEPELIN_SAMPLE_HZ);
+
+  // Runs whichever sleep algorithm is selected, so that it is ready when the user switches
+  pbl_vanhees_analyze_samples(s_alg_state->vh_state, (const struct pbl_vanhees_sample *)data,
+                              num_samples);
 
   uint32_t consumed_samples;
   uint16_t new_steps =
@@ -1004,14 +1017,15 @@ static uint32_t PBL_NOINLINE prv_fill_minute_record(time_t utc_sec, AlgMinuteDLS
   m_rec->base.vmc = vmc;
   m_rec->base.orientation = orientation;
 
-  m_rec->base.steps = MIN(s_alg_state->minute_steps, UINT8_MAX);
+  m_rec->base.steps = PBL_MIN(s_alg_state->minute_steps, UINT8_MAX);
 
   // Scale the reading into the 8-bit light field; saturate rather than wrap so a
   // sensor whose range exceeds the field doesn't alias bright light down to
   // "dark". The light service value is screen-compensated and in lux, matching
   // the domain light_level_to_enum() expects when reading back.
   const uint32_t light_level = light_get_ambient_lux();
-  m_rec->base.light = MIN(ROUND(light_level, ALG_RAW_LIGHT_SENSOR_DIVIDE_BY), UINT8_MAX);
+  m_rec->base.light =
+      PBL_MIN(PBL_DIV_ROUND_CLOSEST(light_level, ALG_RAW_LIGHT_SENSOR_DIVIDE_BY), UINT8_MAX);
 
   // Are we connected to a charger?
   const BatteryChargeState charge_state = battery_get_charge_state();
@@ -1030,7 +1044,7 @@ static uint32_t PBL_NOINLINE prv_fill_minute_record(time_t utc_sec, AlgMinuteDLS
   const uint32_t distance_mm = activity_metrics_prv_get_distance_mm();
   const uint32_t minute_distance_mm = distance_mm - s_alg_state->prev_distance_mm;
   const int k_mm_per_cm = 10;
-  m_rec->distance_cm = ROUND(minute_distance_mm, k_mm_per_cm);
+  m_rec->distance_cm = PBL_DIV_ROUND_CLOSEST(minute_distance_mm, k_mm_per_cm);
 
   // Fill in heart rate, heart rate sample weight, then reset it
   int32_t median, heart_rate_total_weight_x100;
@@ -1077,6 +1091,17 @@ static void prv_activity_update_states(time_t utc_sec, AlgMinuteRecord *record_o
               "light: %" PRIu8 ", plugged_in: %d, hrm_offwrist: %d",
               m_rec->base.steps, m_rec->base.orientation, m_rec->base.vmc, m_rec->base.light,
               (int)m_rec->base.plugged_in, (int)hrm_offwrist);
+
+  // The van Hees verdict is for the minute Kraepelin is about to score for sleep
+  static_assert(PBL_VANHEES_LAG_M == PBL_KRAEPELIN_SLEEP_SCORE_LAG_M);
+  if (!shutting_down) {
+    bool inactive;
+    const bool valid = pbl_vanhees_minute_update(s_alg_state->vh_state, &inactive);
+    PBL_LOG_DBG("van Hees: valid: %d, inactive: %d", (int)valid, (int)inactive);
+    if (activity_prefs_get_sleep_algorithm() == ActivitySleepAlgorithm_VanHees) {
+      pbl_kraepelin_set_sleep_minute(s_alg_state->k_state, inactive);
+    }
+  }
 
   // Pass the minute data onto the activity detection logic
   pbl_kraepelin_activities_update(s_alg_state->k_state, utc_sec, m_rec->base.steps, m_rec->base.vmc,
@@ -1332,7 +1357,7 @@ static bool prv_read_minutes(AlgReadMinutesContext *context, time_t oldest_reque
   const time_t utc_now = pbl_realtime();
   const time_t oldest_possible =
       utc_now - ALG_MINUTE_FILE_MAX_ENTRIES * ALG_MINUTES_PER_FILE_RECORD * PBL_SEC_PER_MIN;
-  oldest_requested_utc = MAX(oldest_possible, oldest_requested_utc);
+  oldest_requested_utc = PBL_MAX(oldest_possible, oldest_requested_utc);
 
   context->oldest_key = prv_minute_file_get_settings_key(oldest_requested_utc) - 1;
   context->newest_key = prv_minute_file_get_settings_key(utc_now) + 1;

@@ -6,7 +6,6 @@
 #include <stdio.h>
 
 #include <pbl/drivers/hrm.h>
-#include <pbl/services/hrm/hrm_manager.h>
 #include <pbl/util/units.h>
 
 #include <applib/app.h>
@@ -15,6 +14,7 @@
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/text_layer.h>
 #include <applib/ui/window.h>
+#include <pebble/services/hrm/hrm_manager.h>
 #include <process_management/pebble_process_md.h>
 #include <process_state/app_state/app_state.h>
 
@@ -71,7 +71,7 @@ static void prv_handle_init(void) {
   text_layer_set_text(title, "HRM TEST");
   layer_add_child(&window->layer, &title->layer);
 
-  sniprintf(data->status_string, STATUS_STRING_LEN, "Starting...");
+  snprintf(data->status_string, STATUS_STRING_LEN, "Starting...");
 
   snprintf(data->bpm_string, BPM_STRING_LEN, "HR:--");
   snprintf(data->spo2_string, SPO2_STRING_LEN, "SpO2:--");

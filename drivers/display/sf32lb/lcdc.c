@@ -9,34 +9,27 @@
 #include <pbl/kernel/cache.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/kernel/delay.h>
+#include <pbl/kernel/idle.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
 #include <pbl/logging/logging.h>
-#include <pbl/soc/sf32lb/sleep.h>
+#include <pbl/soc/sf32lb/idle.h>
 #include <pbl/util/bits.h>
+#include <pbl/util/math.h>
 #include <pbl/util/misc.h>
 
 #include <hardware/sf32lb52_lcdc.h>
 
-PBL_LOG_MODULE_DEFINE(driver_display_sf32lb_lcdc, CONFIG_DRIVER_DISPLAY_LOG_LEVEL);
+PBL_LOG_MODULE_DECLARE(driver_display, CONFIG_DRIVER_DISPLAY_LOG_LEVEL);
 
 #define LCDC_BUSY_TIMEOUT_US 100000U
-
-// Gate clock for lines after the updated ones, normal again this many lines before the end
-#define LCDC_FAST_VCK_US     2U
-#define LCDC_FAST_VCK_MARGIN 32U
 
 // XRST to the first VST, and the start of the transfer once enabled
 #define LCDC_XRST_DELAY_US  35U
 #define LCDC_START_DELAY_US 1U
 
-// Flash addresses on the code bus, seen by the controller on the system bus
-#define LCDC_MPI_CBUS_START  0x10000000U
-#define LCDC_MPI_CBUS_END    0x20000000U
-#define LCDC_MPI_SBUS_OFFSET 0x50000000U
-
 static const struct pbl_display_sf32lb_lcdc *prv_lcdc(const struct pbl_display *disp) {
-  return container_of(disp, const struct pbl_display_sf32lb_lcdc, disp);
+  return PBL_CONTAINER_OF(disp, const struct pbl_display_sf32lb_lcdc, disp);
 }
 
 static uint32_t prv_read(const struct pbl_display_sf32lb_lcdc *lcdc, uint32_t offset) {
@@ -73,7 +66,7 @@ static int prv_hw_init(const struct pbl_display_sf32lb_lcdc *lcdc) {
     return ret;
   }
 
-  hck = (((uint32_t)(rate_mhz / 1000U) + timing->clock_hz - 1U) / timing->clock_hz) / 2U;
+  hck = PBL_DIV_ROUND_UP((uint32_t)(rate_mhz / 1000U), timing->clock_hz) / 2U;
   vck = hck * max_col;
 
   if (hck == 0U || vck > PBL_FIELD_GET(LCDC_JDI_PAR_CONF5_VCK_WIDTH_MASK, UINT32_MAX)) {
@@ -91,8 +84,6 @@ static int prv_hw_init(const struct pbl_display_sf32lb_lcdc *lcdc) {
   }
 
   lcdc->state->max_line = max_line;
-  lcdc->state->vck = vck;
-  lcdc->state->fast_vck = (uint32_t)(rate_mhz / 1000000000U) * LCDC_FAST_VCK_US;
 
   prv_modify(lcdc, SF32LB52_LCDC_SETTING_OFFSET, 0U, LCDC_SETTING_AUTO_GATE_EN);
 
@@ -189,7 +180,7 @@ static PBL_ALWAYS_INLINE void prv_row_convert_mirror(uint32_t *row, uint32_t wor
 static void prv_rows_convert(const struct pbl_display_sf32lb_lcdc *lcdc,
                              uint32_t (*conv)(uint32_t)) {
   struct pbl_display_sf32lb_lcdc_state *state = lcdc->state;
-  uint32_t words = lcdc->disp.width / 4U;
+  uint32_t words = lcdc->disp.props.width / 4U;
 
   for (uint16_t y = state->y0; y <= state->y1; y++) {
     uint32_t *row = (uint32_t *)&state->fb[y * state->pitch];
@@ -202,100 +193,17 @@ static void prv_rows_convert(const struct pbl_display_sf32lb_lcdc *lcdc,
   }
 }
 
-static uint32_t prv_bus_addr(const uint8_t *p) {
-  uint32_t addr = (uint32_t)(uintptr_t)p;
-
-  if (addr >= LCDC_MPI_CBUS_START && addr < LCDC_MPI_CBUS_END) {
-    addr += LCDC_MPI_SBUS_OFFSET;
-  }
-
-  return addr;
-}
-
-enum lcdc_line_action {
-  LCDC_LINE_HALF,
-  LCDC_LINE_FAST_VCK,
-  LCDC_LINE_NORMAL_VCK,
-  LCDC_LINE_END,
-};
-
-// The gate clock edge sits halfway through the line
-static void prv_set_vck(const struct pbl_display_sf32lb_lcdc *lcdc, uint32_t vck) {
-  prv_modify(lcdc, SF32LB52_LCDC_JDI_PAR_CONF6_OFFSET, LCDC_JDI_PAR_CONF6_VCK_DLY_MASK,
-             PBL_FIELD_PREP(LCDC_JDI_PAR_CONF6_VCK_DLY_MASK, vck / 2U));
-  prv_modify(lcdc, SF32LB52_LCDC_JDI_PAR_CONF5_OFFSET, LCDC_JDI_PAR_CONF5_VCK_WIDTH_MASK,
-             PBL_FIELD_PREP(LCDC_JDI_PAR_CONF5_VCK_WIDTH_MASK, vck));
-}
-
-static void prv_add_line_event(struct pbl_display_sf32lb_lcdc_state *state, uint16_t line,
-                               enum lcdc_line_action action) {
-  uint8_t i = state->num_events++;
-
-  while (i > 0U && state->events[i - 1U].line > line) {
-    state->events[i] = state->events[i - 1U];
-    i--;
-  }
-  state->events[i] = (struct pbl_display_sf32lb_lcdc_line_event){
-    .line = line,
-    .action = action,
-  };
-}
-
-// Lines after the updated ones are shifted through with a fast gate clock
-static void prv_plan_line_events(struct pbl_display_sf32lb_lcdc_state *state, uint32_t end_line) {
-  uint32_t last_line = state->max_line - 1U;
-
-  state->num_events = 0U;
-  state->next_event = 0U;
-
-  prv_add_line_event(state, state->max_line / 2U - 1U, LCDC_LINE_HALF);
-  if (end_line + 2U + 2U * LCDC_FAST_VCK_MARGIN < last_line) {
-    prv_add_line_event(state, end_line + 2U, LCDC_LINE_FAST_VCK);
-    prv_add_line_event(state, last_line - LCDC_FAST_VCK_MARGIN, LCDC_LINE_NORMAL_VCK);
-  }
-  prv_add_line_event(state, last_line, LCDC_LINE_END);
-}
-
-// Runs the interrupting event, and those the fast clock already went past
-static void prv_run_line_events(const struct pbl_display_sf32lb_lcdc *lcdc) {
-  struct pbl_display_sf32lb_lcdc_state *state = lcdc->state;
-  bool due = true;
-
-  while (state->events[state->next_event].action != LCDC_LINE_END) {
-    const struct pbl_display_sf32lb_lcdc_line_event *ev = &state->events[state->next_event];
-
-    if (!due) {
-      uint32_t vpos = PBL_FIELD_GET(LCDC_JDI_PAR_STAT_VPOS_MASK,
-                                    prv_read(lcdc, SF32LB52_LCDC_JDI_PAR_STAT_OFFSET));
-      if (vpos + 1U < ev->line) {
-        break;
-      }
-    }
-    due = false;
-    state->next_event++;
-
-    if (ev->action == LCDC_LINE_HALF) {
-      // Send the frame only once
-      prv_modify(lcdc, SF32LB52_LCDC_JDI_PAR_CTRL_OFFSET, LCDC_JDI_PAR_CTRL_ENABLE, 0U);
-    } else if (ev->action == LCDC_LINE_FAST_VCK) {
-      prv_set_vck(lcdc, state->fast_vck);
-    } else {
-      prv_set_vck(lcdc, state->vck);
-    }
-  }
-
-  prv_modify(
-      lcdc, SF32LB52_LCDC_JDI_PAR_CTRL_OFFSET, LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK,
-      PBL_FIELD_PREP(LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK, state->events[state->next_event].line));
+static uint32_t prv_bus_addr(const struct pbl_display_sf32lb_lcdc *lcdc, const uint8_t *p) {
+  return (uint32_t)pbl_dma_window_addr(&lcdc->window, (uintptr_t)p);
 }
 
 static int prv_update_start(const struct pbl_display_sf32lb_lcdc *lcdc) {
   struct pbl_display_sf32lb_lcdc_state *state = lcdc->state;
   const struct pbl_panel_timing *timing = lcdc->panel->timing;
-  uint16_t width = lcdc->disp.width;
-  uint16_t height = lcdc->disp.height;
+  uint16_t width = lcdc->disp.props.width;
+  uint16_t height = lcdc->disp.props.height;
   uint8_t *first = &state->fb[state->y0 * state->pitch];
-  uint32_t src = prv_bus_addr(first);
+  uint32_t src = prv_bus_addr(lcdc, first);
   uint32_t layer;
   int ret;
 
@@ -364,10 +272,9 @@ static int prv_update_start(const struct pbl_display_sf32lb_lcdc *lcdc) {
             PBL_FIELD_PREP(LCDC_JDI_PAR_CONF10_HC_ST_LINE_MASK, start_line) |
                 PBL_FIELD_PREP(LCDC_JDI_PAR_CONF10_HC_END_LINE_MASK, end_line + 2U));
 
-  prv_plan_line_events(state, end_line);
-  prv_set_vck(lcdc, state->vck);
+  // First interrupt halfway through the frame
   prv_modify(lcdc, SF32LB52_LCDC_JDI_PAR_CTRL_OFFSET, LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK,
-             PBL_FIELD_PREP(LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK, state->events[0].line));
+             PBL_FIELD_PREP(LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK, state->max_line / 2U - 1U));
   prv_modify(lcdc, SF32LB52_LCDC_SETTING_OFFSET, 0U,
              LCDC_SETTING_JDI_PARL_INTR_MASK | LCDC_SETTING_EOF_MASK);
 
@@ -381,7 +288,7 @@ static int prv_update_start(const struct pbl_display_sf32lb_lcdc *lcdc) {
 
 static void prv_update_end(const struct pbl_display_sf32lb_lcdc *lcdc, int status) {
   prv_rows_convert(lcdc, prv_to_222);
-  soc_sf32lb_sleep_release(SOC_SF32LB_DEEPWFI);
+  pbl_idle_state_release(SOC_SF32LB_IDLE_DEEPWFI);
   pbl_display_complete(&lcdc->disp, status);
 }
 
@@ -392,12 +299,15 @@ static bool prv_handle_irq(const struct pbl_display_sf32lb_lcdc *lcdc, uint32_t 
   }
 
   if ((irq & LCDC_IRQ_JDI_PARL_INTR_RAW_STAT) != 0U) {
-    struct pbl_display_sf32lb_lcdc_state *state = lcdc->state;
-    uint32_t int_line = PBL_FIELD_GET(LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK,
-                                      prv_read(lcdc, SF32LB52_LCDC_JDI_PAR_CTRL_OFFSET));
+    uint32_t ctrl = prv_read(lcdc, SF32LB52_LCDC_JDI_PAR_CTRL_OFFSET);
+    uint32_t max_line = PBL_FIELD_GET(LCDC_JDI_PAR_CONF1_MAX_LINE_MASK,
+                                      prv_read(lcdc, SF32LB52_LCDC_JDI_PAR_CONF1_OFFSET));
 
-    if (int_line != state->max_line - 1U) {
-      prv_run_line_events(lcdc);
+    if (PBL_FIELD_GET(LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK, ctrl) != max_line) {
+      // Halfway: interrupt again at the end, and send the frame only once
+      ctrl &= ~(LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK | LCDC_JDI_PAR_CTRL_ENABLE);
+      ctrl |= PBL_FIELD_PREP(LCDC_JDI_PAR_CTRL_INT_LINE_NUM_MASK, max_line);
+      prv_write(lcdc, SF32LB52_LCDC_JDI_PAR_CTRL_OFFSET, ctrl);
       return false;
     }
 
@@ -432,14 +342,9 @@ static int prv_init(const struct pbl_display *disp) {
   const struct pbl_panel_timing *timing = lcdc->panel->timing;
   int ret;
 
-  if (pbl_device_init(&lcdc->clk.ctrl->dev) != 0 || pbl_device_init(&lcdc->rst.ctrl->dev) != 0 ||
-      pbl_device_init(&lcdc->panel->dev) != 0) {
-    return -ENODEV;
-  }
-
   if (lcdc->panel->bus_format != PBL_PANEL_BUS_FORMAT_JDI_RGB222 ||
-      timing->hactive != disp->width || timing->vactive != disp->height ||
-      (disp->width % 4U) != 0U) {
+      timing->hactive != disp->props.width || timing->vactive != disp->props.height ||
+      (disp->props.width % 4U) != 0U) {
     return -EINVAL;
   }
 
@@ -491,7 +396,7 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
   struct pbl_display_sf32lb_lcdc_state *state = lcdc->state;
   int ret;
 
-  if (buf->pitch != disp->width) {
+  if (buf->pitch != disp->props.width) {
     return -EINVAL;
   }
 
@@ -503,13 +408,13 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
   // Converted in place, to save a framebuffer of RAM
   prv_rows_convert(lcdc, prv_to_332);
 
-  soc_sf32lb_sleep_block(SOC_SF32LB_DEEPWFI);
+  pbl_idle_state_block(SOC_SF32LB_IDLE_DEEPWFI);
 
   ret = prv_update_start(lcdc);
   if (ret != 0) {
     PBL_LOG_ERR("display: update start failed (%d)", ret);
     prv_rows_convert(lcdc, prv_to_222);
-    soc_sf32lb_sleep_release(SOC_SF32LB_DEEPWFI);
+    pbl_idle_state_release(SOC_SF32LB_IDLE_DEEPWFI);
     return ret;
   }
 

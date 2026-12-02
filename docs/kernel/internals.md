@@ -9,16 +9,18 @@ while both existed.
 ```
 sched.c        ready lists, tick, block/wake, idle thread, start
 timer.c        timeout queue and timers
+idle.c         idle states, with CONFIG_CPU_IDLE
 thread.c       thread lifecycle and priorities
 mutex.c        recursive mutex with priority inheritance
 sem.c          counting semaphore
 msgq.c         message queue
 poll.c         poll group
 irq.c          nestable interrupt lock
-debug.c        thread walk, saved registers, stack and run-time stats
+debug.c        thread walk, saved PC and return address, stack and run-time stats
 kernel.h       the interface between the objects, the scheduler and the arch
 arch/arch.h    what an arch must provide
 arch/arm/      Cortex-M port: context switch, SVC, MPU, idle
+arch/riscv/    RISC-V port: trap entry, context switch, CLIC
 arch/posix/    host port: threads are pthreads, time is virtual; for tests
 kernel_test.h  harness entry points used by tests/kernel
 ```
@@ -52,19 +54,21 @@ the higher of its base priority and the most urgent waiter of any of them,
 worked out again when it unlocks one and when a waiter gives up. A boosted
 thread is re-sorted in its ready list or wait queue.
 
-**Interrupts.** The kernel's own critical sections raise BASEPRI to
-`CONFIG_KERNEL_IRQ_PRIO_MAX_SYSCALL` with `arch_irq_lock()`, which returns
+**Interrupts.** The kernel's own critical sections raise BASEPRI to the
+level of interrupt priority 0 with `arch_irq_lock()`, which returns
 the previous level for `arch_irq_unlock()` to restore: a few inline
 instructions, and nothing to keep count of. `pbl_irq_lock()` is that plus a
-nesting counter, for callers with nowhere to keep the key. ISRs above that
-priority may not call the kernel. Object operations run under that lock;
+nesting counter, for callers with nowhere to keep the key. Zero-latency
+ISRs, above that level, may not call the kernel. They take the most
+urgent level, above the configurable faults, as radio schedulers require. Object operations run under that lock;
 there is no separate scheduler lock inside the kernel. `pbl_sched_lock()` defers switches until unlocked.
 
 **Idle.** The idle thread yields to other threads at its priority, then
 calls the arch idle hook with the ticks until the next timeout. The arch
-masks interrupts and hands over to the kernel's tickless idle, which picks
-one of the SoC's idle states and reprograms the clock event device around
-it (see {doc}`idle`).
+masks interrupts and hands over to the kernel's idle, which either waits
+for the next tick or, with `CONFIG_CPU_IDLE`, picks one of the SoC's idle
+states (`idle.c`) and reprograms the clock event device around it (see
+{doc}`idle`).
 
 **Threads.** `struct pbl_thread` is caller-owned; the backend state lives in
 its `backend` member, first in the struct so the arch code can find the
@@ -98,7 +102,7 @@ The vector table (`kernel/arch/arm/vector_table.c`) is a constant array in
 `pbl_isr_<n>`, each a weak alias of `arch_irq_spurious()` that
 `PBL_IRQ_CONNECT()` or `PBL_IRQ_DIRECT()` overrides with a strong
 definition, `n` being the line's `PBL_SOC_IRQN_<line>`. Each binding also
-drops a `{irq, prio}` record into the `.pbl_irq_prio` section, which
+drops a `{irq, prio}` record into the `irq_prio` iterable section, which
 `pbl_irq_init()` walks to program the NVIC after pointing VTOR at the table.
 With `CONFIG_ARCH_VECTOR_TABLE_RAM`, selected by SoCs whose vector fetches
 from flash bypass the cache, VTOR points at a copy of the table in RAM
@@ -116,6 +120,44 @@ returns to unprivileged code. Writing that section goes through the MPU on
 ARMv8-M, as `pbl_mpu_user_ro_write()` does, so PendSV only does it when
 switching to an unprivileged thread other than the last one, and a thread
 sets it when it first drops privilege.
+
+## RISC-V arch
+
+The port runs in machine mode, without an MPU (no `ARCH_HAS_MPU`) or
+unprivileged threads. It sticks to what the RISC-V specifications define;
+what a core does its own way comes in as capabilities its CPU option selects,
+and what its vendor adds, such as custom CSRs, through `riscv_cpu.h`, which
+the vendor's directory, `kernel/arch/riscv/vendor/<vendor>`, provides:
+
+| Capability | Meaning |
+| --- | --- |
+| `RISCV_CLIC` | A CLIC, vectoring every line in hardware through `mtvt`. `RISCV_CLIC_INTCTL_BITS` and `RISCV_CLIC_IRQ_OFFSET` give the level bits it implements and the `mcause` code of its first line. |
+| `RISCV_HW_STACKING` | On an interrupt, the core stacks `ra`, `t0`-`t2` and `a0`-`a5`, then the `mcause` and `mepc` of the trap it was in. `mret` returns as the current `mcause` and `mepc` say, then takes them all back. Bit 0 of the stacked `mepc` tells that the core moved `sp` 4 bytes down first, to align the frame on 8. |
+| `RISCV_WFI_NEEDS_MIE` | The core only wakes from `wfi` with interrupts unmasked. The trap entry returns the interrupt that ends the idle `wfi` to the idle code, masked and still pending, so it is taken once idling is over, as on a core that wakes masked. |
+| `RISCV_CPU_CYCLE_COUNTER` | `mcycle` does not count: the CPU provides the cycle counter. |
+
+The trap entry (`kernel/arch/riscv/trap.S`) handles cores with a CLIC that
+stack in hardware. Every `mtvt` entry is the trap entry, which faults on
+exceptions and otherwise calls the line's `pbl_isr_<n>` from
+`arch_riscv_irq_table`, on the ISR stack for the outermost interrupt, with
+interrupts unmasked so that more urgent levels preempt it. The lowest CLIC
+level is the threads', which no interrupt preempts. `PBL_IRQ_CONNECT()`
+priorities map to the levels above the switch's, 0 the most urgent.
+
+The first level above the threads' is the thread switch's own, a line the CPU
+raises (`riscv_cpu_switch_raise()`), as PendSV is on ARM: it only ever
+interrupts a thread, so every switched-out thread holds the frame the core
+stacked, with `s0`, `s1` and the `mepc` and `mcause` to return with below it,
+and `mret` resumes any of them. A new thread starts from such a context, made
+up. The kernel lock clears `mstatus.MIE`, masking every interrupt. A core may
+take the switch a few cycles after unmasking: a thread that unmasks with one
+pending waits for it (`riscv_cpu_switch_pending()`), or it would run on past
+where it blocked.
+
+The Nordic VPR (`CPU_NORDIC_VPR`) has all four capabilities. Its vendor
+directory, `kernel/arch/riscv/vendor/nordic`, raises the switch through a VEVIF
+task, the last one, and counts cycles with VTIM, its two 16-bit timers combined,
+both custom CSRs.
 
 ## POSIX arch and tests
 
@@ -213,7 +255,7 @@ Reading the numbers:
   measurement) so that FreeRTOS's idle task can reclaim deleted TCBs; the
   kernel needs no reclamation since the thread object is static.
 
-Code size of the kernel library alone (`arm-none-eabi-size`, `-Os`):
+Code size of the kernel library alone (the toolchain's `size`, `-Os`):
 
 | Board | FreeRTOS shim + FreeRTOS | Native |
 | --- | --- | --- |

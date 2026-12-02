@@ -7,14 +7,14 @@
 
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/blob_db/watch_app_prefs_db.h>
-#include <pbl/services/blob_db/weather_db.h>
-#include <pbl/services/time.h>
-#include <pbl/services/weather/weather_service_private.h>
 #include <pbl/util/size.h>
 #include <pbl/util/units.h>
 
 #include <clar_asserts.h>
+#include <pebble/services/blob_db/watch_app_prefs_db.h>
+#include <pebble/services/blob_db/weather_db.h>
+#include <pebble/services/time.h>
+#include <pebble/services/weather/weather_service_private.h>
 
 #define WEATHER_PREFS_DATA_SIZE        \
   (sizeof(SerializedWeatherAppPrefs) + \
@@ -119,7 +119,7 @@ void weather_shared_data_write_strings(struct pbl_serialized_array *strings, con
                                        const char *phrase) {
   uint8_t *cursor = strings->data;
   const char *values[] = {location, phrase};
-  for (size_t i = 0; i < ARRAY_LENGTH(values); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(values); i++) {
     const uint16_t length = strlen(values[i]);
     memcpy(cursor, &length, sizeof(length));
     memcpy(cursor + sizeof(length), values[i], length);
@@ -139,6 +139,7 @@ static WeatherDBEntry *prv_create_entry(const WeatherDBEntry *base_entry, char *
   // The strings are appended after the FULL current struct, so the record must
   // carry the current minor — a lower minor moves the strings offset forward.
   entry->minor_version = WEATHER_DB_CURRENT_MINOR_VERSION;
+  entry->fixed_size = WEATHER_DB_V4_FIXED_SIZE;
   entry->pstring16s.data_size = data_size;
   entry->last_update_time_utc = pbl_realtime();
 
@@ -158,8 +159,8 @@ static void prv_initialize_entries(void) {
     if (idx == WEATHER_DATA_SHARED_NUM_VALID_TIMESTAMP_ENTRIES) {
       entry->last_update_time_utc = (time_start_of_today() - PBL_SEC_PER_DAY - 1);
     }
-    cl_assert_equal_i(S_SUCCESS, weather_db_insert((uint8_t *)&s_keys[idx], sizeof(WeatherDBKey),
-                                                   (uint8_t *)entry, s_entry_sizes[idx]));
+    cl_assert_equal_i(0, weather_db_insert((uint8_t *)&s_keys[idx], sizeof(WeatherDBKey),
+                                           (uint8_t *)entry, s_entry_sizes[idx]));
     s_entries[idx] = entry;
   }
 }
@@ -178,7 +179,7 @@ void weather_shared_data_cleanup(void) {
   }
 
   // Flush DB
-  cl_assert_equal_i(S_SUCCESS, weather_db_flush());
+  cl_assert_equal_i(0, weather_db_flush());
 }
 
 const WeatherDBKey *weather_shared_data_get_key(int index) {
@@ -252,7 +253,7 @@ bool weather_shared_data_get_key_exists(WeatherDBKey *key) {
   return weather_shared_data_get_index_of_key(key) != -1;
 }
 
-status_t weather_db_insert_stale(const uint8_t *key, int key_len, const uint8_t *val, int val_len);
+int weather_db_insert_stale(const uint8_t *key, int key_len, const uint8_t *val, int val_len);
 
 size_t weather_shared_data_insert_stale_entry(WeatherDBKey *key) {
   const WeatherDBEntry stale_entry = {
@@ -271,7 +272,7 @@ size_t weather_shared_data_insert_stale_entry(WeatherDBKey *key) {
   WeatherDBEntry *entry =
       prv_create_entry(&stale_entry, s_entry_names[0], s_entry_phrases[0], &s_entry_sizes[0]);
 
-  cl_assert_equal_i(S_SUCCESS, weather_db_insert_stale((uint8_t *)key, sizeof(WeatherDBKey),
-                                                       (uint8_t *)entry, s_entry_sizes[0]));
+  cl_assert_equal_i(0, weather_db_insert_stale((uint8_t *)key, sizeof(WeatherDBKey),
+                                               (uint8_t *)entry, s_entry_sizes[0]));
   return s_entry_sizes[0];
 }

@@ -3,9 +3,10 @@
 
 #include <pbl/drivers/als.h>
 #include <pbl/drivers/backlight.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/light.h>
-#include <pbl/services/light_level.h>
+
+#include <pebble/services/clock.h>
+#include <pebble/services/light.h>
+#include <pebble/services/light_level.h>
 #ifdef CONFIG_BACKLIGHT_HAS_COLOR
 #include <pbl/drivers/backlight.h>
 #endif
@@ -16,13 +17,13 @@
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/time.h>
 #include <pbl/util/math.h>
 #include <pbl/util/units.h>
 
 #include <kernel/events.h>
 #include <kernel/low_power.h>
 #include <kernel/pebble_tasks.h>
+#include <pebble/services/time.h>
 #include <services/light/als_screen_compensation.h>
 
 PBL_LOG_MODULE_DEFINE(service_light, CONFIG_SERVICE_LIGHT_LOG_LEVEL);
@@ -227,7 +228,10 @@ static void prv_als_sample(void) {
   }
   uint32_t raw = 0U;
 
-  (void)pbl_als_read(ALS, &raw);
+  // A failed read keeps the last good reading instead of caching 0.
+  if (pbl_als_read(ALS, &raw) != 0) {
+    return;
+  }
   uint32_t level = raw;
 #if defined(CONFIG_ALS_SCREEN_COMPENSATION) && !defined(CONFIG_RECOVERY_FW)
   // The ALS sits under the display; correct the reading for the transmittance
@@ -393,11 +397,11 @@ static uint32_t prv_get_system_color(void) {
   return prv_is_daytime(&now) ? backlight_get_default_color() : backlight_get_night_color();
 }
 
-static void prv_apply_rgb_color(void) {
+static int prv_apply_rgb_color(void) {
   const bool preempted = (s_color_preempt_refcount > 0);
   const uint32_t color =
       (preempted || !s_app_rgb_override_valid) ? prv_get_system_color() : s_app_rgb_override;
-  (void)pbl_backlight_set_color(BACKLIGHT, color);
+  return pbl_backlight_set_color(BACKLIGHT, color);
 }
 
 static void prv_apply_system_color_locked(void) {
@@ -442,7 +446,7 @@ void light_handle_clock_change(void) {
 static void prv_change_brightness(uint8_t new_brightness) {
   // Scale the 0-100% to the maximum value allowed in hardware
   uint8_t scaled_brightness =
-      DIVIDE_CEIL(new_brightness * (uint16_t)CONFIG_SERVICE_LIGHT_BACKLIGHT_ON_PERCENT, 100U);
+      PBL_DIV_ROUND_UP(new_brightness * (uint16_t)CONFIG_SERVICE_LIGHT_BACKLIGHT_ON_PERCENT, 100U);
 
   // Bleed-through gate around backlight 0↔on edges: while the LED is
   // illuminating the cover glass, the W1160 photodiode would latch
@@ -464,7 +468,7 @@ static void prv_change_brightness(uint8_t new_brightness) {
   if (turning_on) {
     pbl_als_suspend(ALS);
   }
-  (void)pbl_backlight_set_brightness(BACKLIGHT, scaled_brightness);
+  int ret = pbl_backlight_set_brightness(BACKLIGHT, scaled_brightness);
   if (turning_off) {
     pbl_als_resume(ALS);
   }
@@ -474,15 +478,23 @@ static void prv_change_brightness(uint8_t new_brightness) {
   // pbl_backlight_set_brightness() re-applies the last RGB color at the new
   // intensity; follow up with the app override (or default white) so the
   // LED reflects the current color request for this state change.
-  prv_apply_rgb_color();
+  const int color_ret = prv_apply_rgb_color();
+  if (ret == 0) {
+    ret = color_ret;
+  }
 #endif
+
+  // Only when turning on, not on every step of a fade
+  if (turning_on && ret != 0) {
+    PBL_LOG_WRN("Could not turn the backlight on (%d)", ret);
+  }
 }
 
 //! Hardware backlight level a given intensity would produce.
 static uint8_t prv_hw_level(uint8_t intensity) {
   return pbl_backlight_get_level(
       BACKLIGHT,
-      DIVIDE_CEIL(intensity * (uint16_t)CONFIG_SERVICE_LIGHT_BACKLIGHT_ON_PERCENT, 100U));
+      PBL_DIV_ROUND_UP(intensity * (uint16_t)CONFIG_SERVICE_LIGHT_BACKLIGHT_ON_PERCENT, 100U));
 }
 
 //! Build the descending ladder of intensities below `from` that each produce
@@ -495,7 +507,7 @@ static uint8_t prv_build_fade_ladder(uint8_t from, uint8_t *levels) {
     return 0U;
   }
 
-  const uint8_t step = DIVIDE_CEIL(from, LIGHT_FADE_MAX_STEPS);
+  const uint8_t step = PBL_DIV_ROUND_UP(from, LIGHT_FADE_MAX_STEPS);
   uint8_t count = 0;
   uint8_t prev_hw = prv_hw_level(from);
 

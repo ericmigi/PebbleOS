@@ -7,18 +7,18 @@
 
 #include <pbl/analytics/analytics.h>
 #include <pbl/drivers/battery.h>
-#include <pbl/drivers/pmic.h>
-#include <pbl/drivers/pmic/npm1300.h>
+#include <pbl/drivers/charger.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/syscall.h>
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/battery/battery_state.h>
 #include <pbl/util/ratio.h>
 
 #include <kernel/events.h>
 #include <nrf_fuel_gauge.h>
+#include <pebble/services/battery/battery_charger.h>
+#include <pebble/services/battery/battery_state.h>
 
 PBL_LOG_MODULE_DECLARE(service_battery, CONFIG_SERVICE_BATTERY_LOG_LEVEL);
 
@@ -35,6 +35,9 @@ PBL_LOG_MODULE_DECLARE(service_battery, CONFIG_SERVICE_BATTERY_LOG_LEVEL);
 #define BATTERY_SAMPLE_RATE_MIN 1
 
 #define LOG_MIN_SEC 30
+
+// Below this discharge current the charger measurement is not accurate.
+#define IDLE_MAX_CURRENT_UA 10000
 
 // Minimum valid battery voltage for battery swap detection (mV)
 #define BATTERY_MIN_VALID_VOLTAGE_MV 3300
@@ -58,7 +61,7 @@ static PBL_DELAYED_WORK_DEFINE(s_periodic_timer, prv_update_callback);
 static volatile bool s_update_pending = false;
 static volatile bool s_pending_force_update = false;
 
-static BatteryChargeStatus s_last_chg_status;
+static enum pbl_charger_status s_last_chg_status;
 static uint64_t prv_ref_time;
 static int32_t s_last_voltage_mv;
 static int32_t s_last_temp_mc;
@@ -106,14 +109,23 @@ static void prv_save_state(void) {
 
 static void prv_schedule_update(uint32_t delay);
 
-static int prv_fuel_gauge_init_common(const BatteryConstants *constants, bool load_state) {
+static bool prv_charger_online(void) {
+  bool online = false;
+
+  (void)pbl_charger_is_online(CHARGER, &online);
+
+  return online;
+}
+
+static int prv_fuel_gauge_init_common(const struct pbl_charger_measurements *constants,
+                                      bool load_state) {
   struct nrf_fuel_gauge_init_parameters parameters = {};
   int ret;
 
   parameters.model = &prv_battery_model;
-  parameters.v0 = (float)constants->v_mv / 1000.0f;
-  parameters.i0 = (float)constants->i_ua / 1000000.0f;
-  parameters.t0 = (float)constants->t_mc / 1000.0f;
+  parameters.v0 = (float)constants->voltage_mv / 1000.0f;
+  parameters.i0 = (float)constants->current_ua / 1000000.0f;
+  parameters.t0 = (float)constants->temp_mc / 1000.0f;
 
 #if FUEL_GAUGE_STATEFUL
   uint8_t saved_state[nrf_fuel_gauge_state_size];
@@ -140,21 +152,21 @@ static int prv_fuel_gauge_init_common(const BatteryConstants *constants, bool lo
   return ret;
 }
 
-static void prv_charge_status_inform(BatteryChargeStatus chg_status) {
+static void prv_charge_status_inform(enum pbl_charger_status chg_status) {
   union nrf_fuel_gauge_ext_state_info_data state_info;
   int ret;
 
   switch (chg_status) {
-    case BatteryChargeStatusComplete:
+    case PBL_CHARGER_STATUS_FULL:
       state_info.charge_state = NRF_FUEL_GAUGE_CHARGE_STATE_COMPLETE;
       break;
-    case BatteryChargeStatusTrickle:
+    case PBL_CHARGER_STATUS_TRICKLE:
       state_info.charge_state = NRF_FUEL_GAUGE_CHARGE_STATE_TRICKLE;
       break;
-    case BatteryChargeStatusCC:
+    case PBL_CHARGER_STATUS_CONSTANT_CURRENT:
       state_info.charge_state = NRF_FUEL_GAUGE_CHARGE_STATE_CC;
       break;
-    case BatteryChargeStatusCV:
+    case PBL_CHARGER_STATUS_CONSTANT_VOLTAGE:
       state_info.charge_state = NRF_FUEL_GAUGE_CHARGE_STATE_CV;
       break;
     default:
@@ -178,8 +190,8 @@ static void prv_battery_state_put_change_event(PreciseBatteryChargeState state) 
 }
 
 static void prv_update_state(void *force_update) {
-  BatteryChargeStatus chg_status;
-  BatteryConstants constants;
+  enum pbl_charger_status chg_status;
+  struct pbl_charger_measurements constants;
   uint64_t now, delta;
   uint8_t pct_int;
   bool is_plugged;
@@ -192,13 +204,13 @@ static void prv_update_state(void *force_update) {
   update = (force_update != nullptr) || s_pending_force_update;
   s_pending_force_update = false;
 
-  ret = battery_get_constants(&constants);
+  ret = pbl_charger_get_measurements(CHARGER, &constants);
   if (ret < 0) {
     PBL_LOG_ERR("Could not obtain constants, skipping update (%d)", ret);
     return;
   }
 
-  is_plugged = battery_is_usb_connected_impl();
+  is_plugged = prv_charger_online();
   if (is_plugged != s_last_battery_charge_state.is_plugged) {
     ret = nrf_fuel_gauge_ext_state_update(is_plugged
                                               ? NRF_FUEL_GAUGE_EXT_STATE_INFO_VBUS_CONNECTED
@@ -214,7 +226,7 @@ static void prv_update_state(void *force_update) {
     update = true;
   }
 
-  ret = battery_charge_status_get(&chg_status);
+  ret = pbl_charger_get_status(CHARGER, &chg_status);
   if (ret < 0) {
     PBL_LOG_ERR("Could not obtain charge status, skipping update (%d)", ret);
     return;
@@ -225,8 +237,8 @@ static void prv_update_state(void *force_update) {
     prv_charge_status_inform(chg_status);
   }
 
-  is_charging = is_plugged && !(chg_status == BatteryChargeStatusComplete ||
-                                chg_status == BatteryChargeStatusUnknown);
+  is_charging = is_plugged && !(chg_status == PBL_CHARGER_STATUS_FULL ||
+                                chg_status == PBL_CHARGER_STATUS_UNKNOWN);
   if (is_charging != s_last_battery_charge_state.is_charging) {
     s_last_battery_charge_state.is_charging = is_charging;
     if (is_charging) {
@@ -237,15 +249,25 @@ static void prv_update_state(void *force_update) {
     update = true;
   }
 
-  s_last_voltage_mv = constants.v_mv;
-  s_last_temp_mc = constants.t_mc;
+  s_last_voltage_mv = constants.voltage_mv;
+  s_last_temp_mc = constants.temp_mc;
 
   now = pbl_uptime_ticks();
   delta = (now - prv_ref_time) / PBL_TICK_HZ;
   prv_ref_time = now;
 
-  pct = nrf_fuel_gauge_process((float)constants.v_mv / 1000.0f, (float)constants.i_ua / 1000000.0f,
-                               (float)constants.t_mc / 1000.0f, (float)delta, nullptr);
+  pct = nrf_fuel_gauge_process((float)constants.voltage_mv / 1000.0f,
+                               (float)constants.current_ua / 1000000.0f,
+                               (float)constants.temp_mc / 1000.0f, (float)delta, nullptr);
+
+  // Below the measurement's accuracy, let the gauge assume the idle current
+  // until the next update.
+  if ((CONFIG_SERVICE_BATTERY_IDLE_CURRENT_UA > 0) && !is_plugged &&
+      (constants.current_ua < IDLE_MAX_CURRENT_UA)) {
+    nrf_fuel_gauge_idle_set((float)constants.voltage_mv / 1000.0f,
+                            (float)constants.temp_mc / 1000.0f,
+                            (float)CONFIG_SERVICE_BATTERY_IDLE_CURRENT_UA / 1000000.0f);
+  }
 
   pct_int = (uint8_t)ceilf(pct);
   s_last_soc_cpct = (uint32_t)(pct * 100.0f);
@@ -285,7 +307,7 @@ static void prv_update_state(void *force_update) {
 
   PBL_LOG_VERBOSE(
       "Battery state: v_mv: %ld, i_ua: %ld, t_mc: %ld, td: %lu, soc: %u, tte: %lu, ttf: %lu",
-      constants.v_mv, constants.i_ua, constants.t_mc, (uint32_t)delta,
+      constants.voltage_mv, constants.current_ua, constants.temp_mc, (uint32_t)delta,
       s_last_battery_charge_state.pct, s_last_tte, s_last_ttf);
 
   if (update || (((now - s_last_log) / PBL_TICK_HZ > LOG_MIN_SEC) &&
@@ -293,8 +315,8 @@ static void prv_update_state(void *force_update) {
     PBL_LOG_INFO("Percent: %" PRIu8 ", V: %" PRId32 " mV, I: %" PRId32
                  " uA, "
                  "T: %" PRId32 " mC, charging: %s, plugged: %s",
-                 s_last_battery_charge_state.pct, constants.v_mv, constants.i_ua, constants.t_mc,
-                 s_last_battery_charge_state.is_charging ? "yes" : "no",
+                 s_last_battery_charge_state.pct, constants.voltage_mv, constants.current_ua,
+                 constants.temp_mc, s_last_battery_charge_state.is_charging ? "yes" : "no",
                  s_last_battery_charge_state.is_plugged ? "yes" : "no");
     prv_battery_state_put_change_event(s_last_battery_charge_state);
     s_last_log = now;
@@ -303,7 +325,7 @@ static void prv_update_state(void *force_update) {
   // Enable battery charging after fuel gauge state has been updated for the first time
   if (!s_charger_enabled) {
     s_charger_enabled = true;
-    pmic_set_charger_state(true);
+    (void)pbl_charger_enable(CHARGER, true);
   }
 }
 
@@ -339,12 +361,12 @@ void battery_state_force_update(void) {
 void battery_state_init(void) {
   int ret;
   struct nrf_fuel_gauge_runtime_parameters runtime_parameters = {};
-  BatteryConstants constants;
+  struct pbl_charger_measurements constants;
 
-  ret = battery_get_constants(&constants);
+  ret = pbl_charger_get_measurements(CHARGER, &constants);
   PBL_ASSERTN(ret == 0);
 
-  s_last_voltage_mv = constants.v_mv;
+  s_last_voltage_mv = constants.voltage_mv;
 
   ret = prv_fuel_gauge_init_common(&constants, true);
   PBL_ASSERTN(ret == 0);
@@ -352,15 +374,14 @@ void battery_state_init(void) {
   ret = nrf_fuel_gauge_ext_state_update(
       NRF_FUEL_GAUGE_EXT_STATE_INFO_CHARGE_CURRENT_LIMIT,
       &(union nrf_fuel_gauge_ext_state_info_data){
-        .charge_current_limit =
-            (float)NPM1300_CHARGER->battery->constant_charge_current_ua / 1000000.0f
+        .charge_current_limit = (float)BATTERY->constant_charge_current_ua / 1000000.0f
       });
   PBL_ASSERTN(ret == 0);
 
   ret = nrf_fuel_gauge_ext_state_update(
       NRF_FUEL_GAUGE_EXT_STATE_INFO_TERM_CURRENT,
       &(union nrf_fuel_gauge_ext_state_info_data){
-        .charge_term_current = (float)NPM1300_CHARGER->battery->charge_term_current_ua / 1000000.0f
+        .charge_term_current = (float)BATTERY->charge_term_current_ua / 1000000.0f
       });
   PBL_ASSERTN(ret == 0);
 
@@ -372,28 +393,28 @@ void battery_state_init(void) {
 
   nrf_fuel_gauge_param_adjust(&runtime_parameters);
 
-  ret = battery_charge_status_get(&s_last_chg_status);
+  ret = pbl_charger_get_status(CHARGER, &s_last_chg_status);
   PBL_ASSERTN(ret == 0);
 
   prv_charge_status_inform(s_last_chg_status);
 
-  s_last_battery_charge_state.is_plugged = battery_is_usb_connected_impl();
-  s_last_battery_charge_state.is_charging = s_last_battery_charge_state.is_plugged &&
-                                            !(s_last_chg_status == BatteryChargeStatusComplete ||
-                                              s_last_chg_status == BatteryChargeStatusUnknown);
+  s_last_battery_charge_state.is_plugged = prv_charger_online();
+  s_last_battery_charge_state.is_charging =
+      s_last_battery_charge_state.is_plugged && !(s_last_chg_status == PBL_CHARGER_STATUS_FULL ||
+                                                  s_last_chg_status == PBL_CHARGER_STATUS_UNKNOWN);
 
-  float pct =
-      nrf_fuel_gauge_process((float)constants.v_mv / 1000.0f, (float)constants.i_ua / 1000000.0f,
-                             (float)constants.t_mc / 1000.0f, 0.0f, nullptr);
+  float pct = nrf_fuel_gauge_process((float)constants.voltage_mv / 1000.0f,
+                                     (float)constants.current_ua / 1000000.0f,
+                                     (float)constants.temp_mc / 1000.0f, 0.0f, nullptr);
 #if FUEL_GAUGE_STATEFUL
-  if ((uint8_t)ceilf(pct) == 0 && constants.v_mv >= BATTERY_MIN_VALID_VOLTAGE_MV) {
+  if ((uint8_t)ceilf(pct) == 0 && constants.voltage_mv >= BATTERY_MIN_VALID_VOLTAGE_MV) {
     PBL_LOG_WRN("Invalid state detected, reloading without state");
     (void)battery_state_store_erase();
     ret = prv_fuel_gauge_init_common(&constants, false);
     PBL_ASSERTN(ret == 0);
-    pct =
-        nrf_fuel_gauge_process((float)constants.v_mv / 1000.0f, (float)constants.i_ua / 1000000.0f,
-                               (float)constants.t_mc / 1000.0f, 0.0f, nullptr);
+    pct = nrf_fuel_gauge_process((float)constants.voltage_mv / 1000.0f,
+                                 (float)constants.current_ua / 1000000.0f,
+                                 (float)constants.temp_mc / 1000.0f, 0.0f, nullptr);
   }
 #endif
 
@@ -451,6 +472,10 @@ int32_t battery_state_get_temperature(void) {
   return s_last_temp_mc;
 }
 
+uint32_t battery_state_get_soc_cpct(void) {
+  return s_last_soc_cpct;
+}
+
 /////////////////
 // Analytics
 
@@ -470,7 +495,7 @@ static void prv_collect_battery(void) {
   s_soc_cpct_min = battery_soc_cpct;
   s_analytics_last_voltage_mv = battery_mv;
 
-  d_soc_cpct = MAX((int32_t)s_analytics_last_cpct - (int32_t)battery_soc_cpct, 0);
+  d_soc_cpct = PBL_MAX((int32_t)s_analytics_last_cpct - (int32_t)battery_soc_cpct, 0);
   PBL_ANALYTICS_SET_UNSIGNED(battery_soc_pct, battery_soc_cpct);
   PBL_ANALYTICS_SET_UNSIGNED(battery_soc_pct_drop, d_soc_cpct);
   s_analytics_last_cpct = battery_soc_cpct;

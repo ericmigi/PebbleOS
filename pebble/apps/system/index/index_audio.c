@@ -27,7 +27,7 @@ static void prv_data(const int16_t *samples, size_t count, void *context) {
     energy += samples[i] * samples[i];
   }
   const uint32_t mean = count ? energy / count : 0;
-  app->loudest = MAX(app->loudest, mean);
+  app->loudest = PBL_MAX(app->loudest, mean);
   if (app->spool_len + (int32_t)(count / 4) > INDEX_SPOOL_SIZE) {
     // Full: the poll sees the mic stopped and sends what there is.
     mic_capture_stop();

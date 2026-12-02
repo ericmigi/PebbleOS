@@ -3,8 +3,6 @@
 
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
-#include <pbl/services/compositor/compositor_transitions.h>
-#include <pbl/services/compositor/default/compositor_launcher_app_transitions.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
@@ -12,6 +10,8 @@
 #include <applib/graphics/framebuffer.h>
 #include <applib/graphics/graphics_private.h>
 #include <apps/system/launcher/default/launcher.h>
+#include <pebble/services/compositor/compositor_transitions.h>
+#include <pebble/services/compositor/default/compositor_launcher_app_transitions.h>
 
 typedef struct CompositorLauncherAppTransitionData {
   bool app_is_destination;
@@ -26,9 +26,9 @@ static const int32_t s_custom_moook_frames_in[] = {0, 1, 2, 4, 12, 24, 48};
 static const int32_t s_custom_moook_frames_out[] = {12, 6, 3, 2, 1, 0};
 static const MoookConfig s_custom_moook_config = {
   .frames_in = s_custom_moook_frames_in,
-  .num_frames_in = ARRAY_LENGTH(s_custom_moook_frames_in),
+  .num_frames_in = PBL_ARRAY_SIZE(s_custom_moook_frames_in),
   .frames_out = s_custom_moook_frames_out,
-  .num_frames_out = ARRAY_LENGTH(s_custom_moook_frames_out),
+  .num_frames_out = PBL_ARRAY_SIZE(s_custom_moook_frames_out),
 };
 
 static void prv_move_region_of_bitmap_horizontally(GBitmap *bitmap, const GRect *region,
@@ -83,7 +83,7 @@ static void prv_manipulate_launcher_in_system_framebuffer(GContext *ctx,
   // Move the selection rectangle
   prv_move_region_of_bitmap_horizontally(&ctx->dest_bitmap, selection_rect, delta);
 
-  const int16_t abs_delta = (int16_t)ABS(delta);
+  const int16_t abs_delta = (int16_t)PBL_ABS(delta);
 
   // Move everything above the selection rectangle (if there is anything) and stretch the selection
   // color up

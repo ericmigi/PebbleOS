@@ -6,7 +6,7 @@
 #include <string.h>
 
 #include <pbl/logging/logging.h>
-#include <pbl/services/index_ring.h>
+#include <pebble/services/index_ring.h>
 #include <pbl/util/math.h>
 
 #include <host/ble_gap.h>
@@ -108,7 +108,7 @@ static void prv_sync_scan(struct ble_npl_event *ev);
 static int32_t prv_fast_left(void) {
   const int32_t boost = s_boosted ? (int32_t)(s_boost_until - ble_npl_time_get()) : 0;
   const int32_t linger = s_lingering ? (int32_t)(s_linger_until - ble_npl_time_get()) : 0;
-  return MAX(boost, linger);
+  return PBL_MAX(boost, linger);
 }
 
 static uint32_t prv_wanted_itvl_ms(void) {
@@ -120,7 +120,7 @@ static struct ble_npl_callout s_stale_timer;
 static bool s_stale_timer_ready;
 
 static uint32_t prv_beacon_gap_ms(void) {
-  return INDEX01_BEACON_MISSES * MAX(s_itvl_ms, INDEX01_FAST_ITVL_MS);
+  return INDEX01_BEACON_MISSES * PBL_MAX(s_itvl_ms, INDEX01_FAST_ITVL_MS);
 }
 
 static uint32_t prv_stale_check_ms(void) {
@@ -230,7 +230,7 @@ static int prv_index_scan_event(struct ble_gap_event *event, void *arg) {
   }
 
   if (f.name != NULL && ring->name[0] == '\0') {
-    size_t len = MIN(f.name_len, sizeof(ring->name) - 1);
+    size_t len = PBL_MIN(f.name_len, sizeof(ring->name) - 1);
     memcpy(ring->name, f.name, len);
     ring->name[len] = '\0';
     PBL_LOG_DBG("Index 01 #%d name='%s'", (int)(ring - s_rings), ring->name);

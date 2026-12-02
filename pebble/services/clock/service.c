@@ -14,10 +14,6 @@
 #include <pbl/pp/endpoint.h>
 #include <pbl/pp/send.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/alarms/alarm.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timezone_database.h>
 #include <pbl/util/byteorder.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
@@ -27,15 +23,19 @@
 #include <pbl/util/units.h>
 
 #include <kernel/events.h>
+#include <pebble/services/alarms/alarm.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timezone_database.h>
 #include <shell/prefs.h>
 #include <syscall/syscall.h>
 
 #ifndef CONFIG_RECOVERY_FW
-#include <pbl/services/notifications/alerts.h>
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/notifications/do_not_disturb.h>
-#include <pbl/services/vibes/vibe_client.h>
-#include <pbl/services/vibes/vibe_score.h>
+#include <pebble/services/notifications/alerts.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/notifications/do_not_disturb.h>
+#include <pebble/services/vibes/vibe_client.h>
+#include <pebble/services/vibes/vibe_score.h>
 #endif
 
 #include <stdio.h>
@@ -218,13 +218,13 @@ static void prv_get_prev_dst(const TimezoneInfo *tz_info, time_t *prev_start, ti
   for (int year = start_tm.tm_year - 1; year <= start_tm.tm_year; year++) {
     const time_t end = prv_clock_dstrule_to_timestamp(true, tz_info, &dst_rule_end, year);
     if (end < tz_info->dst_start) {
-      *prev_end = MAX(*prev_end, end);
+      *prev_end = PBL_MAX(*prev_end, end);
     }
   }
   for (int year = start_tm.tm_year - 1; year <= start_tm.tm_year; year++) {
     const time_t start = prv_clock_dstrule_to_timestamp(false, tz_info, &dst_rule_begin, year);
     if (start < *prev_end) {
-      *prev_start = MAX(*prev_start, start);
+      *prev_start = PBL_MAX(*prev_start, start);
     }
   }
 #endif
@@ -429,7 +429,7 @@ void clock_protocol_msg_callback(struct pbl_pp_session *session, const uint8_t *
 }
 
 #ifndef CONFIG_RECOVERY_FW
-PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_CLOCK, PBL_PP_ACCESS_PRIVATE, clock_protocol_msg_callback);
+PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_CLOCK, clock_protocol_msg_callback);
 #endif
 
 //! Runs once a minute. DST transitions and the top of the hour both land on minute boundaries.
@@ -520,7 +520,7 @@ size_t clock_format_time(char *buffer, uint8_t size, int16_t hours, int16_t minu
       format = add_space ? "%u:%02u PM" : "%u:%02uPM";
     }
   }
-  return sniprintf(buffer, size, format, pbl_time_display_hour(hours, is24h), minutes);
+  return snprintf(buffer, size, format, pbl_time_display_hour(hours, is24h), minutes);
 }
 
 size_t clock_copy_time_string_timestamp(char *buffer, uint8_t size, time_t timestamp) {
@@ -729,7 +729,8 @@ void clock_get_timezone_region(char *region_name, const size_t buffer_size) {
       int hour_offset = gmt_offset_m / PBL_MIN_PER_HOUR;
 
       char min_buf[4] = {};
-      int min_offset_percent = ((ABS(gmt_offset_m) % PBL_MIN_PER_HOUR) * 100) / PBL_MIN_PER_HOUR;
+      int min_offset_percent =
+          ((PBL_ABS(gmt_offset_m) % PBL_MIN_PER_HOUR) * 100) / PBL_MIN_PER_HOUR;
       if (min_offset_percent) {
         snprintf(min_buf, sizeof(min_buf), ".%d", min_offset_percent);
       }
@@ -804,7 +805,7 @@ static time_t prv_round(time_t round_me, time_t multiple, int round_type) {
     case RoundTypeHalfDown:
       return ((round_me + multiple / 2 - 1) / multiple) * multiple;
     case RoundTypeAlwaysUp:
-      return ((round_me + multiple - 1) / multiple) * multiple;
+      return PBL_DIV_ROUND_UP(round_me, multiple) * multiple;
     case RoundTypeAlwaysDown:
       return (round_me / multiple) * multiple;
     case RoundTypeHalfUp:
@@ -1031,7 +1032,7 @@ size_t clock_get_month_named_abbrev_date(char *buffer, size_t buffer_size, time_
 
 void clock_get_since_time(char *buffer, int buf_size, time_t timestamp) {
   const time_t now = pbl_realtime();
-  const time_t clamped_timestamp = MIN(now, timestamp);
+  const time_t clamped_timestamp = PBL_MIN(now, timestamp);
   prv_clock_get_relative_time_string(buffer, buf_size, clamped_timestamp, false, PBL_HOUR_PER_DAY,
                                      true);
 }
@@ -1053,7 +1054,7 @@ void clock_get_until_time_without_fulltime(char *buffer, int buf_size, time_t ti
 PBL_SYSCALL(void, sys_clock_get_timezone, (OUT_BUF, char *, timezone, TIMEZONE_NAME_LENGTH),
             (VAL, size_t, buffer_size)) {
   if (from_user) {
-    buffer_size = MIN(buffer_size, TIMEZONE_NAME_LENGTH);
+    buffer_size = PBL_MIN(buffer_size, TIMEZONE_NAME_LENGTH);
   }
   clock_get_timezone_region(timezone, buffer_size);
 }
@@ -1086,7 +1087,7 @@ const char *clock_get_relative_daypart_string(time_t current_timestamp,
   pbl_localtime_r(&current_timestamp, &current_tm);
 
   // Look for the furthest time in the future that we are "above"
-  for (int i = ARRAY_LENGTH(daypart_messages) - 1; i >= 0; i--) {
+  for (int i = PBL_ARRAY_SIZE(daypart_messages) - 1; i >= 0; i--) {
     if ((current_tm.tm_hour + hours_in_the_future) >= daypart_messages[i].hour_offset) {
       message = daypart_messages[i].message;
       break;
@@ -1152,7 +1153,7 @@ static int prv_cmd_show(const struct pbl_shell *sh, size_t argc, char **argv) {
 #endif
 
 PBL_SHELL_SUBCMD_SET_CREATE(sub_time);
-PBL_SHELL_CMD_REGISTER(time, sub_time, "Time and timezone", nullptr);
+PBL_SHELL_SUBCMD_ADD(sub_pebble, time, sub_time, "Time and timezone", nullptr, 0, 0);
 PBL_SHELL_SUBCMD_ADD(sub_time, set, nullptr, "Set the time <unix_timestamp>", prv_cmd_set, 2, 0);
 PBL_SHELL_SUBCMD_ADD(sub_time, tz_clear, nullptr, "Clear the timezone", prv_cmd_tz_clear, 0, 0);
 #ifndef CONFIG_RECOVERY_FW

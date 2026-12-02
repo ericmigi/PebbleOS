@@ -3,8 +3,7 @@
 
 #include <string.h>
 
-#include <pbl/bluetooth/types.h>
-#include <pbl/drivers/mcu.h>
+#include <pbl/drivers/socinfo.h>
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/logging/logging.h>
@@ -12,15 +11,20 @@
 #include <pbl/pp/protocol.h>
 #include <pbl/pp/send.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/activity/insights_settings.h>
-#include <pbl/services/bluetooth/bluetooth_persistent_storage.h>
-#include <pbl/services/bluetooth/local_id.h>
-#include <pbl/services/notifications/notification_image.h>
+
+#include <pebble/services/activity/insights_settings.h>
+#ifdef CONFIG_SERVICE_BLOB_DB
+#include <pebble/services/blob_db/faithful.h>
+#endif
 #include <pbl/util/byteorder.h>
 #include <pbl/util/string.h>
 
+#include <applib/platform.h>
 #include <mfg/mfg_info.h>
 #include <mfg/mfg_serials.h>
+#include <pebble/services/bluetooth/local_id.h>
+#include <pebble/services/notifications/notification_image.h>
+#include <process_management/pebble_process_md.h>
 #include <resource/resource.h>
 #include <resource/system_resource.h>
 #include <shell/system_app_ids.auto.h>
@@ -34,6 +38,8 @@
 #define VERSION_REQUEST  0x00
 #define VERSION_RESPONSE 0x01
 
+#define VERSIONS_PLATFORM_NAME_SIZE 16
+
 struct PBL_PACKED VersionsMessage {
   const uint8_t command;
   FirmwareMetadata running_fw_metadata;
@@ -41,7 +47,7 @@ struct PBL_PACKED VersionsMessage {
   uint32_t boot_version;
   char hw_version[MFG_HW_VERSION_SIZE];
   char serial_number[MFG_SERIAL_NUMBER_SIZE];
-  struct pbl_bt_addr device_address;
+  uint8_t device_address[6];
   ResourceVersion system_resources_version;
   char iso_locale[PBL_I18N_LOCALE_LEN];
   uint16_t lang_version;
@@ -52,7 +58,24 @@ struct PBL_PACKED VersionsMessage {
   bool is_unfaithful;
   pbl_be16_t activity_insights_version;
   pbl_be16_t javascript_bytecode_version;
+  //! What the watch is: the fields of a PebblePlatformInfo, and the platform's name. The length
+  //! lets a reader skip what is added later.
+  struct PBL_PACKED {
+    uint8_t version;
+    uint8_t length;
+    uint8_t abi;
+    uint8_t display_shape;
+    pbl_be16_t display_width;
+    pbl_be16_t display_height;
+    uint32_t features;
+    pbl_be16_t app_memory_kib;
+    uint8_t display_color_depth;
+    uint8_t reserved;
+    char name[VERSIONS_PLATFORM_NAME_SIZE]; //!< Padded with zeros, not terminated if full
+  } platform_info;
 };
+
+static_assert(sizeof(((struct VersionsMessage *)0)->platform_info) == 32, "");
 
 static void fixup_string(char *str, unsigned int length) {
   if (memchr(str, 0, length) == nullptr) {
@@ -129,6 +152,7 @@ static void prv_send_watch_versions(struct pbl_pp_session *session) {
   versions_msg.capabilities.custom_vibe_pattern_support = 1;
   versions_msg.capabilities.blob_db_version_support = 1;
   versions_msg.capabilities.weather_db_v4_support = 1;
+  versions_msg.capabilities.weather_db_sized_records_support = 1;
   versions_msg.capabilities.unknown_attributes_support = 1;
   versions_msg.capabilities.notification_image_support = NOTIFICATION_IMAGE_SUPPORTED;
   versions_msg.capabilities.notification_window_state_support = 1;
@@ -138,15 +162,40 @@ static void prv_send_watch_versions(struct pbl_pp_session *session) {
 #ifndef CONFIG_RECOVERY_FW
   versions_msg.capabilities.multiple_language_packs_support = 1;
 #endif
-  bt_local_id_copy_address(&versions_msg.device_address);
+  bt_local_id_copy_address(versions_msg.device_address);
 
   versions_msg.system_resources_version = resource_get_system_version();
   resource_version_to_network_endian(&versions_msg.system_resources_version);
 
-  versions_msg.is_unfaithful = bt_persistent_storage_is_unfaithful();
+#ifdef CONFIG_SERVICE_BLOB_DB
+  versions_msg.is_unfaithful = !blob_db_is_faithful();
+#else
+  versions_msg.is_unfaithful = true;
+#endif
 #if !defined(CONFIG_RECOVERY_FW)
   versions_msg.activity_insights_version = pbl_be16_make(activity_insights_settings_get_version());
 #endif
+
+  versions_msg.capabilities.platform_info_appended = 1;
+  versions_msg.platform_info.version = PROCESS_PLATFORM_INFO_VERSION;
+  versions_msg.platform_info.length = sizeof(versions_msg.platform_info);
+  versions_msg.platform_info.abi = PLATFORM_ABI_ARMV7M;
+#ifdef CONFIG_PLATFORM_ROUND
+  versions_msg.platform_info.display_shape = PLATFORM_DISPLAY_SHAPE_ROUND;
+#else
+  versions_msg.platform_info.display_shape = PLATFORM_DISPLAY_SHAPE_RECT;
+#endif
+  versions_msg.platform_info.display_width = pbl_be16_make(CONFIG_PLATFORM_DISPLAY_WIDTH);
+  versions_msg.platform_info.display_height = pbl_be16_make(CONFIG_PLATFORM_DISPLAY_HEIGHT);
+  versions_msg.platform_info.features = pbl_cpu_to_be32(platform_get_features());
+  versions_msg.platform_info.app_memory_kib =
+      pbl_be16_make(CONFIG_PLATFORM_MAX_APP_MEMORY_SIZE / 1024);
+#ifdef CONFIG_PLATFORM_COLOR
+  versions_msg.platform_info.display_color_depth = PLATFORM_DISPLAY_COLOR_DEPTH_64_COLORS;
+#else
+  versions_msg.platform_info.display_color_depth = PLATFORM_DISPLAY_COLOR_DEPTH_BW;
+#endif
+  strncpy(versions_msg.platform_info.name, CONFIG_PLATFORM_NAME, VERSIONS_PLATFORM_NAME_SIZE);
 
   pbl_pp_send(session, PBL_PP_ENDPOINT_SYSTEM_VERSION, (uint8_t *)&versions_msg,
               sizeof(versions_msg), PBL_PP_DEFAULT_TIMEOUT_MS);
@@ -165,8 +214,7 @@ void system_version_protocol_msg_callback(struct pbl_pp_session *session, const 
   }
 }
 
-PBL_PP_ENDPOINT_DEFINE_MAIN(PBL_PP_ENDPOINT_SYSTEM_VERSION, PBL_PP_ACCESS_ANY,
-                            system_version_protocol_msg_callback);
+PBL_PP_ENDPOINT_DEFINE_MAIN(PBL_PP_ENDPOINT_SYSTEM_VERSION, system_version_protocol_msg_callback);
 
 #ifdef CONFIG_SHELL
 static int prv_cmd_version(const struct pbl_shell *sh, size_t argc, char **argv) {
@@ -210,16 +258,20 @@ static int prv_cmd_version(const struct pbl_shell *sh, size_t argc, char **argv)
   char hw_version[MFG_HW_VERSION_SIZE + 1];
   mfg_info_get_hw_version(hw_version, sizeof(hw_version));
 
+#if defined(CONFIG_SOCINFO)
   uint8_t mcu_serial[32];
-  size_t mcu_serial_size = sizeof(mcu_serial);
-  StatusCode err = mcu_get_serial(mcu_serial, &mcu_serial_size);
-  if (err != S_SUCCESS) {
+  int err = pbl_socinfo_get_unique_id(SOCINFO, mcu_serial, sizeof(mcu_serial));
+  if (err != 0) {
     pbl_shell_print(sh, "MCU Serial: N/A (%d)", err);
   } else {
     char serial_str[sizeof(mcu_serial) * 2 + 1];
-    byte_stream_to_hex_string(serial_str, sizeof(serial_str), mcu_serial, mcu_serial_size, false);
+    byte_stream_to_hex_string(serial_str, sizeof(serial_str), mcu_serial,
+                              pbl_socinfo_get_unique_id_size(SOCINFO), false);
     pbl_shell_print(sh, "MCU Serial: %s", serial_str);
   }
+#else
+  pbl_shell_print(sh, "MCU Serial: N/A");
+#endif
 
   pbl_shell_print(sh, "Boot:0x%08" PRIx32, boot_version_read());
   pbl_shell_print(sh, "HW:%s", hw_version);
@@ -232,5 +284,6 @@ static int prv_cmd_version(const struct pbl_shell *sh, size_t argc, char **argv)
   return 0;
 }
 
-PBL_SHELL_CMD_REGISTER(version, nullptr, "Show firmware and hardware versions", prv_cmd_version);
+PBL_SHELL_SUBCMD_ADD(sub_pebble, version, nullptr, "Show firmware and hardware versions",
+                     prv_cmd_version, 0, 0);
 #endif

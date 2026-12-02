@@ -20,6 +20,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 from string import Template
 
 SDK_TOOLS = os.path.dirname(os.path.abspath(__file__))
@@ -30,7 +31,16 @@ if SDK_TOOLS not in sys.path:
 
 import pebble_project
 from pebble_project import ProjectError
-from pebble_sdk_platform import pebble_platforms
+from pebble_sdk_platform import (
+    PlatformError,
+    bezel_platforms,
+    bundle_description,
+    flexible_targets,
+    parse_flexible_name,
+    pebble_platforms,
+    platform_matches,
+    sdk_component,
+)
 
 # Platforms whose SDK is older than this are 2.x: no PNG resources, and a
 # different SDK define.
@@ -64,14 +74,36 @@ def _warn(msg):
     print(f"warning: {msg}", file=sys.stderr)
 
 
+def _note(msg):
+    print(f"note: {msg}", file=sys.stderr)
+
+
+def _bezel_note(platforms, installed):
+    """Tell a project built for fixed displays which watches it does not
+    fill."""
+    report = bezel_platforms(platforms, installed)
+    if not report:
+        return
+    parts = [f"{p} shows the {b} binary in a bezel" for p, b in report.items() if b]
+    none = [p for p, b in report.items() if b is None]
+    if none:
+        parts.append(f"there is no binary for {', '.join(none)}")
+    _note(
+        f"this project is built for fixed displays: {'; '.join(parts)}. A watch "
+        'with any other display shows it in a bezel too. "flexible": true in '
+        "package.json builds it for every display, and `pebble doctor` finds "
+        "what in the source stands in the way."
+    )
+
+
 def _load_project(path):
     with open(path) as f:
         return json.load(f)
 
 
-def _sdk_version(platform_dir):
+def _sdk_version(include_dir):
     major = minor = None
-    with open(os.path.join(platform_dir, "include", "pebble_process_info.h")) as f:
+    with open(os.path.join(include_dir, "pebble_process_info.h")) as f:
         for line in f:
             if "PROCESS_INFO_CURRENT_SDK_VERSION_MAJOR" in line:
                 major = int(line.split()[2], 16)
@@ -84,9 +116,8 @@ def _installed_platforms(sdk_root):
     """The platforms this SDK can build for."""
     platforms = []
     for name in sorted(os.listdir(sdk_root)):
-        platform_dir = os.path.join(sdk_root, name)
         if name in pebble_platforms and all(
-            os.path.exists(os.path.join(platform_dir, p))
+            sdk_component(sdk_root, name, p)
             for p in ("include/pebble.h", "lib/libpebble.a")
         ):
             platforms.append(name)
@@ -96,13 +127,66 @@ def _installed_platforms(sdk_root):
 # --- configure ----------------------------------------------------------------
 
 
+def _app_memory(info):
+    """What a flexible project asks for its code and heap, or None."""
+    app_memory = info.get("appMemory")
+    if app_memory is None:
+        return None
+    if not info.get("flexible"):
+        raise ProjectError(
+            "appMemory is for flexible projects: a platform gives what it gives"
+        )
+    if (
+        isinstance(app_memory, bool)
+        or not isinstance(app_memory, int)
+        or not 0 < app_memory <= 0xFFFF * 1024
+        or app_memory % 1024
+    ):
+        raise ProjectError("appMemory is a number of bytes, a multiple of 1024")
+    return app_memory
+
+
+def _flexible_builds(info, installed, sdk_root):
+    """What a flexible project builds."""
+    try:
+        builds = flexible_targets(info.get("targetPlatforms"), installed)
+    except PlatformError as e:
+        raise ProjectError(str(e)) from None
+    if builds and sdk_component(sdk_root, builds[0], "include/pebble.h") is None:
+        raise ProjectError("This SDK cannot build flexible binaries")
+    # A binary that asks for more than every watch of its class gives runs
+    # on none of them.
+    app_memory = info.get("appMemory") or 0
+    for build in builds:
+        desc = pebble_platforms[build]["DESCRIPTOR"]
+        if not desc.get("flexible"):
+            continue
+        gives = [
+            pebble_platforms[p]["MAX_APP_MEMORY_SIZE"]
+            for p in installed
+            if "FROZEN_AT_REVISION" not in pebble_platforms[p]
+            and pebble_platforms[p]["DESCRIPTOR"]["display"]["shape"]
+            == desc["display"]["shape"]
+            and pebble_platforms[p]["DESCRIPTOR"]["display"]["color"]
+            == desc["display"]["color"]
+        ]
+        if gives and app_memory > max(gives):
+            _warn(
+                f"appMemory is {app_memory} bytes, and no platform of this SDK that "
+                f"{build} is for gives more than {max(gives)}: that binary runs on none"
+            )
+    return builds
+
+
 class _Bld:
     """What the resource generators expect of their build context."""
 
-    def __init__(self, project_dir, build_dir, platform):
+    def __init__(self, project_dir, build_dir, platform, breakpoint_size=None):
         import wafshim
 
         self.env = wafshim.Env(PLATFORM_NAME=platform)
+        if breakpoint_size is not None:
+            self.env.RESOURCE_BREAKPOINT = breakpoint_size
         self.variant = ""
         self.path = wafshim.Node(project_dir, bld_root=build_dir, src_root=project_dir)
 
@@ -119,13 +203,62 @@ def _load_generators():
     import resources.resource_map.resource_generator_raw  # noqa: F401
 
 
-def _resource_definitions(project, platform):
+def _default_breakpoint(project, platform):
+    """The display size the resources of a build are picked for, when size
+    tags are breakpoints: None in a project that is not flexible. A flexible
+    binary's default pack is for the smallest display, a binary for a
+    platform gets what a flexible one would on that platform's display."""
+    if not project["info"].get("flexible"):
+        return None
+    display = pebble_platforms[platform]["DESCRIPTOR"]["display"]
+    return (display.get("width", 0), display.get("height", 0))
+
+
+def _chosen_pack(packs, display, default):
+    """What a display gets of [((min width, min height), pack)]: the pack for
+    the largest width, then height, that the display has, or the default.
+    This is the rule of whatever installs the app."""
+    fits = [p for p in packs if p[0][0] <= display[0] and p[0][1] <= display[1]]
+    return max(fits, key=lambda p: p[0])[1] if fits else default
+
+
+def _resource_breakpoints(project, platform):
+    """The display sizes a flexible binary gets a resource pack of its own
+    for, smallest first: what the size tags of the project's resource files
+    combine to. Not all of them need differ in what they hold."""
+    from resources.find_resource_filename import size_of_tags
+
+    if not project["platforms"][platform].get("flexible"):
+        return []
+    widths, heights = {0}, {0}
+    root = os.path.join(project["project_dir"], project["resources_dir"])
+    for _, dirs, files in os.walk(root):
+        dirs.sort()
+        for name in files:
+            (width, height), _ = size_of_tags(os.path.splitext(name)[0].split("~")[1:])
+            widths.add(width)
+            heights.add(height)
+    return sorted((w, h) for w in widths for h in heights if (w, h) != (0, 0))
+
+
+def _pack_name(breakpoint_size):
+    """app_resources~200w~228h.pbpack"""
+    width, height = breakpoint_size
+    tags = ([f"{width}w"] if width else []) + ([f"{height}h"] if height else [])
+    return "~".join(["app_resources", *tags]) + ".pbpack"
+
+
+def _resource_definitions(project, platform, breakpoint_size=None):
     """The resources the project declares for one platform, as resource
-    definitions, with the per-platform compatibility rewrites applied."""
+    definitions, with the per-platform compatibility rewrites applied. For
+    a flexible binary, those of its pack for displays of at least
+    breakpoint_size."""
     from resources.resource_map import resource_generator
 
     _load_generators()
-    bld = _Bld(project["project_dir"], project["build_dir"], platform)
+    if breakpoint_size is None:
+        breakpoint_size = _default_breakpoint(project, platform)
+    bld = _Bld(project["project_dir"], project["build_dir"], platform, breakpoint_size)
     sdk_version = tuple(project["platforms"][platform]["sdk_version"])
     definitions = []
     for r in project["resources"]:
@@ -151,13 +284,53 @@ def _resource_definitions(project, platform):
     if project["type"] == "moddable":
         from resources.types.resource_definition import ResourceDefinition
 
-        mod = os.path.join(project["build_dir"], "mods", platform, "mc.xsa")
+        mod = _mod_path(project, platform)
         definitions.append(
             ResourceDefinition(
                 type="raw", name="MOD", file=mod, target_platforms=[platform]
             )
         )
     return definitions
+
+
+def _mod_path(project, platform):
+    return os.path.join(project["build_dir"], "mods", platform, "mc.xsa")
+
+
+def _package_build(lib, platform):
+    """The build of a Pebble package that goes into a build of the project,
+    or None. A flexible binary that requires features also takes what the
+    package built for its class without them: that asks the watch for the
+    features, which only costs the check."""
+    include_dir = os.path.join(lib["path"], "include", lib["name"])
+    if os.path.isdir(os.path.join(include_dir, platform)):
+        return platform
+    parsed = parse_flexible_name(platform)
+    if not parsed or not os.path.isdir(include_dir):
+        return None
+    # Of the package's builds for the class, the one that requires the most
+    # of what this binary requires.
+    best = None
+    for name in sorted(os.listdir(include_dir)):
+        other = parse_flexible_name(name)
+        if not other or other[:2] != parsed[:2] or not set(other[2]) <= set(parsed[2]):
+            continue
+        if best is None or len(other[2]) > len(parse_flexible_name(best)[2]):
+            best = name
+    return best
+
+
+def _required_package_build(lib, platform):
+    build = _package_build(lib, platform)
+    if build is None:
+        hint = ""
+        if parse_flexible_name(platform):
+            hint = ": it has to be built as a flexible project too"
+        raise ProjectError(
+            f"The Pebble package '{lib['name']}' doesn't support the '{platform}' "
+            f"platform{hint}"
+        )
+    return build
 
 
 def _package_resources(project, platform):
@@ -168,13 +341,16 @@ def _package_resources(project, platform):
         media = lib.get("pebble", {}).get("resources", {}).get("media")
         if not media:
             continue
-        resources_dir = os.path.join(lib["path"], "resources", platform)
+        build = _required_package_build(lib, platform)
+        resources_dir = os.path.join(lib["path"], "resources", build)
         if not os.path.isdir(resources_dir):
             raise ProjectError(
                 f"Package {lib['name']} is missing resources for the {platform} platform"
             )
         for resource in media:
-            if platform not in resource.get("targetPlatforms", [platform]):
+            # What the package's build has, which is not this one's when the
+            # package was built without its features.
+            if not platform_matches(build, resource.get("targetPlatforms", [build])):
                 continue
             reso = os.path.join(
                 resources_dir, f"{resource['file']}.{resource['name']}.reso"
@@ -190,8 +366,9 @@ def _package_resources(project, platform):
 
 def _resource_inputs(project, platform):
     inputs = []
-    for d in _resource_definitions(project, platform):
-        inputs.extend(os.path.join(project["project_dir"], s) for s in d.sources)
+    for breakpoint_size in [None, *_resource_breakpoints(project, platform)]:
+        for d in _resource_definitions(project, platform, breakpoint_size):
+            inputs.extend(os.path.join(project["project_dir"], s) for s in d.sources)
     inputs.extend(_package_resources(project, platform).values())
     return sorted(set(inputs))
 
@@ -290,8 +467,26 @@ def configure(args):
 
     # Platforms.
     installed = _installed_platforms(sdk_root)
+    # In the order they are asked for; an entry may ask for capabilities, and
+    # so for several platforms.
     requested = info.get("targetPlatforms") or installed
-    platforms = [p for p in requested if p in installed]
+    app_memory = _app_memory(info)
+    platforms, names = [], []
+    if info.get("flexible") and project_type == "moddable":
+        raise ProjectError("A Moddable project cannot be flexible yet")
+    if info.get("flexible"):
+        platforms = _flexible_builds(info, installed, sdk_root)
+        # What installs the pbw only knows platforms by name.
+        names = [p for p in platforms if p in pebble_platforms]
+    else:
+        for selector in requested:
+            matched = [p for p in installed if platform_matches(p, [selector])]
+            platforms += [p for p in matched if p not in platforms]
+            # What installs the pbw only knows platforms by name.
+            by_name = selector in pebble_platforms or not matched
+            names += [n for n in ([selector] if by_name else matched) if n not in names]
+    if "targetPlatforms" in info:
+        info["targetPlatforms"] = names
     if args.platforms:
         unknown = sorted(set(args.platforms) - set(platforms))
         if unknown:
@@ -308,13 +503,22 @@ def configure(args):
             f"{', '.join(installed)}"
         )
 
+    if (
+        platforms
+        and project_type == "app"
+        and not info.get("flexible")
+        and not args.platforms
+    ):
+        _bezel_note(platforms, installed)
+
     platform_info = {}
     for p in platforms:
         desc = pebble_platforms[p]
-        sdk_dir = os.path.join(sdk_root, p)
-        major, minor = _sdk_version(sdk_dir)
+        include_dir = sdk_component(sdk_root, p, "include")
+        major, minor = _sdk_version(include_dir)
         platform_info[p] = {
-            "sdk_dir": sdk_dir,
+            "sdk_include": include_dir,
+            "sdk_lib": sdk_component(sdk_root, p, "lib"),
             "sdk_version": [major, minor],
             "frozen": "FROZEN_AT_REVISION" in desc,
             "defines": desc["DEFINES"],
@@ -322,9 +526,31 @@ def configure(args):
             "max_app_memory_size": desc["MAX_APP_MEMORY_SIZE"],
             "max_worker_memory_size": desc["MAX_WORKER_MEMORY_SIZE"],
             "max_app_binary_size": desc["MAX_APP_BINARY_SIZE"],
+            "flexible": desc.get("FLEXIBLE", False),
             "max_resources_size": desc["MAX_RESOURCES_SIZE"],
             "max_resources_size_appstore": desc["MAX_RESOURCES_SIZE_APPSTORE"],
         }
+        # A flexible binary is given what its project asks for.
+        if desc.get("FLEXIBLE") and app_memory:
+            platform_info[p]["max_app_memory_size"] = app_memory
+            platform_info[p]["max_app_binary_size"] = app_memory
+
+    # A resource for platforms by name is in none of the flexible binaries,
+    # whose code then has no ID for it.
+    flexible_builds = [p for p in platforms if platform_info[p]["flexible"]]
+    by_name = [
+        r.get("name", "?")
+        for r in info.get("resources", {}).get("media", [])
+        if flexible_builds
+        and any(t in installed for t in r.get("targetPlatforms") or [])
+        and not any(platform_matches(p, r["targetPlatforms"]) for p in flexible_builds)
+    ]
+    if by_name:
+        _warn(
+            f"{', '.join(by_name)}: targeted at platforms by name, so in no flexible "
+            'binary. Say what a resource is for with tags, as in "color~rect", or drop '
+            "its targetPlatforms"
+        )
 
     project = {
         "type": project_type,
@@ -447,7 +673,8 @@ def configure(args):
     emit("PEBBLE_CONFIGURE_DEPENDS", configure_depends)
     for p, pinfo in platform_info.items():
         sdk_version = tuple(pinfo["sdk_version"])
-        emit(f"PEBBLE_{p}_SDK_DIR", pinfo["sdk_dir"])
+        emit(f"PEBBLE_{p}_SDK_INCLUDE", pinfo["sdk_include"])
+        emit(f"PEBBLE_{p}_SDK_LIB", pinfo["sdk_lib"])
         emit(f"PEBBLE_{p}_FROZEN", pinfo["frozen"])
         emit(
             f"PEBBLE_{p}_DEFINES",
@@ -462,17 +689,23 @@ def configure(args):
         includes = []
         for lib in pebble_libs:
             lib_include = os.path.join(lib["path"], "include")
-            lib_platform_include = os.path.join(lib_include, lib["name"], p)
-            if not os.path.isdir(lib_platform_include):
-                raise ProjectError(
-                    f"The Pebble package '{lib['name']}' doesn't support the '{p}' platform"
-                )
-            includes += [lib_include, lib_platform_include]
+            lib_build = _required_package_build(lib, p)
+            includes += [lib_include, os.path.join(lib_include, lib["name"], lib_build)]
         emit(f"PEBBLE_{p}_PACKAGE_INCLUDES", includes)
+        borrowed = [
+            lib["name"] for lib in pebble_libs if _required_package_build(lib, p) != p
+        ]
+        if borrowed:
+            _note(
+                f"{p} links what {', '.join(borrowed)} built without all the features it "
+                "requires. That is right for a package that asks for features with "
+                "PBL_IF_<FEATURE>_ELSE or platform_has_feature(), and not for one that "
+                "decides with #ifdef."
+            )
         archives = []
         for lib in pebble_libs:
             if os.path.isdir(os.path.join(lib["path"], "binaries")):
-                archive = _package_archive(lib, p)
+                archive = _package_archive(lib, _required_package_build(lib, p))
                 if archive is None:
                     raise ProjectError(
                         f"Package {lib['name']} is missing a binary for the {p} platform"
@@ -603,7 +836,19 @@ def resources(args):
     is_package = project["type"] == "package"
 
     definitions = _resource_definitions(project, platform)
-    bld = _Bld(project["project_dir"], build_dir, platform)
+    bld = _Bld(
+        project["project_dir"],
+        build_dir,
+        platform,
+        _default_breakpoint(project, platform),
+    )
+    if project["type"] == "moddable" and os.path.exists(_mod_path(project, platform)):
+        with open(_mod_path(project, platform), "rb") as f:
+            error = pebble_project.undeclared_moddable_health_error(
+                project["info"], f.read()
+            )
+        if error:
+            raise ProjectError(error)
 
     # One resource object per resource, named after the file package.json
     # declares (not the platform's variant of it): that is how a package's
@@ -634,6 +879,8 @@ def resources(args):
     files.update(lib_resos)
 
     reso_paths = [path for _, path in own_resos] + list(lib_resos.values())
+    # What every pack of a flexible binary has after the project's own.
+    shared_resos = list(lib_resos.values())
     published_media = project["published_media"]
     id_mapping = None
     if published_media and not is_package:
@@ -647,6 +894,7 @@ def resources(args):
         lut = os.path.join(out_dir, "timeline_resource_table.reso")
         _timeline_table(project, platform, id_mapping, lut)
         reso_paths.append(lut)
+        shared_resos.append(lut)
         layouts = {
             "resources": {"app://images/" + m["name"]: m["id"] for m in published_media}
         }
@@ -691,7 +939,76 @@ def resources(args):
             json.dumps(own_resos, indent=2),
         )
     else:
-        generators.build_pbpack(ball, os.path.join(out_dir, "app_resources.pbpack"))
+        default_pack = os.path.join(out_dir, "app_resources.pbpack")
+        crcs = [generators.build_pbpack(ball, default_pack)]
+
+        # A flexible binary also gets a pack for each larger display its
+        # resource files have variants for. Every pack has the same
+        # resources under the same IDs, so the binary works with any.
+        packs_dir = os.path.join(out_dir, "packs")
+        shutil.rmtree(packs_dir, ignore_errors=True)
+        packs = []
+        default_sources = [d.sources for d in definitions]
+        built = []
+        for breakpoint_size in _resource_breakpoints(project, platform):
+            pack_definitions = _resource_definitions(project, platform, breakpoint_size)
+            if [d.name for d in pack_definitions] != [d.name for d in definitions]:
+                raise ProjectError(
+                    f"The resources of {platform} for displays of at least "
+                    f"{breakpoint_size[0]} x {breakpoint_size[1]} are not those of the "
+                    "smaller ones: a variant for a display size has to be of a resource "
+                    "every display has"
+                )
+            # The same files as the pack such a display gets without this
+            # one: no pack of its own.
+            sources = [d.sources for d in pack_definitions]
+            if sources == _chosen_pack(built, breakpoint_size, default_sources):
+                continue
+            built.append((breakpoint_size, sources))
+            if published_media:
+                pack_files = {d.name: d.sources[0] for d in pack_definitions}
+                _check_published_media(project, platform, {**files, **pack_files})
+
+            name = _pack_name(breakpoint_size)
+            pack_bld = _Bld(
+                project["project_dir"], build_dir, platform, breakpoint_size
+            )
+            pack_reso_dir = os.path.join(packs_dir, os.path.splitext(name)[0])
+            pack_resos = []
+            for d in pack_definitions:
+                source = d.sources[0]
+                rel = declared.get(d.name) or os.path.basename(source)
+                out = os.path.join(pack_reso_dir, f"{rel}.{d.name}.reso")
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                task = Task(pack_bld, [Node(source)], [Node(out)], path=pack_bld.path)
+                resource_generator.generate_object(task, d).dump(Node(out))
+                pack_resos.append(out)
+            pack_ball = os.path.join(pack_reso_dir, "resources.resball")
+            generators.build_resource_ball(
+                pack_resos + shared_resos,
+                Node(pack_ball),
+                resource_id_mapping=id_mapping,
+            )
+            pack_path = os.path.join(packs_dir, name)
+            crcs.append(generators.build_pbpack(pack_ball, pack_path))
+            packs.append(
+                {
+                    "name": name,
+                    "file": pack_path,
+                    "minWidth": breakpoint_size[0],
+                    "minHeight": breakpoint_size[1],
+                }
+            )
+
+        if project["platforms"][platform].get("flexible"):
+            # What the binary knows its packs by. Never 0, which is what a
+            # pack of no set has.
+            set_id = zlib.crc32(struct.pack(f"<{len(crcs)}L", *crcs)) or 1
+            for path in [default_pack] + [pack["file"] for pack in packs]:
+                generators.set_pbpack_set_id(path, set_id)
+        _write_if_changed(
+            os.path.join(out_dir, "resource_packs.json"), json.dumps(packs, indent=2)
+        )
 
 
 # --- binaries -----------------------------------------------------------------
@@ -707,9 +1024,14 @@ def binary(args):
         app_resource_memory_error,
     )
 
-    os.environ["PATH"] = args.toolchain_bin + os.pathsep + os.environ["PATH"]
+    os.environ["CROSS_COMPILE"] = args.cross_compile
     project = _load_project(args.project)
     platform = project["platforms"][args.platform]
+    error = pebble_project.undeclared_health_error(
+        project["info"], inject_metadata.elf_symbol_names(args.elf)
+    )
+    if error:
+        raise ProjectError(error)
     if args.sources_list:
         with open(args.sources_list) as f:
             sources = [s for s in f.read().split(";") if s.endswith(".c")]
@@ -913,14 +1235,22 @@ def bundle(args):
     for platform, files in manifest["platforms"].items():
         pinfo = project["platforms"][platform]
         layouts = os.path.join(project["build_dir"], platform, "layouts.json")
+        with open(
+            os.path.join(project["build_dir"], platform, "resource_packs.json")
+        ) as f:
+            resource_packs = json.load(f)
         binaries.append(
             {
                 "watchapp": files["app"],
                 "worker_bin": files.get("worker"),
                 "resources": files["resources"],
+                "resource_packs": resource_packs,
                 "layouts": layouts if os.path.exists(layouts) else None,
                 "sdk_version": dict(zip(("major", "minor"), pinfo["sdk_version"])),
                 "subfolder": pinfo["bundle_dir"],
+                "platform": bundle_description(
+                    platform, project["info"].get("appMemory")
+                ),
             }
         )
 
@@ -1014,7 +1344,7 @@ def main():
     p.add_argument("--has-worker", action="store_true")
     p.add_argument("--sources-list")
     p.add_argument("--objcopy", required=True)
-    p.add_argument("--toolchain-bin", required=True)
+    p.add_argument("--cross-compile", required=True)
     p.set_defaults(func=binary)
 
     p = sub.add_parser("js")

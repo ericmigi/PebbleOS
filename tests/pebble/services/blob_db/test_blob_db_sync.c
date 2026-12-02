@@ -1,6 +1,8 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
+
 #include <clar.h>
 
 // Fakes
@@ -15,10 +17,11 @@
 
 // FW Includes
 ///////////////
-#include <pbl/services/blob_db/api.h>
-#include <pbl/services/blob_db/sync.h>
-#include <pbl/services/blob_db/util.h>
 #include <pbl/util/size.h>
+
+#include <pebble/services/blob_db/api.h>
+#include <pebble/services/blob_db/sync.h>
+#include <pebble/services/blob_db/util.h>
 
 // Writebacks counter
 ////////////////////////
@@ -86,14 +89,14 @@ void test_blob_db_sync__no_dirty(void) {
   // insert one
   char *key = "key";
   char *value = "value";
-  cl_assert_equal_i(S_SUCCESS, blob_db_insert(BlobDBIdTest, (uint8_t *)key, strlen(key),
-                                              (uint8_t *)value, strlen(value)));
+  cl_assert_equal_i(0, blob_db_insert(BlobDBIdTest, (uint8_t *)key, strlen(key), (uint8_t *)value,
+                                      strlen(value)));
   blob_db_get_dirty_dbs(ids, &num_ids);
   cl_assert_equal_i(num_ids, 1);
   cl_assert(blob_db_get_dirty_list(BlobDBIdTest) != nullptr);
 
   // mark it synced
-  cl_assert_equal_i(S_SUCCESS, blob_db_mark_synced(BlobDBIdTest, (uint8_t *)key, strlen(key)));
+  cl_assert_equal_i(0, blob_db_mark_synced(BlobDBIdTest, (uint8_t *)key, strlen(key)));
   blob_db_get_dirty_dbs(ids, &num_ids);
   cl_assert_equal_i(num_ids, 0);
   cl_assert(blob_db_get_dirty_list(BlobDBIdTest) == nullptr);
@@ -120,7 +123,7 @@ void test_blob_db_sync__dirty_list(void) {
   int value_len = strlen(values[0]);
 
   // insert all keys
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     blob_db_insert(BlobDBIdTest, (uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
   }
 
@@ -128,20 +131,20 @@ void test_blob_db_sync__dirty_list(void) {
   blob_db_get_dirty_dbs(ids, &num_ids);
   cl_assert_equal_i(num_ids, 1);
   dirty_list = blob_db_get_dirty_list(BlobDBIdTest);
-  cl_assert_equal_i(list_count(&dirty_list->node), ARRAY_LENGTH(keys));
+  cl_assert_equal_i(list_count(&dirty_list->node), PBL_ARRAY_SIZE(keys));
 
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     cl_assert(list_find(&dirty_list->node, prv_list_key_comparator, keys[i]) != nullptr);
   }
 
   blob_db_util_free_dirty_list(dirty_list);
 
   // mark one as synced and re-check
-  for (int synced_idx = 1; synced_idx < ARRAY_LENGTH(keys); ++synced_idx) {
+  for (int synced_idx = 1; synced_idx < PBL_ARRAY_SIZE(keys); ++synced_idx) {
     blob_db_mark_synced(BlobDBIdTest, (uint8_t *)keys[synced_idx - 1], key_len);
     dirty_list = blob_db_get_dirty_list(BlobDBIdTest);
-    cl_assert_equal_i(list_count(&dirty_list->node), ARRAY_LENGTH(keys) - synced_idx);
-    for (int i = synced_idx; i < ARRAY_LENGTH(keys); ++i) {
+    cl_assert_equal_i(list_count(&dirty_list->node), PBL_ARRAY_SIZE(keys) - synced_idx);
+    for (int i = synced_idx; i < PBL_ARRAY_SIZE(keys); ++i) {
       cl_assert(list_find(&dirty_list->node, prv_list_key_comparator, keys[i]) != nullptr);
     }
     blob_db_util_free_dirty_list(dirty_list);
@@ -155,11 +158,11 @@ void test_blob_db_sync__sync_all(void) {
   int value_len = strlen(values[0]);
 
   // insert all keys
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     blob_db_insert(BlobDBIdTest, (uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
   }
 
-  cl_assert(blob_db_sync_db(BlobDBIdTest) == S_SUCCESS);
+  cl_assert(blob_db_sync_db(BlobDBIdTest) == 0);
   prv_generate_responses_from_phone();
 
   cl_assert_equal_i(s_num_writebacks, 5);
@@ -172,18 +175,18 @@ void test_blob_db_sync__sync_oom(void) {
   int value_len = strlen(values[0]);
 
   // insert all keys
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     blob_db_insert(BlobDBIdTest, (uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
   }
 
-  cl_assert(blob_db_sync_db(BlobDBIdTest) == S_SUCCESS);
+  cl_assert(blob_db_sync_db(BlobDBIdTest) == 0);
 
   // We have built the dirty list, add more entries.
   // This mimics us performing writes while the sync is ongoing or not having enough memory to
   // build the initial list
   char *extra_keys[] = {"keyA", "keyB"};
   char *extra_values[] = {"valA", "valB"};
-  for (int i = 0; i < ARRAY_LENGTH(extra_keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(extra_keys); ++i) {
     blob_db_insert(BlobDBIdTest, (uint8_t *)extra_keys[i], key_len, (uint8_t *)extra_values[i],
                    value_len);
   }
@@ -200,7 +203,7 @@ void test_blob_db_sync__sync_some(void) {
   int value_len = strlen(values[0]);
 
   // insert all keys, mark some as synced
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     blob_db_insert(BlobDBIdTest, (uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
     // choose two that are not consecutive, that leaves 3 still to be synced
     if (i == 1 || i == 3) {
@@ -208,7 +211,7 @@ void test_blob_db_sync__sync_some(void) {
     }
   }
 
-  cl_assert(blob_db_sync_db(BlobDBIdTest) == S_SUCCESS);
+  cl_assert(blob_db_sync_db(BlobDBIdTest) == 0);
   prv_generate_responses_from_phone();
 
   cl_assert_equal_i(s_num_writebacks, 3);
@@ -221,13 +224,13 @@ void test_blob_db_sync__timeout_and_retry(void) {
   int value_len = strlen(values[0]);
 
   // insert all keys, mark some as synced
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     blob_db_insert(BlobDBIdTest, (uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
   }
 
   s_num_until_timeout = 3;
   s_num_writebacks = 0;
-  cl_assert(blob_db_sync_db(BlobDBIdTest) == S_SUCCESS);
+  cl_assert(blob_db_sync_db(BlobDBIdTest) == 0);
   prv_generate_responses_from_phone();
   cl_assert_equal_i(s_num_writebacks, s_num_until_timeout);
 
@@ -237,7 +240,7 @@ void test_blob_db_sync__timeout_and_retry(void) {
   blob_db_sync_cancel(session);
 
   s_num_until_timeout = 0;
-  cl_assert(blob_db_sync_db(BlobDBIdTest) == S_SUCCESS);
+  cl_assert(blob_db_sync_db(BlobDBIdTest) == 0);
   prv_generate_responses_from_phone();
   cl_assert_equal_i(s_num_writebacks, 5);
 }
@@ -248,15 +251,15 @@ void test_blob_db_sync__sync_while_syncing(void) {
   char *values[] = {"val1", "val2", "val3", "val4", "val5"};
   int value_len = strlen(values[0]);
 
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     blob_db_insert(BlobDBIdTest, (uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
   }
 
-  cl_assert(blob_db_sync_db(BlobDBIdTest) == S_SUCCESS);
+  cl_assert(blob_db_sync_db(BlobDBIdTest) == 0);
 
   // We should throw an error if we get a sync while a db sync in in progress
   int net_allocs = fake_pbl_malloc_num_net_allocs();
-  cl_assert(blob_db_sync_db(BlobDBIdTest) == E_BUSY);
+  cl_assert(blob_db_sync_db(BlobDBIdTest) == -EBUSY);
   cl_assert_equal_i(fake_pbl_malloc_num_net_allocs(), net_allocs);
 
   // Generate some responses so the sync session gets cleaned up
@@ -269,11 +272,11 @@ static BlobDBSyncSession *prv_start_sync_with_two_keys(void) {
   char *values[] = {"val1", "val2"};
   int value_len = strlen(values[0]);
 
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     blob_db_insert(BlobDBIdTest, (uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
   }
 
-  cl_assert(blob_db_sync_db(BlobDBIdTest) == S_SUCCESS);
+  cl_assert(blob_db_sync_db(BlobDBIdTest) == 0);
   BlobDBSyncSession *session = blob_db_sync_get_session_for_id(BlobDBIdTest);
   cl_assert(session != nullptr);
   return session;
@@ -354,11 +357,11 @@ static void prv_fill_stop_return_session(BlobDBId id) {
 
   fake_blob_db_set_id(id);
   blob_db_init_dbs();
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     blob_db_insert(id, (uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
   }
   s_num_writebacks = 0;
-  cl_assert(blob_db_sync_db(id) == S_SUCCESS);
+  cl_assert(blob_db_sync_db(id) == 0);
 }
 
 void test_blob_db_sync__find_session(void) {

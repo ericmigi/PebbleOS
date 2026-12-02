@@ -14,13 +14,6 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/app_cache.h>
-#include <pbl/services/app_session.h>
-#include <pbl/services/blob_db/app_db.h>
-#include <pbl/services/blob_db/pin_db.h>
-#include <pbl/services/persist.h>
-#include <pbl/services/process_management/app_storage.h>
-#include <pbl/services/time.h>
 #include <pbl/task_wdt/task_wdt.h>
 #include <pbl/util/circular_cache.h>
 #include <pbl/util/size.h>
@@ -31,6 +24,13 @@
 #include <apps/system_app_registry.h>
 #include <kernel/event_loop.h>
 #include <kernel/pebble_tasks.h>
+#include <pebble/services/app_cache.h>
+#include <pebble/services/app_session.h>
+#include <pebble/services/blob_db/app_db.h>
+#include <pebble/services/blob_db/pin_db.h>
+#include <pebble/services/persist.h>
+#include <pebble/services/process_management/app_storage.h>
+#include <pebble/services/time.h>
 #include <resource/resource.h>
 
 typedef struct PBL_PACKED RecentApp {
@@ -77,7 +77,7 @@ static const AppRegistryEntry *prv_get_registry_list_entry(AppInstallId id,
     return nullptr;
   }
 
-  for (int i = 0; i < (int)ARRAY_LENGTH(APP_RECORDS); i++) {
+  for (int i = 0; i < (int)PBL_ARRAY_SIZE(APP_RECORDS); i++) {
     if (APP_RECORDS[i].id == id) {
       if (record_order_out) {
         *record_order_out = i + 1;
@@ -91,7 +91,7 @@ static const AppRegistryEntry *prv_get_registry_list_entry(AppInstallId id,
 // optimization: sort the UUID's and then search more quickly. This will most likely
 // require many changes to the JSON generation script.
 AppInstallId app_get_install_id_for_uuid_from_registry(const Uuid *uuid) {
-  for (uint16_t i = 0; i < ARRAY_LENGTH(APP_RECORDS); i++) {
+  for (uint16_t i = 0; i < PBL_ARRAY_SIZE(APP_RECORDS); i++) {
     const AppRegistryEntry *reg_entry = &APP_RECORDS[i];
 
     if (reg_entry->type == AppInstallStorageFw) {
@@ -268,7 +268,7 @@ void app_install_enumerate_entries(AppInstallEnumerateCb cb, void *data) {
   AppInstallEntry *entry = pbl_malloc_check(sizeof(AppInstallEntry));
 
   // Iterate over the registry
-  for (uint32_t i = 0; i < ARRAY_LENGTH(APP_RECORDS); i++) {
+  for (uint32_t i = 0; i < PBL_ARRAY_SIZE(APP_RECORDS); i++) {
     if (app_install_get_entry_for_install_id(APP_RECORDS[i].id, entry)) {
       // if a false is returned from the function, then stop iterating.
       if (cb(entry, data) == false) {
@@ -592,7 +592,7 @@ static GColor prv_hard_coded_color_for_3rd_party_apps(Uuid *uuid) {
 #include "app_install_manager_known_apps.h"
   };
 
-  for (size_t i = 0; i < ARRAY_LENGTH(mappings); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(mappings); i++) {
     if (uuid_equal(uuid, &mappings[i].uuid)) {
       return (GColor){.argb = mappings[i].color_argb};
     }
@@ -627,7 +627,7 @@ static GColor prv_valid_color_from_uuid(GColor color, Uuid *uuid) {
   for (uint8_t *b = &uuid->byte0; b <= &uuid->byte15; b++) {
     uuid_byte_sum += *b;
   }
-  return fall_back_colors[uuid_byte_sum % ARRAY_LENGTH(fall_back_colors)];
+  return fall_back_colors[uuid_byte_sum % PBL_ARRAY_SIZE(fall_back_colors)];
 }
 
 static bool prv_app_install_entry_from_app_db_entry(AppInstallId id, AppDBEntry *db_entry,
@@ -735,7 +735,7 @@ bool app_install_get_entry_for_install_id(AppInstallId install_id, AppInstallEnt
     return rv;
   } else if (app_db_exists_install_id(install_id)) {
     AppDBEntry *db_entry = pbl_malloc_check(sizeof(AppDBEntry));
-    bool rv = (app_db_get_app_entry_for_install_id(install_id, db_entry) == S_SUCCESS);
+    bool rv = (app_db_get_app_entry_for_install_id(install_id, db_entry) == 0);
     if (rv) {
       rv = prv_app_install_entry_from_app_db_entry(install_id, db_entry, entry);
     }
@@ -804,16 +804,18 @@ static const PebbleProcessMd *prv_get_md_for_flash_id(AppInstallId id, bool work
 
   PebbleProcessInfo app_header;
   uint8_t build_id_buffer[BUILD_ID_EXPECTED_LEN];
+  PebblePlatformInfo platform_info;
   const PebbleTask task = worker ? PebbleTask_Worker : PebbleTask_App;
   if (GET_APP_INFO_SUCCESS !=
-      app_storage_get_process_info(&app_header, build_id_buffer, id, task)) {
+      app_storage_get_process_info(&app_header, build_id_buffer, &platform_info, id, task)) {
     PBL_LOG_WRN("Failed to get app from flash with id %" PRIu32, id);
     return nullptr;
   }
 
   // freed in process_manager.c
   PebbleProcessMdFlash *md = pbl_malloc_check(sizeof(PebbleProcessMdFlash));
-  process_metadata_init_with_flash_header(md, &app_header, id, task, build_id_buffer);
+  process_metadata_init_with_flash_header(md, &app_header, id, task, build_id_buffer,
+                                          &platform_info);
   const PebbleProcessMd *const_md = (PebbleProcessMd *)md;
   return const_md;
 }

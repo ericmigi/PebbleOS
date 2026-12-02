@@ -524,7 +524,7 @@ PBL_T_STATIC const char *prv_template_format_specifier(TemplateStringState *stat
     case 'T': { // H:M:S
       char macro_spec[16];
       // Always show the last unit, even if it's 0.
-      macro_units = MIN(macro_units, macro_end - 1);
+      macro_units = PBL_MIN(macro_units, macro_end - 1);
 
       for (int i = macro_units; i < macro_end; i++) {
         char *macro_ptr = macro_spec;
@@ -753,7 +753,7 @@ static void prv_filter_end(TemplateStringState *state) {
 
 PBL_T_STATIC void prv_template_evaluate_filter(TemplateStringState *state, const char *filter_name,
                                                const char *parameters_start) {
-  for (size_t i = 0; i < ARRAY_LENGTH(s_filter_impls); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_filter_impls); i++) {
     if (strcmp(s_filter_impls[i].name, filter_name) == 0) {
       state->position = parameters_start;
       s_filter_impls[i].cb(state);
@@ -778,7 +778,7 @@ static void prv_template_eval(TemplateStringState *state) {
 
     // Copy out the filter name
     char filter_name[MAX_FILTER_NAME_LENGTH];
-    size_t len = MIN(MAX_FILTER_NAME_LENGTH - 1, filter_name_paren - state->position);
+    size_t len = PBL_MIN(MAX_FILTER_NAME_LENGTH - 1, filter_name_paren - state->position);
     strncpy(filter_name, state->position, len);
     filter_name[len] = '\0';
 

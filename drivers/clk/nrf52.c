@@ -5,6 +5,7 @@
 
 #include <pbl/devicetree.h>
 #include <pbl/drivers/clk/nrf52.h>
+#include <pbl/kernel/idle.h>
 #include <pbl/kernel/mmio.h>
 #include <pbl/util/misc.h>
 
@@ -16,15 +17,14 @@
 #define LFCLKSTAT_MASK         (CLOCK_LFCLKSTAT_SRC_MASK | CLOCK_LFCLKSTAT_STATE)
 #define LFCLKSTAT_XTAL_RUNNING (CLOCK_LFCLKSTAT_SRC_XTAL | CLOCK_LFCLKSTAT_STATE)
 
-struct pbl_clk_nrf52 {
-  struct pbl_clk_controller ctrl;
-  uintptr_t base;
-  struct pbl_clk hfxo;
-  struct pbl_clk lfxo;
-};
+// What runs on HFXO is served within this long of its interrupts. The radio replies 150 us after
+// a reception, most of which its handler needs, so nothing is left for an idle hook to undo.
+#define HFXO_WAKE_LATENCY_US 10U
+
+static struct pbl_idle_latency_request s_hfxo_latency;
 
 static const struct pbl_clk_nrf52 *prv_clock(const struct pbl_clk_controller *ctrl) {
-  return container_of(ctrl, const struct pbl_clk_nrf52, ctrl);
+  return PBL_CONTAINER_OF(ctrl, const struct pbl_clk_nrf52, ctrl);
 }
 
 static inline uint32_t prv_getreg(const struct pbl_clk_nrf52 *clock, uint32_t offset) {
@@ -50,6 +50,7 @@ static int prv_enable(const struct pbl_clk_controller *ctrl, uint32_t id) {
 
   switch (id) {
     case NRF52_CLK_HFCLK:
+      pbl_idle_latency_request_add(&s_hfxo_latency, HFXO_WAKE_LATENCY_US);
       if ((prv_getreg(clock, NRF52_CLOCK_HFCLKSTAT_OFFSET) & HFCLKSTAT_XTAL_RUNNING) !=
           HFCLKSTAT_XTAL_RUNNING) {
         prv_start(clock, NRF52_CLOCK_TASKS_HFCLKSTART_OFFSET,
@@ -75,6 +76,7 @@ static int prv_disable(const struct pbl_clk_controller *ctrl, uint32_t id) {
   switch (id) {
     case NRF52_CLK_HFCLK:
       prv_putreg(clock, NRF52_CLOCK_TASKS_HFCLKSTOP_OFFSET, 1U);
+      pbl_idle_latency_request_remove(&s_hfxo_latency);
       return 0;
     case NRF52_CLK_LFCLK:
       prv_putreg(clock, NRF52_CLOCK_TASKS_LFCLKSTOP_OFFSET, 1U);
@@ -114,18 +116,11 @@ static int prv_get_parent(const struct pbl_clk_controller *ctrl, uint32_t id,
   }
 }
 
-static const struct pbl_clk_controller_ops s_ops = {
+const struct pbl_clk_controller_ops pbl_clk_nrf52_ops = {
   .enable = prv_enable,
   .disable = prv_disable,
   .get_rate = prv_get_rate,
   .get_parent = prv_get_parent,
 };
 
-#define PBL_CLK_NRF52_DEFINE(sym, _name, _base, _hfxo, _lfxo)                               \
-  PBL_CLK_CONTROLLER_STATE_DEFINE(sym, 2);                                                  \
-  PBL_DEVICE_INSTANCE(sym, struct pbl_clk_nrf52, struct pbl_clk_controller, ctrl) {         \
-    .ctrl = PBL_CLK_CONTROLLER_INIT(sym, _name, nullptr, nullptr, &s_ops), .base = (_base), \
-    .hfxo = _hfxo, .lfxo = _lfxo,                                                           \
-  }
-
-#include PBL_DT_INSTANCES(nordic_nrf52832_clock)
+#include PBL_DT_INSTANCES(nordic_nrf52832_clock_clk)

@@ -11,6 +11,7 @@ from struct import pack, unpack
 from subprocess import PIPE, Popen
 
 import stm32_crc
+from cross_compile import tool
 from pbpack import ResourcePack
 
 # Pebble App Metadata Struct
@@ -81,6 +82,21 @@ class InvalidBinaryError(Exception):
     pass
 
 
+def get_nm_output(elf_file):
+    nm_process = Popen([tool("nm"), elf_file], stdout=PIPE)
+    # Popen.communicate returns a tuple of (stdout, stderr)
+    nm_output = nm_process.communicate()[0].decode("utf8")
+
+    if not nm_output:
+        raise InvalidBinaryError()
+
+    return [line.split() for line in nm_output.splitlines()]
+
+
+def elf_symbol_names(elf_file):
+    return [line[-1] for line in get_nm_output(elf_file)]
+
+
 def inject_metadata(
     target_binary,
     target_elf,
@@ -97,17 +113,6 @@ def inject_metadata(
         raise RuntimeError(
             f"Invalid filename <{target_binary}>! The filename should end in .bin"
         )
-
-    def get_nm_output(elf_file):
-        nm_process = Popen(["arm-none-eabi-nm", elf_file], stdout=PIPE)
-        # Popen.communicate returns a tuple of (stdout, stderr)
-        nm_output = nm_process.communicate()[0].decode("utf8")
-
-        if not nm_output:
-            raise InvalidBinaryError()
-
-        nm_output = [line.split() for line in nm_output.splitlines()]
-        return nm_output
 
     def get_symbol_addr(nm_output, symbol):
         # nm output looks like the following...
@@ -132,7 +137,7 @@ def inject_metadata(
         """returns the virtual size (static memory usage, .text + .data + .bss) in bytes"""
 
         readelf_bss_process = Popen(
-            f"arm-none-eabi-readelf -S '{elf_file}'", shell=True, stdout=PIPE
+            f"{tool('readelf')} -S '{elf_file}'", shell=True, stdout=PIPE
         )
         readelf_bss_output = readelf_bss_process.communicate()[0].decode("utf8")
 
@@ -188,9 +193,7 @@ def inject_metadata(
         entries = []
 
         # Non-PIC libraries also embed absolute pointers in .text literal pools.
-        readelf_relocs_process = Popen(
-            ["arm-none-eabi-readelf", "-r", elf_file], stdout=PIPE
-        )
+        readelf_relocs_process = Popen([tool("readelf"), "-r", elf_file], stdout=PIPE)
         readelf_relocs_output = readelf_relocs_process.communicate()[0].decode("utf8")
         lines = readelf_relocs_output.splitlines()
 
@@ -209,7 +212,7 @@ def inject_metadata(
 
         # get any Global Offset Table (.got) entries
         readelf_relocs_process = Popen(
-            ["arm-none-eabi-readelf", "--sections", elf_file], stdout=PIPE
+            [tool("readelf"), "--sections", elf_file], stdout=PIPE
         )
         readelf_relocs_output = readelf_relocs_process.communicate()[0].decode("utf8")
         lines = readelf_relocs_output.splitlines()
@@ -254,6 +257,10 @@ def inject_metadata(
         with open(resources_file, "rb") as f:
             pbpack = ResourcePack.deserialize(f, is_system=False)
             resource_crc = pbpack.get_content_crc()
+            # A pack of a set has the set's ID for a timestamp, and so does
+            # the binary that works with any pack of it.
+            if pbpack.timestamp:
+                timestamp = pbpack.timestamp
     else:
         resource_crc = 0
 
@@ -281,7 +288,9 @@ def inject_metadata(
         struct_version = read_value_at_offset(STRUCT_VERSION_ADDR, "<BB", 2)
         wide_sizes = struct_version >= FIRST_WIDE_SIZE_STRUCT_VERSION
         max_size_field = (
-            MAX_PROCESS_INFO_SIZE_FIELD if wide_sizes else MAX_PROCESS_INFO_SIZE_FIELD_16
+            MAX_PROCESS_INFO_SIZE_FIELD
+            if wide_sizes
+            else MAX_PROCESS_INFO_SIZE_FIELD_16
         )
         size_bits = 24 if wide_sizes else 16
 

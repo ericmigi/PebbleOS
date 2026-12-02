@@ -3,6 +3,7 @@
 
 #include "action_menu_layer.h"
 
+#include "action_menu_theme.h"
 #include "action_menu_window_private.h"
 
 #include <pbl/kernel/assert.h>
@@ -10,9 +11,11 @@
 #include <pbl/util/testing.h>
 
 #include <applib/applib_malloc.auto.h>
+#include <applib/fonts/codepoint.h>
 #include <applib/fonts/fonts.h>
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/text.h>
+#include <applib/graphics/utf8.h>
 #include <applib/platform.h>
 #include <applib/ui/animation.h>
 #include <applib/ui/menu_layer.h>
@@ -21,6 +24,7 @@
 #include <applib/ui/scroll_layer_private.h>
 #include <kernel/ui/kernel_ui.h>
 #include <resource/resource_ids.auto.h>
+#include <shell/prefs.h>
 #include <shell/system_theme.h>
 
 #define INDICATOR          "»"
@@ -63,6 +67,30 @@ static GFont prv_get_item_font(const ActionMenuLayer *aml) {
   return prv_get_font(aml, TextStyleFont_MenuCellTitle);
 }
 
+#if PBL_RECT
+static GFont prv_get_unselected_item_font(const ActionMenuLayer *aml) {
+  // Black and white displays keep the heavier weight; only color displays use the regular cut.
+  return PBL_IF_COLOR_ELSE(action_menu_theme__is_dark_mode(), true)
+             ? aml->layout_cache.font
+             : prv_get_font(aml, TextStyleFont_MenuCellTitleRegular);
+}
+#endif
+
+static GColor prv_glyph_foreground_color(bool selected) {
+  return selected ? action_menu_theme__short_highlight_foreground_color()
+                  : action_menu_theme__foreground_color();
+}
+
+static void prv_refresh_menu_layer_colors(ActionMenuLayer *aml) {
+  menu_layer_set_normal_colors(&aml->menu_layer, action_menu_theme__background_color(),
+                               action_menu_theme__foreground_color());
+  // The action menu draws its own highlight, so keep the menu layer's row fill out of the way.
+  // On black and white displays the highlight background is the inverted color; painting it
+  // across the whole row would hide the rounded selection the cell renderer draws.
+  menu_layer_set_highlight_colors(&aml->menu_layer, action_menu_theme__background_color(),
+                                  action_menu_theme__highlight_foreground_color());
+}
+
 [[maybe_unused]] static int16_t prv_horizontal_inset(const ActionMenuLayer *aml) {
   return (aml->content_size < NumPreferredContentSizes)
              ? menu_cell_basic_horizontal_inset_for_size(aml->content_size)
@@ -91,7 +119,7 @@ static bool prv_is_honeycomb(const ActionMenuLayer *aml) {
 
 static int prv_short_row_count(const ActionMenuLayer *aml) {
   const int capacity = prv_is_honeycomb(aml) ? GLYPHS_PER_ROUND_PAGE : SHORT_COL_COUNT;
-  return (aml->num_short_items + capacity - 1) / capacity;
+  return PBL_DIV_ROUND_UP(aml->num_short_items, capacity);
 }
 
 static int prv_short_row_start(const ActionMenuLayer *aml, int row) {
@@ -103,15 +131,26 @@ static int prv_short_row_start(const ActionMenuLayer *aml, int row) {
     return 0;
   }
   // Distribute the remainder across the first pages instead of leaving an orphan page.
-  return row * (aml->num_short_items / pages) + MIN(row, aml->num_short_items % pages);
+  return row * (aml->num_short_items / pages) + PBL_MIN(row, aml->num_short_items % pages);
 }
 
 #if PBL_ROUND
 //! Only used on round displays to achieve a fish-eye effect
 static GFont prv_get_unfocused_item_font(const ActionMenuLayer *aml) {
-  return prv_get_font(aml, TextStyleFont_Header);
+  return prv_get_font(aml, PBL_IF_COLOR_ELSE(action_menu_theme__is_dark_mode(), true)
+                               ? TextStyleFont_Header
+                               : TextStyleFont_HeaderRegular);
 }
 #endif
+
+//! Textual thin cells use the same unselected font as their wide menu rows
+static GFont prv_get_thin_unselected_text_font(const ActionMenuLayer *aml) {
+#if PBL_ROUND
+  return prv_get_unfocused_item_font(aml);
+#else
+  return prv_get_unselected_item_font(aml);
+#endif
+}
 
 static uint16_t prv_get_num_rows(MenuLayer *menu_layer, uint16_t section_index,
                                  void *callback_context) {
@@ -120,7 +159,7 @@ static uint16_t prv_get_num_rows(MenuLayer *menu_layer, uint16_t section_index,
 }
 
 static void prv_draw_scaled_glyph(GContext *ctx, const char *label, GFont font, const GRect *cell,
-                                  uint8_t *pixels) {
+                                  uint8_t *pixels, GColor text_color) {
 #if CONFIG_SCREEN_COLOR_DEPTH_BITS == 8
   // Reuse the context's font cache while rendering into a small transparent tile.
   memset(pixels, 0, GLYPH_SCRATCH_SIZE * GLYPH_SCRATCH_SIZE);
@@ -137,7 +176,7 @@ static void prv_draw_scaled_glyph(GContext *ctx, const char *label, GFont font, 
   ctx->parent_framebuffer = nullptr;
   ctx->draw_state.clip_box = bounds;
   ctx->draw_state.drawing_box = bounds;
-  ctx->draw_state.text_color = GColorWhite;
+  ctx->draw_state.text_color = text_color;
   graphics_draw_text(ctx, label, font, bounds, GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, nullptr);
   ctx->dest_bitmap = saved_bitmap;
@@ -151,10 +190,10 @@ static void prv_draw_scaled_glyph(GContext *ctx, const char *label, GFont font, 
   for (int y = 0; y < GLYPH_SCRATCH_SIZE; ++y) {
     for (int x = 0; x < GLYPH_SCRATCH_SIZE; ++x) {
       if (pixels[y * GLYPH_SCRATCH_SIZE + x] >> 6) {
-        min_x = MIN(min_x, x);
-        min_y = MIN(min_y, y);
-        max_x = MAX(max_x, x);
-        max_y = MAX(max_y, y);
+        min_x = PBL_MIN(min_x, x);
+        min_y = PBL_MIN(min_y, y);
+        max_x = PBL_MAX(max_x, x);
+        max_y = PBL_MAX(max_y, y);
       }
     }
   }
@@ -220,19 +259,21 @@ static void prv_draw_glyph_columns(GContext *ctx, const GRect *bounds, GFont fon
                                    int column_width, uint8_t *pixels) {
   for (int i = 0; i < num_items; ++i) {
     GRect cell = prv_get_glyph_column_rect(bounds, num_items, i, column_width);
-    if (selected == i) {
+    const bool is_selected = (selected == i);
+    if (is_selected) {
       const GRect highlight = GRect(cell.origin.x + (column_width - GLYPH_CELL_SIZE) / 2,
                                     cell.origin.y, GLYPH_CELL_SIZE, GLYPH_CELL_SIZE);
-      graphics_context_set_fill_color(ctx, GColorDarkGray);
+      graphics_context_set_fill_color(ctx, action_menu_theme__short_highlight_background_color());
       graphics_fill_round_rect(ctx, &highlight, 8, GCornersAll);
     }
+    const GColor text_color = prv_glyph_foreground_color(is_selected);
     if (pixels) {
-      prv_draw_scaled_glyph(ctx, items[i].label, font, &cell, pixels);
+      prv_draw_scaled_glyph(ctx, items[i].label, font, &cell, pixels, text_color);
     } else {
       GRect text = cell;
       text.origin.y +=
           (cell.size.h - fonts_get_font_height(font)) / 2 - fonts_get_font_cap_offset(font);
-      graphics_context_set_text_color(ctx, GColorWhite);
+      graphics_context_set_text_color(ctx, text_color);
       graphics_draw_text(ctx, items[i].label, font, text, GTextOverflowModeTrailingEllipsis,
                          GTextAlignmentCenter, nullptr);
     }
@@ -245,7 +286,6 @@ static PBL_NOINLINE void prv_cell_column_draw(GContext *ctx, struct Layer const 
                                               ActionMenuLayer *aml, ActionMenuItem *items,
                                               int num_items, int sel_idx) {
   const GFont font = aml->layout_cache.font;
-  const int16_t font_height = fonts_get_font_height(font);
   const GRect *layer_bounds = &cell_layer->bounds;
   GRect r = *layer_bounds;
   if (prv_is_glyph_grid(aml)) {
@@ -282,17 +322,24 @@ static PBL_NOINLINE void prv_cell_column_draw(GContext *ctx, struct Layer const 
 #else
   r.size.w /= SHORT_COL_COUNT;
 #endif
-  r.origin.y += (r.size.h - font_height) / 2 - 4;
-
   for (int i = 0; i < num_items; i++) {
     if (!items[i].label) {
       break;
     }
 
+    GFont label_font = font;
+    if (sel_idx != i &&
+        !codepoint_is_emoji(utf8_peek_codepoint((utf8_t *)items[i].label, nullptr))) {
+      // Textual labels get the muted unselected font; keep the bold font for emoji labels so
+      // their glyph size matches the focused cell.
+      label_font = prv_get_thin_unselected_text_font(aml);
+    }
+    r.origin.y = layer_bounds->origin.y + (r.size.h - fonts_get_font_height(label_font)) / 2 - 4;
+
     if (sel_idx == i) {
-      graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorWhite, GColorBlack));
+      graphics_context_set_text_color(ctx, action_menu_theme__short_highlight_foreground_color());
       // Color emoji ignore the text color, so the selection needs a background too
-      graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGray, GColorWhite));
+      graphics_context_set_fill_color(ctx, action_menu_theme__short_highlight_background_color());
 
       const int16_t y_offset = 1;
       const int16_t padding = r.size.w / 6;
@@ -309,16 +356,16 @@ static PBL_NOINLINE void prv_cell_column_draw(GContext *ctx, struct Layer const 
       const int16_t text_padding = 4;
       const int16_t width = (text_size.w <= bg_rect.size.h)
                                 ? bg_rect.size.h
-                                : MIN(text_size.w + 2 * text_padding, bg_rect.size.w);
+                                : PBL_MIN(text_size.w + 2 * text_padding, bg_rect.size.w);
       bg_rect.origin.x += (bg_rect.size.w - width) / 2;
       bg_rect.size.w = width;
 #endif
       graphics_fill_round_rect(ctx, &bg_rect, corner_radius, GCornersAll);
     } else {
-      graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGray, GColorWhite));
+      graphics_context_set_text_color(ctx, action_menu_theme__foreground_color());
     }
 
-    graphics_draw_text(ctx, items[i].label, font, r, GTextOverflowModeTrailingEllipsis,
+    graphics_draw_text(ctx, items[i].label, label_font, r, GTextOverflowModeTrailingEllipsis,
                        GTextAlignmentCenter, nullptr);
     r.origin.x += r.size.w;
   }
@@ -493,7 +540,7 @@ static void prv_cell_item_content_draw_rect(GContext *ctx, const Layer *cell_lay
                                             bool selected, GRect *content_box) {
   char *indicator = nullptr;
   const int16_t horizontal_padding = prv_horizontal_inset(aml);
-  const GFont font = aml->layout_cache.font;
+  const GFont font = selected ? aml->layout_cache.font : prv_get_unselected_item_font(aml);
   if (!item->is_leaf) {
     // If an item is not a leaf, then there would be an indicator when it is focused.  Either
     // we draw the indicator or we force the box to be smaller to force the text to render as
@@ -581,7 +628,7 @@ static void prv_draw_indicator_round(GContext *ctx, const ActionMenuLayer *aml,
                                      const GRect *label_text_container) {
   const int indicator_height = fonts_get_font_height(aml->layout_cache.font);
   const int text_height = aml->layout_cache.item_heights[aml->selected_index];
-  const int content_height = MIN(label_text_container->size.h, text_height + indicator_height);
+  const int content_height = PBL_MIN(label_text_container->size.h, text_height + indicator_height);
 
   GRect content_frame = (GRect){.size = GSize(label_text_container->size.w, content_height)};
   GRect indicator_frame = (GRect){.size = GSize(label_text_container->size.w, indicator_height)};
@@ -638,8 +685,8 @@ static void prv_cell_item_draw(GContext *ctx, const Layer *cell_layer, ActionMen
     // Prevent drawing outside of the context bitmap
     grect_clip(&ctx->draw_state.clip_box, &ctx->dest_bitmap.bounds);
 #endif
-    graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorWhite, GColorBlack));
-    graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(GColorBlack, GColorWhite));
+    graphics_context_set_text_color(ctx, action_menu_theme__highlight_foreground_color());
+    graphics_context_set_fill_color(ctx, action_menu_theme__highlight_background_color());
   }
 
   PBL_IF_RECT_ELSE(prv_cell_item_content_draw_rect, prv_cell_item_content_draw_round)(
@@ -647,7 +694,8 @@ static void prv_cell_item_draw(GContext *ctx, const Layer *cell_layer, ActionMen
 
 #if !defined(CONFIG_RECOVERY_FW) && CONFIG_SCREEN_COLOR_DEPTH_BITS == 8
   const int16_t fade_height = 10;
-  graphics_context_set_compositing_mode(ctx, GCompOpSet);
+  graphics_context_set_compositing_mode(ctx, GCompOpTint);
+  graphics_context_set_tint_color(ctx, action_menu_theme__highlight_background_color());
   if (draw_top_shading) {
     GRect top_bounds = label_text_container;
     top_bounds.origin.y += VERTICAL_PADDING;
@@ -678,7 +726,7 @@ static void prv_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell
     const int base_idx = prv_short_row_start(aml, short_row);
     const int sel_idx = aml->selected_index - (base_idx + aml->num_items);
     const int num_items =
-        MIN(aml->num_short_items, prv_short_row_start(aml, short_row + 1)) - base_idx;
+        PBL_MIN(aml->num_short_items, prv_short_row_start(aml, short_row + 1)) - base_idx;
     prv_cell_column_draw(ctx, cell_layer, aml, (ActionMenuItem *)&aml->short_items[base_idx],
                          num_items, sel_idx);
   }
@@ -709,7 +757,7 @@ static void prv_selection_changed(ActionMenuLayer *aml) {
 
 static void prv_set_selected_index_with_align(ActionMenuLayer *aml, int new_selected_index,
                                               MenuRowAlign align, bool animated) {
-  new_selected_index = CLIP(new_selected_index, 0, aml->num_items + aml->num_short_items - 1);
+  new_selected_index = PBL_CLAMP(new_selected_index, 0, aml->num_items + aml->num_short_items - 1);
   const bool selection_changed = (new_selected_index != aml->selected_index);
 
   if (selection_changed) {
@@ -737,10 +785,16 @@ PBL_T_STATIC void prv_set_selected_index(ActionMenuLayer *aml, int new_selected_
   prv_set_selected_index_with_align(aml, new_selected_index, MenuRowAlignCenter, animated);
 }
 
-static void prv_scroll_handler(ClickRecognizerRef recognizer, void *context) {
+PBL_T_STATIC void prv_scroll_handler(ClickRecognizerRef recognizer, void *context) {
   ActionMenuLayer *aml = context;
   const bool up = (click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP);
-  const int new_idx = aml->selected_index + (up ? -1 : 1);
+  const int last_idx = aml->num_items + aml->num_short_items - 1;
+  int new_idx = aml->selected_index + (up ? -1 : 1);
+  // Like MenuLayer, only wrap on single clicks, not on held repeats
+  if (aml->menu_layer.scroll_wrap_around && !click_recognizer_is_repeating(recognizer) &&
+      ((new_idx < 0) || (new_idx > last_idx))) {
+    new_idx = up ? last_idx : 0;
+  }
   prv_set_selected_index(aml, new_idx, true /* animated */);
 }
 
@@ -780,7 +834,7 @@ static int prv_touch_find_glyph(ActionMenuLayer *aml, GPoint point_on_screen) {
   }
   const int short_row = span.index.row - aml->num_items;
   const int base = prv_short_row_start(aml, short_row);
-  const int count = MIN(aml->num_short_items, prv_short_row_start(aml, short_row + 1)) - base;
+  const int count = PBL_MIN(aml->num_short_items, prv_short_row_start(aml, short_row + 1)) - base;
   const bool round = prv_is_honeycomb(aml);
   const int column_width = round ? (frame.size.w - 16) / 4 : frame.size.w / SHORT_COL_COUNT;
   int row_counts[3] = {count};
@@ -845,7 +899,7 @@ static void prv_touch_pan_update(void *widget, GPoint base, GPoint delta) {
   } else {
     // Follow the finger, with at most one page traversed per gesture.
     const int stride = menu->selection.h + GLYPH_CELL_GAP;
-    const int y = base.y + CLIP(delta.y, -stride, stride);
+    const int y = base.y + PBL_CLAMP(delta.y, -stride, stride);
     scroll_layer_set_content_offset(&menu->scroll_layer, GPoint(0, y), false);
   }
 }
@@ -861,20 +915,20 @@ static void prv_touch_pan_snap(void *widget, GPoint base, GPoint delta, GPoint v
     return;
   }
   const int page = prv_get_menu_layer_row(aml, aml->selected_index) - aml->num_items;
-  const bool flick = ABS((int32_t)velocity.y) >= TOUCH_FLING_MIN_VELOCITY_PX_S;
+  const bool flick = PBL_ABS((int32_t)velocity.y) >= TOUCH_FLING_MIN_VELOCITY_PX_S;
   const int direction = flick ? velocity.y : delta.y;
   const int next_page = page + (direction < 0 ? 1 : -1);
   int index = aml->selected_index;
-  if ((ABS(delta.y) >= GLYPH_PAGE_SWIPE_MIN || flick) && next_page >= 0 &&
+  if ((PBL_ABS(delta.y) >= GLYPH_PAGE_SWIPE_MIN || flick) && next_page >= 0 &&
       next_page < prv_short_row_count(aml)) {
     index = aml->num_items + prv_short_row_start(aml, next_page);
   }
   prv_set_selected_index_with_align(aml, index, MenuRowAlignNone, false);
   const GPoint target = GPoint(
       0, (menu->scroll_layer.layer.frame.size.h - menu->selection.h) / 2 - menu->selection.y);
-  const int distance = ABS(target.y - scroll_layer_get_content_offset(&menu->scroll_layer).y);
-  const int duration = flick ? CLIP(2000 * distance / ABS((int32_t)velocity.y),
-                                    GLYPH_PAGE_SETTLE_MIN_MS, GLYPH_PAGE_SETTLE_MAX_MS)
+  const int distance = PBL_ABS(target.y - scroll_layer_get_content_offset(&menu->scroll_layer).y);
+  const int duration = flick ? PBL_CLAMP(2000 * distance / PBL_ABS((int32_t)velocity.y),
+                                         GLYPH_PAGE_SETTLE_MIN_MS, GLYPH_PAGE_SETTLE_MAX_MS)
                              : GLYPH_PAGE_SETTLE_MAX_MS;
   scroll_layer_touch_settle(&menu->scroll_layer, target, duration);
 }
@@ -923,7 +977,8 @@ static int16_t prv_get_cell_padding(ActionMenuLayer *aml) {
   return default_sep_height;
 #else
   const int16_t line_height = fonts_get_font_height(aml->layout_cache.font);
-  const int16_t sep_height = MAX(prv_small_cell_height(aml) - line_height, default_sep_height) + 1;
+  const int16_t sep_height =
+      PBL_MAX(prv_small_cell_height(aml) - line_height, default_sep_height) + 1;
   return prv_aml_is_short(aml) ? sep_height - SHORT_CELL_EXTRA : sep_height;
 #endif
 }
@@ -948,7 +1003,7 @@ static int16_t prv_get_cell_height_cb(struct MenuLayer *menu_layer, MenuIndex *c
 #else
   const int16_t max_visible_height = line_height * MAX_NUM_VISIBLE_LINES;
   const int16_t actual_height = aml->layout_cache.item_heights[cell_index->row];
-  return (VERTICAL_PADDING * 2) + MIN(max_visible_height, actual_height);
+  return (VERTICAL_PADDING * 2) + PBL_MIN(max_visible_height, actual_height);
 #endif
 }
 
@@ -1001,7 +1056,7 @@ static void prv_draw_separator_cb(GContext *ctx, const Layer *cell_layer, MenuIn
     const int16_t offset_y = (cell_layer_bounds->size.h / 2) + nudge_down;
     GPoint separator_start_point =
         gpoint_add(cell_layer_bounds->origin, GPoint(offset_x, offset_y));
-    graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGray, GColorWhite));
+    graphics_context_set_stroke_color(ctx, action_menu_theme__foreground_color());
 
     separator_start_point.y += config->separator.h;
     for (int i = 0; i < config->separator.h; i++) {
@@ -1030,12 +1085,12 @@ static int16_t prv_get_header_height_cb(struct MenuLayer *menu_layer, uint16_t s
 
   for (int16_t idx = 0; idx < aml->num_items; idx++) {
     int16_t item_height = aml->layout_cache.item_heights[idx];
-    total_h += MIN(max_visible_height, item_height);
+    total_h += PBL_MIN(max_visible_height, item_height);
   }
 
   const int16_t header_padding = 6 * aml->num_items;
   const int16_t header_height = ((bounds->size.h - total_h) / 2) - padding;
-  return MAX(header_height - header_padding, 0);
+  return PBL_MAX(header_height - header_padding, 0);
 }
 
 static void prv_draw_header_cb(GContext *ctx, const Layer *cell_layer, uint16_t section_index,
@@ -1077,7 +1132,7 @@ static void prv_changed_proc(Layer *layer) {
     const int16_t font_height = prv_get_cell_height_cb(&aml->menu_layer, &index, aml);
     const int16_t cell_padding = prv_get_cell_padding(aml);
     const int num_visible_rows =
-        MIN(prv_get_num_rows(&aml->menu_layer, 0, aml), SHORT_ITEM_MAX_ROWS_SPALDING);
+        PBL_MIN(prv_get_num_rows(&aml->menu_layer, 0, aml), SHORT_ITEM_MAX_ROWS_SPALDING);
     menu_layer_frame.size.h =
         (font_height * num_visible_rows) + (cell_padding * (num_visible_rows - 1));
     grect_align(&menu_layer_frame, aml_bounds, GAlignCenter, true /* clip */);
@@ -1087,8 +1142,9 @@ static void prv_changed_proc(Layer *layer) {
 }
 
 static void prv_update_proc(Layer *layer, GContext *ctx) {
-#if PBL_ROUND
   ActionMenuLayer *aml = (ActionMenuLayer *)layer;
+  prv_refresh_menu_layer_colors(aml);
+#if PBL_ROUND
   const int num_rows = prv_get_num_rows(&aml->menu_layer, 0, aml);
   const bool paged = prv_is_honeycomb(aml);
   const int max_visible_rows = SHORT_ITEM_MAX_ROWS_SPALDING;
@@ -1099,8 +1155,8 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
     const int16_t arrow_layer_height = (aml_bounds->size.h - menu_layer_frame->size.h) / 2;
 
     const int row = prv_get_menu_layer_row(aml, aml->selected_index);
-    const GColor bg_color = GColorBlack;
-    const GColor fg_color = PBL_IF_COLOR_ELSE(GColorDarkGray, GColorWhite);
+    const GColor bg_color = action_menu_theme__background_color();
+    const GColor fg_color = action_menu_theme__foreground_color();
 
     GRect arrow_rect = (GRect){.size = GSize(aml_bounds->size.w, arrow_layer_height)};
     if (paged ? row > 0 : row >= max_visible_rows - 1) {
@@ -1194,10 +1250,14 @@ void action_menu_layer_init(ActionMenuLayer *aml, const GRect *frame) {
   aml->layer.update_proc = prv_update_proc;
 
   menu_layer_init(&aml->menu_layer, &aml->layer.bounds);
-  menu_layer_set_normal_colors(&aml->menu_layer, GColorBlack,
-                               PBL_IF_COLOR_ELSE(GColorDarkGray, GColorWhite));
-  // The action menu is drawn on black and has its own look, independent of the system accent
-  menu_layer_set_highlight_colors(&aml->menu_layer, GColorBlack, GColorWhite);
+#if !defined(CONFIG_RECOVERY_FW)
+  // Prefs are only readable from system UI
+  if (system_theme_is_system_ui()) {
+    menu_layer_set_scroll_wrap_around(&aml->menu_layer,
+                                      shell_prefs_get_menu_scroll_wrap_around_enable());
+  }
+#endif
+  prv_refresh_menu_layer_colors(aml);
 #if PBL_ROUND
   menu_layer_pad_bottom_enable(&aml->menu_layer, false);
 #endif

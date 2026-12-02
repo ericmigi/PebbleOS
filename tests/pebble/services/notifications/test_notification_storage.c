@@ -2,11 +2,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/fs/fs.h>
-#include <pbl/services/notifications/notification_storage.h>
-#include <pbl/services/notifications/notification_storage_private.h>
+#include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
 #include <clar.h>
+#include <pebble/services/notifications/notification_storage.h>
+#include <pebble/services/notifications/notification_storage_private.h>
 
 // Stubs
 ////////////////////////////////////
@@ -15,6 +16,12 @@
 #include <fake_spi_flash.h>
 
 extern void notification_storage_reset(void);
+
+static bool s_dismissal_sync;
+
+bool alerts_preferences_get_notification_dismissal_sync(void) {
+  return s_dismissal_sync;
+}
 
 typedef void (*pbl_work_call_fn_t)(void *data);
 
@@ -43,15 +50,15 @@ static TimelineItemAction actions[] = {
   {.id = 0,
    .type = TimelineItemActionTypeResponse,
    .attr_list =
-       {.num_attributes = ARRAY_LENGTH(action1_attributes), .attributes = action1_attributes}},
+       {.num_attributes = PBL_ARRAY_SIZE(action1_attributes), .attributes = action1_attributes}},
   {.id = 1,
    .type = TimelineItemActionTypeResponse,
    .attr_list =
-       {.num_attributes = ARRAY_LENGTH(action2_attributes), .attributes = action2_attributes}},
+       {.num_attributes = PBL_ARRAY_SIZE(action2_attributes), .attributes = action2_attributes}},
   {.id = 2,
    .type = TimelineItemActionTypeResponse,
    .attr_list = {
-     .num_attributes = ARRAY_LENGTH(action3_attributes), .attributes = action3_attributes
+     .num_attributes = PBL_ARRAY_SIZE(action3_attributes), .attributes = action3_attributes
    }},
 };
 
@@ -77,6 +84,7 @@ void test_notification_storage__initialize(void) {
   fake_pfs_mount();
   pbl_fs_format("/");
   notification_storage_reset();
+  s_dismissal_sync = false;
 }
 
 void test_notification_storage__cleanup(void) {
@@ -145,7 +153,7 @@ static Attribute s_string_attributes[] = {
   {.id = AttributeIdSender, .cstring = s_sender_buffer},
 };
 static AttributeList s_string_attr_list = {
-  .num_attributes = ARRAY_LENGTH(s_string_attributes),
+  .num_attributes = PBL_ARRAY_SIZE(s_string_attributes),
   .attributes = s_string_attributes,
 };
 
@@ -176,7 +184,7 @@ static bool prv_recovering_items_iterator_callback(void *data,
                                                    const TimelineItem *item) {
   RecoveringNotificationItemsIteratorContext *context = data;
   cl_assert(item);
-  cl_assert(context->item_count < ARRAY_LENGTH(context->expected_ids));
+  cl_assert(context->item_count < PBL_ARRAY_SIZE(context->expected_ids));
   cl_assert(uuid_equal(&item->header.id, &context->expected_ids[context->item_count]));
   context->item_count++;
   return true;
@@ -197,11 +205,11 @@ void test_notification_storage__basic(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -222,6 +230,53 @@ void test_notification_storage__basic(void) {
   cl_assert_equal_b(notification_storage_get(&invalid_uuid, &r), false);
 }
 
+void test_notification_storage__count_excludes_removed_notifications(void) {
+  TimelineItem first = {
+    .header = {
+      .id = UuidMake(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+      .type = TimelineItemTypeNotification,
+      .layout = LayoutIdGeneric,
+    },
+  };
+  TimelineItem second = first;
+  second.header.id = UuidMake(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+  cl_assert_equal_i(notification_storage_get_count(), 0);
+  notification_storage_store(&first);
+  notification_storage_store(&second);
+  cl_assert_equal_i(notification_storage_get_count(), 2);
+
+  notification_storage_remove(&first.header.id);
+  cl_assert_equal_i(notification_storage_get_count(), 1);
+}
+
+void test_notification_storage__count_skips_hidden_notifications(void) {
+  TimelineItem unread = {
+    .header = {
+      .id = UuidMake(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+      .type = TimelineItemTypeNotification,
+      .layout = LayoutIdGeneric,
+    },
+  };
+  TimelineItem dismissed = unread;
+  dismissed.header.id = UuidMake(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  TimelineItem actioned = unread;
+  actioned.header.id = UuidMake(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+  notification_storage_store(&unread);
+  notification_storage_store(&dismissed);
+  notification_storage_store(&actioned);
+  notification_storage_set_status(&dismissed.header.id, TimelineItemStatusDismissed);
+  notification_storage_set_status(&actioned.header.id, TimelineItemStatusActioned);
+
+  // Without dismissal sync the Notifications app shows acted-on notifications too
+  s_dismissal_sync = false;
+  cl_assert_equal_i(notification_storage_get_count(), 3);
+
+  s_dismissal_sync = true;
+  cl_assert_equal_i(notification_storage_get_count(), 1);
+}
+
 void test_notification_storage__iterate_strings_after_skips_old_and_deleted_payloads(void) {
   TimelineItem older = {
     .header =
@@ -232,7 +287,7 @@ void test_notification_storage__iterate_strings_after_skips_old_and_deleted_payl
           .layout = LayoutIdGeneric,
         },
     .attr_list = {
-      .num_attributes = ARRAY_LENGTH(attributes),
+      .num_attributes = PBL_ARRAY_SIZE(attributes),
       .attributes = attributes,
     },
   };
@@ -279,7 +334,7 @@ void test_notification_storage__iterate_strings_after_skips_corrupt_record(void)
           .layout = LayoutIdGeneric,
         },
     .attr_list = {
-      .num_attributes = ARRAY_LENGTH(attributes),
+      .num_attributes = PBL_ARRAY_SIZE(attributes),
       .attributes = attributes,
     },
   };
@@ -301,7 +356,7 @@ void test_notification_storage__iterate_strings_after_skips_corrupt_record(void)
   notification_storage_iterate_strings_after(0, &s_string_attr_list, sizeof(s_title_buffer),
                                              prv_recovering_items_iterator_callback, &context);
 
-  cl_assert_equal_i(context.item_count, ARRAY_LENGTH(context.expected_ids));
+  cl_assert_equal_i(context.item_count, PBL_ARRAY_SIZE(context.expected_ids));
 }
 
 void test_notification_storage__multiple(void) {
@@ -319,11 +374,11 @@ void test_notification_storage__multiple(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -416,11 +471,11 @@ void test_notification_storage__remove_single(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -448,7 +503,7 @@ void test_notification_storage__exists_matches_deleted(void) {
           .timestamp = 0x53f0dda5,
         },
     .attr_list = {
-      .num_attributes = ARRAY_LENGTH(attributes),
+      .num_attributes = PBL_ARRAY_SIZE(attributes),
       .attributes = attributes,
     },
   };
@@ -482,11 +537,11 @@ void test_notification_storage__set_actioned_flag(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -523,11 +578,11 @@ void test_notification_storage__remove_multiple_first(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -583,11 +638,11 @@ void test_notification_storage__remove_add(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -691,11 +746,11 @@ void test_notification_storage__remove_add_compress(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -738,7 +793,7 @@ void test_notification_storage__remove_add_compress(void) {
   free(r.allocated_buffer);
 
   const size_t block_size = file_size / 4;
-  int erase_count = block_size / notif_size + (((block_size % notif_size) > 0) ? 1 : 0);
+  int erase_count = PBL_DIV_ROUND_UP(block_size, notif_size);
   int j;
   for (j = 0; j < erase_count; j++) {
     e.header.id = uuids[j];
@@ -821,11 +876,11 @@ void test_notification_storage__find_ancs_id(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -912,11 +967,11 @@ void test_notification_storage__find_by_timestamp(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -1018,11 +1073,11 @@ void test_notification_storage__should_detect_corruption(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };
@@ -1080,11 +1135,11 @@ void test_notification_storage__rewrite_skips_deleted(void) {
         },
     .attr_list =
         {
-          .num_attributes = ARRAY_LENGTH(attributes),
+          .num_attributes = PBL_ARRAY_SIZE(attributes),
           .attributes = attributes,
         },
     .action_group = {
-      .num_actions = ARRAY_LENGTH(actions),
+      .num_actions = PBL_ARRAY_SIZE(actions),
       .actions = actions,
     }
   };

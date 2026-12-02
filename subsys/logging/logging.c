@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef CONFIG_CONSOLE
+#include <pbl/console/console.h>
+#endif
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/syscall.h>
 #include <pbl/logging/backend.h>
@@ -14,18 +17,10 @@
 #include <pbl/util/byteorder.h>
 #include <pbl/util/string.h>
 
-#ifndef PBL_NO_LINKER_SCRIPT
-extern const struct pbl_log_backend __pbl_log_backends_start[];
-extern const struct pbl_log_backend __pbl_log_backends_end[];
-#else
-extern const struct pbl_log_backend __pbl_log_backends_start[] PBL_UNSORTED_SECTION_START(
-    pbl_log_be);
-extern const struct pbl_log_backend __pbl_log_backends_end[] PBL_UNSORTED_SECTION_END(pbl_log_be);
-#endif
+PBL_ITERABLE_SECTION_DECLARE(const struct pbl_log_backend, log_backends);
 
-#define PRV_FOREACH_BACKEND(_backend)                                     \
-  for (const struct pbl_log_backend *_backend = __pbl_log_backends_start; \
-       _backend < __pbl_log_backends_end; _backend++)
+#define PRV_FOREACH_BACKEND(_backend) \
+  PBL_ITERABLE_SECTION_FOREACH(const struct pbl_log_backend, log_backends, _backend)
 
 bool g_pbl_log_enabled = true;
 
@@ -72,14 +67,6 @@ const struct pbl_log_backend *pbl_log_backend_get_by_name(const char *name) {
   }
 
   return nullptr;
-}
-
-void pbl_log_early_init(void) {
-  PRV_FOREACH_BACKEND(backend) {
-    if (backend->api->early_init) {
-      backend->api->early_init(backend);
-    }
-  }
 }
 
 void pbl_log_init(void) {
@@ -287,10 +274,16 @@ void pbl_log_fault(const char *src_filename, int src_line_number, const char *fm
   char buffer[96];
   va_list ap;
   va_start(ap, fmt);
-  vsniprintf(buffer, sizeof(buffer), fmt, ap);
+  vsnprintf(buffer, sizeof(buffer), fmt, ap);
   va_end(ap);
 
   kernel_pbl_log_from_fault_handler(src_filename, (uint16_t)src_line_number, buffer);
+
+#if defined(CONFIG_CONSOLE) && !defined(CONFIG_LOG_BACKEND_UART)
+  // Without the UART backend, nothing else would show a fault on the console
+  pbl_console_write_raw(buffer, strlen(buffer));
+  pbl_console_write_raw("\r\n", 2U);
+#endif
 }
 
 #ifdef CONFIG_SHELL

@@ -12,10 +12,6 @@
 #include <pbl/kernel/compiler.h>
 #include <pbl/kernel/fatal.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/battery/battery_state.h>
-#include <pbl/services/bluetooth/ble_hrm.h>
-#include <pbl/services/notifications/alerts_private.h>
-#include <pbl/services/notifications/do_not_disturb.h>
 #include <pbl/util/size.h>
 #include <pbl/util/struct.h>
 
@@ -25,6 +21,9 @@
 #include <applib/graphics/text_resources.h>
 #include <apps/system/timeline/text_node.h>
 #include <kernel/events.h>
+#include <pebble/services/battery/battery_state.h>
+#include <pebble/services/notifications/alerts_private.h>
+#include <pebble/services/notifications/do_not_disturb.h>
 #include <process_management/app_install_manager.h>
 #include <resource/resource_ids.auto.h>
 
@@ -50,9 +49,6 @@ typedef struct LauncherAppGlanceSettingsState {
   bool is_pebble_app_connected;
   bool is_airplane_mode_enabled;
   bool is_quiet_time_enabled;
-#ifdef CONFIG_SERVICE_BLE_HRM
-  bool is_sharing_hrm;
-#endif
 } LauncherAppGlanceSettingsState;
 
 typedef struct LauncherAppGlanceSettings {
@@ -66,21 +62,18 @@ typedef struct LauncherAppGlanceSettings {
   EventServiceInfo pebble_app_event_info;
   EventServiceInfo airplane_mode_event_info;
   EventServiceInfo quiet_time_event_info;
-#ifdef CONFIG_SERVICE_BLE_HRM
-  EventServiceInfo hrm_sharing_event_info;
-#endif
 } LauncherAppGlanceSettings;
 
 static KinoReel *prv_get_icon(LauncherAppGlanceStructured *structured_glance) {
   LauncherAppGlanceSettings *settings_glance =
       launcher_app_glance_structured_get_data(structured_glance);
-  return NULL_SAFE_FIELD_ACCESS(settings_glance, icon, nullptr);
+  return PBL_NULL_SAFE_FIELD_ACCESS(settings_glance, icon, nullptr);
 }
 
 static const char *prv_get_title(LauncherAppGlanceStructured *structured_glance) {
   LauncherAppGlanceSettings *settings_glance =
       launcher_app_glance_structured_get_data(structured_glance);
-  return NULL_SAFE_FIELD_ACCESS(settings_glance, title, nullptr);
+  return PBL_NULL_SAFE_FIELD_ACCESS(settings_glance, title, nullptr);
 }
 
 //! Returns where the subtitle font draws its digits, relative to the top of a subtitle line
@@ -100,10 +93,10 @@ static void prv_charging_icon_node_draw_cb(GContext *ctx, const GRect *rect,
   // Stretch the closest bolt to the digit height
   const GRect digits = prv_get_digit_frame(ctx, structured_glance);
   const int16_t h = digits.size.h;
-  const bool is_large = (h >= (int16_t)ARRAY_LENGTH(s_charging_icon_rows_large));
+  const bool is_large = (h >= (int16_t)PBL_ARRAY_SIZE(s_charging_icon_rows_large));
   const ChargingIconRow *rows = is_large ? s_charging_icon_rows_large : s_charging_icon_rows_small;
-  const int16_t num_rows = is_large ? ARRAY_LENGTH(s_charging_icon_rows_large)
-                                    : ARRAY_LENGTH(s_charging_icon_rows_small);
+  const int16_t num_rows = is_large ? PBL_ARRAY_SIZE(s_charging_icon_rows_large)
+                                    : PBL_ARRAY_SIZE(s_charging_icon_rows_small);
   const int16_t width =
       (is_large ? CHARGING_ICON_LARGE_WIDTH : CHARGING_ICON_SMALL_WIDTH) * h / num_rows;
 
@@ -115,7 +108,7 @@ static void prv_charging_icon_node_draw_cb(GContext *ctx, const GRect *rect,
     for (int16_t y = 0; y < h; y++) {
       const ChargingIconRow *row = &rows[y * num_rows / h];
       const int16_t x = row->x * h / num_rows;
-      const int16_t w = MAX(1, (row->x + row->w) * h / num_rows - x);
+      const int16_t w = PBL_MAX(1, (row->x + row->w) * h / num_rows - x);
       graphics_fill_rect(ctx,
                          &GRect(rect->origin.x + x, rect->origin.y + digits.origin.y + y, w, 1));
     }
@@ -137,7 +130,7 @@ static void prv_battery_icon_node_draw_cb(GContext *ctx, const GRect *rect,
   const GRect digits = prv_get_digit_frame(ctx, structured_glance);
   const int16_t h = digits.size.h;
   const int16_t w = h * 16 / 9;
-  const int16_t border = MAX(2, h * 2 / 9);
+  const int16_t border = PBL_MAX(2, h * 2 / 9);
   const int16_t tip_w = border;
 
   if (render) {
@@ -153,7 +146,7 @@ static void prv_battery_icon_node_draw_cb(GContext *ctx, const GRect *rect,
       {0, h - 1},
     };
     GPath battery_silhouette_path = (GPath){
-      .num_points = ARRAY_LENGTH(battery_silhouette_path_points),
+      .num_points = PBL_ARRAY_SIZE(battery_silhouette_path_points),
       .points = (GPoint *)battery_silhouette_path_points,
       .offset = origin,
     };
@@ -183,7 +176,7 @@ static void prv_battery_icon_node_draw_cb(GContext *ctx, const GRect *rect,
     // Adjust fill width for charge percentage, never filling below 10%
     uint8_t clipped_charge_percent =
         settings_glance->glance_state.battery_charge_state.charge_percent;
-    clipped_charge_percent = CLIP(clipped_charge_percent, (uint8_t)10, (uint8_t)100);
+    clipped_charge_percent = PBL_CLAMP(clipped_charge_percent, (uint8_t)10, (uint8_t)100);
     battery_fill_rect.size.w = battery_fill_rect.size.w * clipped_charge_percent / (int16_t)100;
     // Fill the battery silhouette based on the charge percent
     graphics_context_set_fill_color(ctx, battery_fill_color);
@@ -203,7 +196,7 @@ static void prv_battery_percent_dynamic_text_node_update(
   LauncherAppGlanceSettings *settings_glance =
       launcher_app_glance_structured_get_data(structured_glance);
   if (settings_glance) {
-    buffer_size = MIN(sizeof(settings_glance->battery_percent_text), buffer_size);
+    buffer_size = PBL_MIN(sizeof(settings_glance->battery_percent_text), buffer_size);
     strncpy(buffer, settings_glance->battery_percent_text, buffer_size);
     buffer[buffer_size - 1] = '\0';
   }
@@ -273,9 +266,6 @@ static void prv_destructor(LauncherAppGlanceStructured *structured_glance) {
     event_service_client_unsubscribe(&settings_glance->pebble_app_event_info);
     event_service_client_unsubscribe(&settings_glance->airplane_mode_event_info);
     event_service_client_unsubscribe(&settings_glance->quiet_time_event_info);
-#ifdef CONFIG_SERVICE_BLE_HRM
-    event_service_client_unsubscribe(&settings_glance->hrm_sharing_event_info);
-#endif
     kino_reel_destroy(settings_glance->icon);
   }
   app_free(settings_glance);
@@ -303,11 +293,6 @@ static bool prv_mute_notifications_allow_calls_only(void) {
 
 static uint32_t prv_get_resource_id_for_connectivity_status(
     LauncherAppGlanceSettings *settings_glance) {
-#ifdef CONFIG_SERVICE_BLE_HRM
-  if (settings_glance->glance_state.is_sharing_hrm) {
-    return RESOURCE_ID_CONNECTIVITY_SHARING_HRM;
-  }
-#endif
   if (settings_glance->glance_state.is_airplane_mode_enabled) {
     return RESOURCE_ID_CONNECTIVITY_BLUETOOTH_AIRPLANE_MODE;
   } else if (!settings_glance->glance_state.is_pebble_app_connected) {
@@ -357,23 +342,12 @@ static void prv_event_handler(PebbleEvent *event, void *context) {
             event->bluetooth.comm_session_event.is_open;
       }
       break;
-    case PBL_BT_PEBBLE_STATE_EVENT:
+    case PEBBLE_BT_STATE_EVENT:
       settings_glance->glance_state.is_airplane_mode_enabled = bt_ctl_is_airplane_mode_on();
       break;
     case PEBBLE_DO_NOT_DISTURB_EVENT:
       settings_glance->glance_state.is_quiet_time_enabled = do_not_disturb_is_active();
       break;
-#ifdef CONFIG_SERVICE_BLE_HRM
-    case PEBBLE_BLE_HRM_SHARING_STATE_UPDATED_EVENT: {
-      const bool prev_is_sharing = settings_glance->glance_state.is_sharing_hrm;
-      const bool is_sharing = (event->bluetooth.le.hrm_sharing_state.subscription_count > 0);
-      if (prev_is_sharing == is_sharing) {
-        return;
-      }
-      settings_glance->glance_state.is_sharing_hrm = is_sharing;
-      break;
-    }
-#endif
     default:
       pbl_panic();
   }
@@ -432,9 +406,6 @@ LauncherAppGlance *launcher_app_glance_settings_create(const AppMenuNode *node) 
     .is_pebble_app_connected = prv_is_pebble_app_connected(),
     .is_airplane_mode_enabled = bt_ctl_is_airplane_mode_on(),
     .is_quiet_time_enabled = do_not_disturb_is_active(),
-#ifdef CONFIG_SERVICE_BLE_HRM
-    .is_sharing_hrm = ble_hrm_is_sharing(),
-#endif
   };
 
   // Refresh the glance now that we have set the first state of the glance
@@ -445,14 +416,10 @@ LauncherAppGlance *launcher_app_glance_settings_create(const AppMenuNode *node) 
                          PEBBLE_BATTERY_STATE_CHANGE_EVENT, structured_glance);
   prv_subscribe_to_event(&settings_glance->pebble_app_event_info, PEBBLE_COMM_SESSION_EVENT,
                          structured_glance);
-  prv_subscribe_to_event(&settings_glance->airplane_mode_event_info, PBL_BT_PEBBLE_STATE_EVENT,
+  prv_subscribe_to_event(&settings_glance->airplane_mode_event_info, PEBBLE_BT_STATE_EVENT,
                          structured_glance);
   prv_subscribe_to_event(&settings_glance->quiet_time_event_info, PEBBLE_DO_NOT_DISTURB_EVENT,
                          structured_glance);
-#ifdef CONFIG_SERVICE_BLE_HRM
-  prv_subscribe_to_event(&settings_glance->hrm_sharing_event_info,
-                         PEBBLE_BLE_HRM_SHARING_STATE_UPDATED_EVENT, structured_glance);
-#endif
 
   return &structured_glance->glance;
 }

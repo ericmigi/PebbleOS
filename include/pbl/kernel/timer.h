@@ -16,7 +16,7 @@
  *
  * @code{.c}
  * static void prv_expired(struct pbl_timer *timer) {
- *   struct foo *foo = container_of(timer, struct foo, timer);
+ *   struct foo *foo = PBL_CONTAINER_OF(timer, struct foo, timer);
  *   ...
  * }
  *
@@ -44,6 +44,8 @@ struct pbl_timer {
  * @brief Static initializer for a timer.
  *
  * @param _fn Callback.
+ *
+ * @note rust/pebbleos builds the same object: change both together.
  */
 #define PBL_TIMER_INITIALIZER(_fn) {.fn = (_fn)}
 

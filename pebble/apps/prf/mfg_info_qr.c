@@ -4,9 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include <pbl/bluetooth/types.h>
-#include <pbl/services/battery/battery_state.h>
-#include <pbl/services/bluetooth/local_id.h>
+#include <pbl/bluetooth/addr.h>
 #include <pbl/util/size.h>
 #include <pbl/version.h>
 
@@ -19,6 +17,8 @@
 #include <applib/ui/window.h>
 #include <mfg/mfg_info.h>
 #include <mfg/mfg_serials.h>
+#include <pebble/services/battery/battery_state.h>
+#include <pebble/services/bluetooth/local_id.h>
 #include <process_management/pebble_process_md.h>
 #include <process_state/app_state/app_state.h>
 
@@ -47,8 +47,8 @@ static const ColorTable s_color_table[] = {
 static const char *prv_get_color_short_name(WatchInfoColor color) {
   // Pointer-based iteration so an empty table (boards with no color list)
   // compiles without a `< 0` unsigned comparison warning.
-  for (const ColorTable *entry = s_color_table; entry < s_color_table + ARRAY_LENGTH(s_color_table);
-       entry++) {
+  for (const ColorTable *entry = s_color_table;
+       entry < s_color_table + PBL_ARRAY_SIZE(s_color_table); entry++) {
     if (entry->color == color) {
       return entry->short_name;
     }
@@ -81,7 +81,7 @@ static void prv_handle_init(void) {
   strncpy(data->serial_buffer, serial_number, MFG_SERIAL_NUMBER_SIZE);
   data->serial_buffer[MFG_SERIAL_NUMBER_SIZE] = '\0';
 
-  bt_local_id_copy_address_mac_string(data->bt_mac_buffer);
+  bt_local_id_copy_address_string(data->bt_mac_buffer);
 
   BatteryChargeState battery_state = battery_get_charge_state();
   uint16_t battery_mv = battery_state_get_voltage();

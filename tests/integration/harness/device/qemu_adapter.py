@@ -106,7 +106,7 @@ class QemuAdapter(DeviceAdapter):
         if not machine or machine == "unknown":
             raise HarnessError(f"board {self.build.board} declares no QEMU machine")
 
-        if config.get("CONFIG_PLATFORM_EMERY") or config.get("CONFIG_PLATFORM_FLINT"):
+        if config.get("CONFIG_DT_HAS_QEMU_PEBBLE_AUDIO_ENABLED"):
             machine_args = [
                 "-machine",
                 f"{machine},audiodev=snd0",
@@ -115,6 +115,10 @@ class QemuAdapter(DeviceAdapter):
             ]
         else:
             machine_args = ["-machine", machine]
+
+        bt_addr = self._bt_addr("CONFIG_NIMBLE_ID_ADDR_QEMU")
+        if bt_addr:
+            machine_args += ["-global", f"pebble-sysctrl.bt-addr={bt_addr}"]
 
         return [
             self._qemu(),
@@ -244,14 +248,7 @@ class QemuAdapter(DeviceAdapter):
         )
         from libpebble2.communication.transports.qemu.protocol import QemuBattery
 
-        from harness.connections.qemu import QemuProtocolConnection
-
         packet = QemuBattery(percent=percent, charging=charging)
-        for connection in self.connections:
-            if isinstance(connection, QemuProtocolConnection):
-                connection.send_to_qemu(packet)
-                return
-        # The port serves one client at a time; nothing holds it.
         transport = QemuTransport("127.0.0.1", self.pebble_port)
         transport.connect()
         try:

@@ -53,14 +53,17 @@ function(pbl_link_native)
       -sSTACK_SIZE=1048576
       -sINITIAL_MEMORY=134217728
       -sALLOW_MEMORY_GROWTH
-      --preload-file ${PBL_PBPACK}@/system_resources.pbpack
       --shell-file ${CMAKE_CURRENT_BINARY_DIR}/shell.html
     )
-    # The page lays out the platform's watch frames.
-    configure_file(${PBL_BASE}/soc/posix/emscripten/shell.html shell.html @ONLY)
-    set_property(TARGET pebbleos APPEND PROPERTY LINK_DEPENDS
-      ${PBL_PBPACK} ${CMAKE_CURRENT_BINARY_DIR}/shell.html)
-    file(GLOB frames ${PBL_BASE}/soc/posix/emscripten/frames/${PBL_PLATFORM_NAME}/*.png)
+    set_property(TARGET pebbleos APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/shell.html)
+    if(PBL_PBPACK)
+      target_link_options(pebbleos PRIVATE --preload-file ${PBL_PBPACK}@/system_resources.pbpack)
+      set_property(TARGET pebbleos APPEND PROPERTY LINK_DEPENDS ${PBL_PBPACK})
+    endif()
+    # The page lays out the frames of the watch the board stands for.
+    set(PBL_EMSCRIPTEN_FRAME ${CONFIG_POSIX_EMSCRIPTEN_FRAME})
+    configure_file(${PBL_BASE}/soc/native/posix/emscripten/shell.html shell.html @ONLY)
+    file(GLOB frames ${PBL_BASE}/soc/native/posix/emscripten/frames/${PBL_EMSCRIPTEN_FRAME}/*.png)
     foreach(frame ${frames})
       cmake_path(GET frame FILENAME name)
       configure_file(${frame} ${name} COPYONLY)
@@ -135,6 +138,10 @@ function(pbl_link_firmware)
   )
   get_property(link_options GLOBAL PROPERTY PBL_LINK_OPTIONS)
   target_link_options(pebbleos PRIVATE ${link_options})
+  if(NOT CONFIG_XIP)
+    # Code and data share the RAM the image runs from
+    target_link_options(pebbleos PRIVATE -Wl,--no-warn-rwx-segments)
+  endif()
   set_property(TARGET pebbleos APPEND PROPERTY LINK_DEPENDS ${ldscript})
   add_custom_target(pbl_linker_script DEPENDS ${ldscript})
   add_dependencies(pebbleos pbl_linker_script)
@@ -143,6 +150,13 @@ function(pbl_link_firmware)
   set(hex ${PROJECT_BINARY_DIR}/pebbleos.hex)
   set(bin ${PROJECT_BINARY_DIR}/pebbleos.bin)
   set(objcopy_args -S -R .stack -R .priv_bss -R .bss -R .retained)
+  # An image that runs from RAM is stored in its flash partition
+  set(hex_args "")
+  if(NOT CONFIG_XIP)
+    math(EXPR load_offset
+      "${CONFIG_FLASH_BASE} + ${CONFIG_FLASH_OFFSET} + ${CONFIG_FIRMWARE_OFFSET} - ${CONFIG_SRAM_BASE}")
+    set(hex_args --change-addresses=${load_offset})
+  endif()
 
   if(CONFIG_PBLBOOT)
     # The bootloader expects an image header ahead of the firmware.
@@ -166,7 +180,7 @@ function(pbl_link_firmware)
       WORKING_DIRECTORY ${PBL_BASE} VERBATIM)
   else()
     add_custom_command(OUTPUT ${hex}
-      COMMAND ${CMAKE_OBJCOPY} ${objcopy_args} -O ihex ${elf} ${hex}
+      COMMAND ${CMAKE_OBJCOPY} ${objcopy_args} ${hex_args} -O ihex ${elf} ${hex}
       DEPENDS pebbleos VERBATIM)
     add_custom_command(OUTPUT ${bin}
       COMMAND ${CMAKE_OBJCOPY} ${objcopy_args} -O binary ${elf} ${bin}
@@ -209,6 +223,7 @@ function(pbl_link_firmware)
     list(APPEND artifacts ${sizes_stamp})
   endif()
   add_custom_target(pbl_firmware ALL DEPENDS ${artifacts})
+  pbl_images(${hex})
   # So is the log dictionary, which the logging subsystem builds.
   if(TARGET pbl_log_dict)
     add_dependencies(pbl_firmware pbl_log_dict)
@@ -246,6 +261,8 @@ function(pbl_link_firmware)
   if(CMAKE_GENERATOR MATCHES "Ninja")
     get_filename_component(toolchain_root ${CMAKE_C_COMPILER} DIRECTORY)
     get_filename_component(toolchain_root ${toolchain_root} DIRECTORY)
+    execute_process(COMMAND ${CMAKE_C_COMPILER} -dumpmachine
+      OUTPUT_VARIABLE toolchain_target OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     add_custom_target(sbom
       COMMAND ${PBL_TOOLCHAIN_ENV} ${PYTHON_EXECUTABLE} ${PBL_BASE}/tools/cmake/sbom.py generate
               --ninja ${CMAKE_MAKE_PROGRAM}
@@ -255,6 +272,7 @@ function(pbl_link_firmware)
               --board ${PBL_BOARD_NORMALIZED}
               --variant ${VARIANT}
               --toolchain-root ${toolchain_root}
+              --toolchain-target ${toolchain_target}
               --compiler-version ${CMAKE_C_COMPILER_VERSION}
               --output ${PROJECT_BINARY_DIR}/pebbleos.cdx.json
       DEPENDS pbl_firmware
@@ -307,5 +325,18 @@ function(pbl_link_firmware)
       WORKING_DIRECTORY ${PBL_BASE}
       VERBATIM
     )
+    # What the SDK emulates the platform with, next to its headers.
+    if(PBL_PBPACK)
+      add_custom_target(sdk_emulator
+        COMMAND ${PYTHON_EXECUTABLE} ${PBL_BASE}/tools/cmake/sdk_emulator.py
+                --platform ${PBL_PLATFORM_NAME} --elf ${elf}
+                --spi-flash ${PROJECT_BINARY_DIR}/qemu_spi_flash.bin
+                --layouts ${PBL_LAYOUTS}
+                --output ${PROJECT_BINARY_DIR}/sdk/${PBL_PLATFORM_NAME}/qemu
+        DEPENDS qemu_image_spi
+        COMMENT "Packaging the emulator into ${PROJECT_BINARY_DIR}/sdk"
+        VERBATIM
+      )
+    endif()
   endif()
 endfunction()

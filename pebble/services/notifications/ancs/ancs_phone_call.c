@@ -5,21 +5,23 @@
 #include <string.h>
 
 #include <pbl/kernel/work.h>
-#include <pbl/services/notifications/ancs/ancs_phone_call.h>
-#include <pbl/services/phone_call_util.h>
 
 #include <applib/graphics/utf8.h>
 #include <kernel/events.h>
+#include <pebble/services/notifications/ancs/ancs_notifications.h>
+#include <pebble/services/notifications/ancs/ancs_notifications_util.h>
+#include <pebble/services/notifications/ancs/ancs_phone_call.h>
+#include <pebble/services/phone_call_util.h>
 
 static struct pbl_wallclock_work s_missed_call_work;
 
 static void prv_put_call_event(PhoneEventType type, uint32_t call_identifier,
-                               PebblePhoneCaller *caller, bool ios_9) {
+                               PebblePhoneCaller *caller) {
   PebbleEvent event = {
     .type = PEBBLE_PHONE_EVENT,
     .phone = {
       .type = type,
-      .source = ios_9 ? PhoneCallSource_ANCS : PhoneCallSource_ANCS_Legacy,
+      .source = PhoneCallSource_ANCS,
       .call_identifier = call_identifier,
       .caller = caller,
     }
@@ -51,24 +53,22 @@ static void prv_strip_formatting_chars(char *text) {
   *w_cursor = '\0';
 }
 
-void ancs_phone_call_handle_incoming(uint32_t uid, ANCSProperty properties,
-                                     ANCSAttribute **notif_attributes) {
+void ancs_phone_call_handle_incoming(uint32_t uid,
+                                     const struct pbl_bt_ancs_attr *const *notif_attributes) {
   // This field holds the caller's name if the phone number belongs to a contact,
   // or the actual phone number if it does not belong to a contact
-  const ANCSAttribute *caller_id = notif_attributes[FetchedNotifAttributeIndexTitle];
+  const struct pbl_bt_ancs_attr *caller_id = notif_attributes[ANCS_NOTIF_ATTR_TITLE];
 
-  char caller_id_str[caller_id->length + 1];
-  pbl_pstring16_to_cstring(&caller_id->pstr, caller_id_str);
+  char caller_id_str[caller_id->len + 1];
+  ancs_attr_to_cstring(caller_id, caller_id_str);
   prv_strip_formatting_chars(caller_id_str);
   PebblePhoneCaller *caller = phone_call_util_create_caller(caller_id_str, nullptr);
 
-  const bool ios_9 = (properties & ANCSProperty_iOS9);
-
-  prv_put_call_event(PhoneEventType_Incoming, uid, caller, ios_9);
+  prv_put_call_event(PhoneEventType_Incoming, uid, caller);
 }
 
-void ancs_phone_call_handle_removed(uint32_t uid, bool ios_9) {
-  prv_put_call_event(PhoneEventType_Hide, uid, nullptr, ios_9);
+void ancs_phone_call_handle_removed(uint32_t uid) {
+  prv_put_call_event(PhoneEventType_Hide, uid, nullptr);
 }
 
 bool ancs_phone_call_should_ignore_missed_calls(void) {

@@ -3,10 +3,6 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/sports_layout.h>
-#include <pbl/services/timeline/timeline_layout.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
 #include <pbl/util/units.h>
@@ -16,6 +12,10 @@
 #include <applib/preferred_content_size.h>
 #include <applib/ui/ui.h>
 #include <font_resource_keys.auto.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/sports_layout.h>
+#include <pebble/services/timeline/timeline_layout.h>
 #include <process_state/app_state/app_state.h>
 
 static_assert(AttributeIdRankAway + 1 == AttributeIdRankHome,
@@ -141,7 +141,7 @@ static GTextNode *prv_broadcaster_header_constructor(const LayoutLayer *layout_r
                                                      const LayoutNodeConstructorConfig *config) {
   const char *broadcaster =
       attribute_get_string(layout_ref->attributes, AttributeIdBroadcaster, "");
-  if (IS_EMPTY_STRING(broadcaster)) {
+  if (PBL_IS_EMPTY_STRING(broadcaster)) {
     return nullptr;
   }
   static const LayoutNodeTextBufferConfig s_broadcaster_header_config = {
@@ -207,7 +207,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   };
   static const LayoutNodeVerticalConfig s_vertical_config = {
     .container.extent.node.type = LayoutNodeType_Vertical,
-    .container.num_nodes = ARRAY_LENGTH(s_vertical_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(s_vertical_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&s_vertical_config_nodes,
     .container.extent.offset.y = CARD_MARGIN_TOP,
     .container.extent.margin.h = CARD_MARGIN_TOP + CARD_MARGIN_BOTTOM,
@@ -262,7 +262,7 @@ static GTextNode *prv_create_team_node(const LayoutLayer *layout_ref, int team_o
   };
   const LayoutNodeVerticalConfig vertical_config = {
     .container.extent.node.type = LayoutNodeType_Vertical,
-    .container.num_nodes = ARRAY_LENGTH(vertical_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(vertical_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&vertical_config_nodes,
     .container.extent.offset.y = TEAM_MARGIN_TOP,
     .container.extent.margin.h = TEAM_MARGIN_TOP + TEAM_MARGIN_BOTTOM,

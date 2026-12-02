@@ -8,11 +8,11 @@
 #include <pbl/pp/endpoint.h>
 #include <pbl/pp/send.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/phone_call_util.h>
-#include <pbl/services/phone_pp.h>
 #include <pbl/util/math.h>
 
 #include <kernel/events.h>
+#include <pebble/services/phone_call_util.h>
+#include <pebble/services/phone_pp.h>
 
 PBL_LOG_MODULE_DEFINE(service_phone_pp, CONFIG_SERVICE_PHONE_PP_LOG_LEVEL);
 
@@ -53,12 +53,12 @@ static bool get_call_info_from_msg(const uint8_t *msg, unsigned int length, Pebb
   msg_length += 4;
 
   uint8_t caller_number_size = *msg++;
-  memcpy(&info->caller_number, msg, MIN(caller_number_size, sizeof(info->caller_number)));
+  memcpy(&info->caller_number, msg, PBL_MIN(caller_number_size, sizeof(info->caller_number)));
   msg += caller_number_size;
   msg_length += caller_number_size + 1;
 
   uint8_t caller_name_size = *msg++;
-  memcpy(&info->caller_name, msg, MIN(caller_name_size, sizeof(info->caller_name)));
+  memcpy(&info->caller_name, msg, PBL_MIN(caller_name_size, sizeof(info->caller_name)));
   msg_length += caller_name_size + 1;
 
   // Ensure that we haven't run off the end of our buffer
@@ -254,6 +254,5 @@ void phone_protocol_msg_callback(struct pbl_pp_session *session, const uint8_t *
 }
 
 #ifndef CONFIG_RECOVERY_FW
-PBL_PP_ENDPOINT_DEFINE_MAIN(PBL_PP_ENDPOINT_PHONE, PBL_PP_ACCESS_PRIVATE,
-                            phone_protocol_msg_callback);
+PBL_PP_ENDPOINT_DEFINE_MAIN(PBL_PP_ENDPOINT_PHONE, phone_protocol_msg_callback);
 #endif

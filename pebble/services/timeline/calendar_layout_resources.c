@@ -3,8 +3,9 @@
 
 #include <stddef.h>
 
-#include <pbl/services/timeline/calendar_layout_resources.h>
 #include <pbl/util/size.h>
+
+#include <pebble/services/timeline/calendar_layout_resources.h>
 
 static_assert(offsetof(CalendarIconImage, size) == offsetof(GDrawCommandImage, size), "");
 static_assert(sizeof(CalendarIconImage) == offsetof(GDrawCommandImage, command_list.commands), "");
@@ -26,7 +27,7 @@ CalendarStartIcon g_calendar_start_icon = {
       {
         .type = GDrawCommandTypePath,
         .fill_color = {.argb = GColorBlackARGB8},
-        .num_points = STATIC_ARRAY_LENGTH(GPoint, START_ICON_POINTS),
+        .num_points = PBL_STATIC_ARRAY_SIZE(GPoint, START_ICON_POINTS),
       },
   .points = START_ICON_POINTS,
 };
@@ -42,7 +43,7 @@ CalendarEndIcon g_calendar_end_icon = {
       {
         .type = GDrawCommandTypePath,
         .fill_color = {.argb = GColorBlackARGB8},
-        .num_points = STATIC_ARRAY_LENGTH(GPoint, END_ICON_POINTS),
+        .num_points = PBL_STATIC_ARRAY_SIZE(GPoint, END_ICON_POINTS),
       },
   .points = END_ICON_POINTS,
 };

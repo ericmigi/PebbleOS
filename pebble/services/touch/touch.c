@@ -8,15 +8,15 @@
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/syscall.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/event_service.h>
-#include <pbl/services/touch/touch.h>
-#include <pbl/services/touch/touch_event.h>
-#include <pbl/services/touch/touch_session.h>
 
 #include <applib/platform.h>
 #include <kernel/event_loop.h>
 #include <kernel/events.h>
 #include <kernel/pebble_tasks.h>
+#include <pebble/services/event_service.h>
+#include <pebble/services/touch/touch.h>
+#include <pebble/services/touch/touch_event.h>
+#include <pebble/services/touch/touch_session.h>
 #include <syscall/syscall.h>
 
 PBL_LOG_MODULE_DEFINE(service_touch, CONFIG_SERVICE_TOUCH_LOG_LEVEL);
@@ -405,11 +405,15 @@ void touch_handle_gesture(TouchGesture gesture, int16_t x, int16_t y) {
 
 // Reported X and Y ranges, after the touchscreen's axis swap.
 static uint16_t prv_range_x(void) {
-  return TOUCH->props.swapped_x_y ? TOUCH->props.size_y : TOUCH->props.size_x;
+  const struct pbl_touch_props *props = pbl_touch_get_props(TOUCH);
+
+  return props->swapped_x_y ? props->size_y : props->size_x;
 }
 
 static uint16_t prv_range_y(void) {
-  return TOUCH->props.swapped_x_y ? TOUCH->props.size_x : TOUCH->props.size_y;
+  const struct pbl_touch_props *props = pbl_touch_get_props(TOUCH);
+
+  return props->swapped_x_y ? props->size_x : props->size_y;
 }
 
 // Maps a coordinate from the touchscreen's range to the framebuffer's.

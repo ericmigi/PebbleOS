@@ -10,10 +10,10 @@
 PBL_DEVICE_CLASS_DEFINE(pbl_uart_class, "uart");
 
 static const struct pbl_uart *prv_uart(const struct pbl_device *dev) {
-  return container_of(dev, const struct pbl_uart, dev);
+  return PBL_CONTAINER_OF(dev, const struct pbl_uart, dev);
 }
 
-int pbl_uart_init(const struct pbl_device *dev) {
+int pbl_uart_dev_init(const struct pbl_device *dev) {
   const struct pbl_uart *uart = prv_uart(dev);
   struct pbl_uart_state *state = uart->state;
   int ret;
@@ -55,6 +55,10 @@ int pbl_uart_early_init(const struct pbl_uart *uart, const struct pbl_uart_confi
 
   if (cfg->baudrate == 0U) {
     return -EINVAL;
+  }
+
+  if (uart->ops->early_init == nullptr) {
+    return -ENOTSUP;
   }
 
   ret = uart->ops->early_init(uart);

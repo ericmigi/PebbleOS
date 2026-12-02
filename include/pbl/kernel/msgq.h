@@ -4,6 +4,7 @@
 #pragma once
 
 #include <pbl/kernel/types.h>
+#include <pbl/util/math.h>
 
 struct pbl_poll_group;
 
@@ -64,6 +65,8 @@ struct pbl_msgq {
  * @param buffer Storage of at least @p size * @p max bytes.
  * @param size Size of one message in bytes.
  * @param max Capacity in messages.
+ *
+ * @note rust/pebbleos builds the same object: change both together.
  */
 #define PBL_MSGQ_INITIALIZER(buffer, size, max) \
   {.buf = (buffer), .msg_size = (size), .max_msgs = (max)}
@@ -77,7 +80,7 @@ struct pbl_msgq {
  * @param size Size of one message in bytes.
  * @param max Capacity in messages.
  */
-#define PBL_MSGQ_STATIC_BUF(size, max) ((uint32_t[((size) *(max) + 3) / 4]){})
+#define PBL_MSGQ_STATIC_BUF(size, max) ((uint32_t[PBL_DIV_ROUND_UP((size) *(max), 4)]){})
 
 /**
  * @brief Define a queue with its own storage, usable without pbl_msgq_init().

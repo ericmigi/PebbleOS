@@ -17,7 +17,7 @@
 #define COUNTRST_TIMEOUT_US 1000U
 
 static const struct pbl_pwm_sf32lb_lptim *prv_lptim(const struct pbl_pwm_controller *ctrl) {
-  return container_of(ctrl, const struct pbl_pwm_sf32lb_lptim, ctrl);
+  return PBL_CONTAINER_OF(ctrl, const struct pbl_pwm_sf32lb_lptim, ctrl);
 }
 
 static inline uint32_t prv_getreg(const struct pbl_pwm_sf32lb_lptim *lptim, uint32_t offset) {
@@ -44,12 +44,12 @@ static int prv_apply(const struct pbl_pwm_controller *ctrl, uint8_t channel,
   }
   freq /= 1000U;
 
-  period = (uint32_t)MIN((state->period * freq) / PBL_NSEC_PER_SEC, LPTIM_ARR_MASK + 1ULL);
+  period = (uint32_t)PBL_MIN((state->period * freq) / PBL_NSEC_PER_SEC, LPTIM_ARR_MASK + 1ULL);
   if (period < 2U) {
     return -EINVAL;
   }
 
-  duty = (uint32_t)MIN((state->duty_cycle * freq) / PBL_NSEC_PER_SEC, period);
+  duty = (uint32_t)PBL_MIN((state->duty_cycle * freq) / PBL_NSEC_PER_SEC, period);
 
   // Running, the output is high up to the compare value with WAVPOL set and low with it
   // cleared; stopped, it is at the WAVPOL level
@@ -89,13 +89,7 @@ static int prv_apply(const struct pbl_pwm_controller *ctrl, uint8_t channel,
 
 int pbl_pwm_sf32lb_lptim_init(const struct pbl_device *dev) {
   const struct pbl_pwm_sf32lb_lptim *lptim =
-      container_of(dev, const struct pbl_pwm_sf32lb_lptim, ctrl.dev);
-  int ret;
-
-  ret = pbl_device_init(&lptim->clk.ctrl->dev);
-  if (ret != 0) {
-    return ret;
-  }
+      PBL_CONTAINER_OF(dev, const struct pbl_pwm_sf32lb_lptim, ctrl.dev);
 
   prv_putreg(lptim, SF32LB52_LPTIM_CR_OFFSET, 0U);
   prv_putreg(lptim, SF32LB52_LPTIM_CFGR_OFFSET, 0U);

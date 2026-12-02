@@ -1,8 +1,6 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include <pbl/services/app_glances/app_glance_service.h>
-#include <pbl/services/blob_db/app_glance_db.h>
 #include <pbl/util/size.h>
 #include <pbl/util/testing.h>
 
@@ -11,6 +9,8 @@
 #include <apps/system/launcher/default/menu_layer.h>
 #include <apps/system/launcher/default/menu_layer_private.h>
 #include <clar.h>
+#include <pebble/services/app_glances/app_glance_service.h>
+#include <pebble/services/blob_db/app_glance_db.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
 
@@ -19,14 +19,13 @@ static GContext s_ctx;
 // Fakes
 /////////////////////
 
-#include <pbl/services/timeline/timeline_resources.h>
-
 #include <fake_content_indicator.h>
 #include <fake_pfs.h>
 #include <fake_settings.h>
 #include <fake_spi_flash.h>
 #include <fixtures/load_test_resources.h>
 #include <fixtures/screen_grid.h>
+#include <pebble/services/timeline/timeline_resources.h>
 
 extern const uint16_t g_timeline_resources[][TimelineResourceSizeCount];
 #define TIMELINE_RESOURCE_TEST_FAKE_PNG (9999 | 0x80000000)
@@ -113,7 +112,7 @@ static const LauncherMenuLayerTestAppNode s_fake_app_nodes[LauncherMenuLayerTest
 
 AppMenuNode *app_menu_data_source_get_node_at_index(AppMenuDataSource *source, uint16_t row_index) {
   cl_assert(source);
-  cl_assert(row_index < ARRAY_LENGTH(s_fake_app_nodes));
+  cl_assert(row_index < PBL_ARRAY_SIZE(s_fake_app_nodes));
   const LauncherMenuLayerTestAppNode *test_node = &s_fake_app_nodes[row_index];
   static AppMenuNode node_copy;
   node_copy = test_node->node;
@@ -129,7 +128,7 @@ AppMenuNode *app_menu_data_source_get_node_at_index(AppMenuDataSource *source, u
 
 uint16_t app_menu_data_source_get_count(AppMenuDataSource *source) {
   cl_assert(source);
-  return ARRAY_LENGTH(s_fake_app_nodes);
+  return PBL_ARRAY_SIZE(s_fake_app_nodes);
 }
 
 static GBitmap s_default_app_icon_bitmap;
@@ -385,7 +384,7 @@ void test_launcher_menu_layer__no_icon_app_with_glance(void) {
   };
   cl_assert_equal_i(app_glance_db_insert_glance(
                         &s_fake_app_nodes[LauncherMenuLayerTestApp_NoIcon].node.uuid, &glance),
-                    S_SUCCESS);
+                    0);
 
   prv_render_launcher_menu_layer(LauncherMenuLayerTestApp_NoIcon);
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
@@ -416,8 +415,7 @@ static void prv_insert_glances_for_app_selected_and_apps_above_and_below_with_gl
     snprintf(glance.slices[0].icon_and_subtitle.template_string,
              sizeof(glance.slices[0].icon_and_subtitle.template_string), "%s glance",
              s_fake_app_nodes[i].node.name);
-    cl_assert_equal_i(app_glance_db_insert_glance(&s_fake_app_nodes[i].node.uuid, &glance),
-                      S_SUCCESS);
+    cl_assert_equal_i(app_glance_db_insert_glance(&s_fake_app_nodes[i].node.uuid, &glance), 0);
   }
 }
 
@@ -502,7 +500,7 @@ void test_launcher_menu_layer__no_icon_app_with_glance_pdc(void) {
   };
   cl_assert_equal_i(app_glance_db_insert_glance(
                         &s_fake_app_nodes[LauncherMenuLayerTestApp_NoIcon].node.uuid, &glance),
-                    S_SUCCESS);
+                    0);
 
   prv_render_launcher_menu_layer(LauncherMenuLayerTestApp_NoIcon);
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));

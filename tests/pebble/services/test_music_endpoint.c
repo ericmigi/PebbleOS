@@ -4,15 +4,15 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/pp/protocol.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/music.h>
-#include <pbl/services/music_endpoint.h>
-#include <pbl/services/music_endpoint_types.h>
-#include <pbl/services/music_internal.h>
 #include <pbl/util/size.h>
 
 #include <applib/graphics/gtypes.h>
 #include <clar.h>
 #include <kernel/events.h>
+#include <pebble/services/music.h>
+#include <pebble/services/music_endpoint.h>
+#include <pebble/services/music_endpoint_types.h>
+#include <pebble/services/music_internal.h>
 #include <stubs_imaging.h>
 
 // Stubs & Fakes
@@ -150,10 +150,7 @@ static void prv_set_dummy_server_connected(bool connected) {
 }
 
 static GBitmap *prv_make_album_art(void) {
-  GBitmap *bitmap = pbl_zalloc(sizeof(*bitmap));
-  bitmap->addr = pbl_zalloc(4);
-  bitmap->palette = pbl_zalloc(sizeof(GColor));
-  return bitmap;
+  return pbl_zalloc(sizeof(GBitmap));
 }
 
 static void prv_assert_no_data_sent_cb(uint16_t endpoint_id, const uint8_t *data,
@@ -212,8 +209,9 @@ void test_music_endpoint__initialize(void) {
   fake_rtc_init(0, 0);
   fake_comm_session_init();
   music_init();
+  music_album_art_retain();
 
-  s_transport = fake_transport_create(PBL_PP_DESTINATION_SYSTEM, nullptr, nullptr);
+  s_transport = fake_transport_create(PBL_PP_DESTINATION_SYSTEM, nullptr);
   fake_transport_set_connected(s_transport, true /* connected */);
 
   // Simulate connecting Pebble mobile app:
@@ -221,6 +219,7 @@ void test_music_endpoint__initialize(void) {
 }
 
 void test_music_endpoint__cleanup(void) {
+  music_album_art_release();
   fake_comm_session_process_send_next();
 
   // Simulate disconnecting Pebble mobile app:
@@ -308,6 +307,20 @@ void test_music_endpoint__no_art_response_latches_generation(void) {
   cl_assert_equal_i(event.media.type, PebbleMediaEventTypeAlbumArtUpdated);
 }
 
+void test_music_endpoint__per_field_track_change_bumps_generation(void) {
+  music_update_now_playing("one", 3, "artist", 6, "album", 5);
+  music_set_album_art(nullptr, music_get_now_playing_generation());
+  const uint8_t generation = music_get_now_playing_generation();
+
+  music_update_track_title("one", 3);
+  cl_assert_equal_i(music_get_now_playing_generation(), generation);
+  cl_assert(music_album_art_is_current());
+
+  music_update_track_title("two", 3);
+  cl_assert(music_get_now_playing_generation() != generation);
+  cl_assert(!music_album_art_is_current());
+}
+
 void test_music_endpoint__held_art_is_released_when_transfer_starts(void) {
   music_update_now_playing("first", 5, "artist", 6, "album", 5);
   music_set_album_art(prv_make_album_art(), music_get_now_playing_generation());
@@ -322,6 +335,60 @@ void test_music_endpoint__held_art_is_released_when_transfer_starts(void) {
   s_imaging_will_receive_handlers[ImagingImageTypeAlbumArt](generation);
   cl_assert(music_album_art_lock() == nullptr);
   music_album_art_unlock();
+}
+
+static GBitmap *prv_play_with_art(const char *title) {
+  GBitmap *art = prv_make_album_art();
+
+  music_update_now_playing(title, strlen(title), "artist", 6, "album", 5);
+  music_set_album_art(art, music_get_now_playing_generation());
+  return art;
+}
+
+void test_music_endpoint__recent_art_needs_no_transfer(void) {
+  const GBitmap *first = prv_play_with_art("first");
+  prv_play_with_art("second");
+
+  fake_event_clear_last();
+  music_update_now_playing("first", 5, "artist", 6, "album", 5);
+
+  cl_assert(music_album_art_is_current());
+  cl_assert(music_album_art_lock() == first);
+  music_album_art_unlock();
+  cl_assert_equal_i(fake_event_get_last().media.type, PebbleMediaEventTypeAlbumArtUpdated);
+}
+
+void test_music_endpoint__oldest_recent_art_is_dropped(void) {
+  prv_play_with_art("first");
+  const GBitmap *second = prv_play_with_art("second");
+  prv_play_with_art("third");
+  prv_play_with_art("fourth");
+
+  music_update_now_playing("first", 5, "artist", 6, "album", 5);
+  cl_assert(!music_album_art_is_current());
+
+  music_update_now_playing("second", 6, "artist", 6, "album", 5);
+  cl_assert(music_album_art_is_current());
+  cl_assert(music_album_art_lock() == second);
+  music_album_art_unlock();
+}
+
+void test_music_endpoint__art_is_only_kept_while_in_use(void) {
+  prv_play_with_art("first");
+  prv_play_with_art("second");
+
+  music_album_art_release();
+  cl_assert(!music_album_art_is_current());
+  cl_assert(music_album_art_lock() == nullptr);
+  music_album_art_unlock();
+
+  // Neither is art that arrives late
+  music_set_album_art(prv_make_album_art(), music_get_now_playing_generation());
+  cl_assert(music_album_art_lock() == nullptr);
+  music_album_art_unlock();
+
+  music_update_now_playing("first", 5, "artist", 6, "album", 5);
+  cl_assert(!music_album_art_is_current());
 }
 
 void test_music_endpoint__ignore_now_playing_while_not_connected(void) {
@@ -423,7 +490,7 @@ void test_music_endpoint__ignore_malformatted_messages(void) {
     {malformatted_title, sizeof(malformatted_title)},
     {malformatted_player, sizeof(malformatted_player)}
   };
-  for (int i = 0; i < ARRAY_LENGTH(test_vectors); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(test_vectors); ++i) {
     prv_receive_pp_data(test_vectors[i].data, test_vectors[i].length);
     PebbleEvent e = fake_event_get_last();
     cl_assert_equal_i(e.type, PEBBLE_NULL_EVENT);
@@ -482,17 +549,6 @@ void test_music_endpoint__skip_seeks_within_track(void) {
   cl_assert_equal_b(music_skip_seeks_within_track(), false);
 }
 
-void test_music_endpoint__reduced_latency(void) {
-  // Android app connects:
-  prv_receive_app_info_event(true /* is_android */);
-
-  cl_assert_equal_b(fake_comm_session_is_latency_reduced(), false);
-  music_request_reduced_latency(true);
-  cl_assert_equal_b(fake_comm_session_is_latency_reduced(), true);
-  music_request_reduced_latency(false);
-  cl_assert_equal_b(fake_comm_session_is_latency_reduced(), false);
-}
-
 void test_music_endpoint__low_latency_for_period(void) {
   // Android app connects:
   prv_receive_app_info_event(true /* is_android */);
@@ -543,7 +599,7 @@ void test_music_endpoint__send_playback_command(void) {
   };
 
   fake_transport_set_sent_cb(s_transport, prv_assert_playback_command_sent_cb);
-  for (int i = 0; i < ARRAY_LENGTH(cmds); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(cmds); ++i) {
     music_command_send(cmds[i]);
     fake_comm_session_process_send_next();
     cl_assert_equal_i(s_is_playback_cmd_sent, true);

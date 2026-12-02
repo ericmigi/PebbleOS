@@ -10,14 +10,14 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/alarms/alarm.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/attribute.h>
 #include <pbl/util/struct.h>
 
 #include <applib/app_malloc.h>
 #include <kernel/events.h>
+#include <pebble/services/alarms/alarm.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/attribute.h>
 #include <process_management/app_install_manager.h>
 #include <resource/resource_ids.auto.h>
 
@@ -33,13 +33,13 @@ typedef struct LauncherAppGlanceAlarms {
 static KinoReel *prv_get_icon(LauncherAppGlanceStructured *structured_glance) {
   LauncherAppGlanceAlarms *alarms_glance =
       launcher_app_glance_structured_get_data(structured_glance);
-  return NULL_SAFE_FIELD_ACCESS(alarms_glance, icon, nullptr);
+  return PBL_NULL_SAFE_FIELD_ACCESS(alarms_glance, icon, nullptr);
 }
 
 static const char *prv_get_title(LauncherAppGlanceStructured *structured_glance) {
   LauncherAppGlanceAlarms *alarms_glance =
       launcher_app_glance_structured_get_data(structured_glance);
-  return NULL_SAFE_FIELD_ACCESS(alarms_glance, title, nullptr);
+  return PBL_NULL_SAFE_FIELD_ACCESS(alarms_glance, title, nullptr);
 }
 
 static void prv_alarms_glance_subtitle_dynamic_text_node_update(

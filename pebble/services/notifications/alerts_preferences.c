@@ -8,15 +8,15 @@
 #include <pbl/kernel/fatal.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/notifications/alerts_preferences.h>
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/notifications/do_not_disturb.h>
-#include <pbl/services/vibes/vibe_intensity.h>
 #include <pbl/settings/settings.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
+#include <pebble/services/clock.h>
+#include <pebble/services/notifications/alerts_preferences.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/notifications/do_not_disturb.h>
+#include <pebble/services/vibes/vibe_intensity.h>
 #include <shell/prefs_private.h>
 
 PBL_LOG_MODULE_DECLARE(service_notifications, CONFIG_SERVICE_NOTIFICATIONS_LOG_LEVEL);
@@ -88,7 +88,7 @@ static bool s_do_not_disturb_manually_enabled = false;
 static bool s_do_not_disturb_smart_dnd_enabled = false;
 
 static const char *const s_dnd_schedule_slot_keys[] = {DND_SCHEDULE_SLOT_KEYS};
-static_assert(ARRAY_LENGTH(s_dnd_schedule_slot_keys) == DND_NUM_SCHEDULE_SLOTS);
+static_assert(PBL_ARRAY_SIZE(s_dnd_schedule_slot_keys) == DND_NUM_SCHEDULE_SLOTS);
 static DoNotDisturbScheduleSlot s_dnd_schedule_slots[DND_NUM_SCHEDULE_SLOTS];
 
 #define PREF_KEY_FIRST_USE_COMPLETE "firstUseComplete"
@@ -546,7 +546,7 @@ void alerts_preferences_set_alert_mask(AlertMask mask) {
 }
 
 uint32_t alerts_preferences_get_notification_window_timeout_ms(void) {
-  return MAX(s_notif_window_timeout_ms, NOTIF_WINDOW_TIMEOUT_MIN);
+  return PBL_MAX(s_notif_window_timeout_ms, NOTIF_WINDOW_TIMEOUT_MIN);
 }
 
 void alerts_preferences_set_notification_window_timeout_ms(uint32_t timeout_ms) {
@@ -986,6 +986,8 @@ void alerts_preferences_handle_blob_db_event(PebbleBlobDBEvent *event) {
   RELOAD_IF_MATCH(PREF_KEY_VIBE_SCORE_NOTIFICATIONS, s_vibe_score_notifications);
   RELOAD_IF_MATCH(PREF_KEY_VIBE_SCORE_INCOMING_CALLS, s_vibe_score_incoming_calls);
   RELOAD_IF_MATCH(PREF_KEY_VIBE_SCORE_ALARMS, s_vibe_score_alarms);
+  RELOAD_IF_MATCH(PREF_KEY_VIBE_SCORE_HOURLY, s_vibe_score_hourly);
+  RELOAD_IF_MATCH(PREF_KEY_VIBE_SCORE_ON_DISCONNECT, s_vibe_score_on_disconnect);
   RELOAD_IF_MATCH(PREF_KEY_DND_MANUALLY_ENABLED, s_do_not_disturb_manually_enabled);
   RELOAD_IF_MATCH(PREF_KEY_DND_SMART_ENABLED, s_do_not_disturb_smart_dnd_enabled);
   RELOAD_IF_MATCH(s_dnd_schedule_keys[WeekdaySchedule].schedule_pref_key,

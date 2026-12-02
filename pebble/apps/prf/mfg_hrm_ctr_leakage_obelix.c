@@ -10,8 +10,6 @@
 #include <pbl/drivers/hrm.h>
 #include <pbl/drivers/hrm/gh3x2x.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/hrm/hrm_manager.h>
 #include <pbl/util/bitops.h>
 #include <pbl/util/size.h>
 #include <pbl/util/trig.h>
@@ -27,6 +25,8 @@
 #include <apps/prf/mfg_test_result.h>
 #include <gh_demo.h>
 #include <mfg/mfg_info.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/hrm/hrm_manager.h>
 #include <process_management/pebble_process_md.h>
 #include <process_management/process_manager.h>
 #include <process_state/app_state/app_state.h>
@@ -238,7 +238,7 @@ static void prv_handle_init(void) {
   text_layer_set_text(title, "HRM TEST");
   layer_add_child(&window->layer, &title->layer);
 
-  sniprintf(data->status_string, STATUS_STRING_LEN, "Press Sel to Start");
+  snprintf(data->status_string, STATUS_STRING_LEN, "Press Sel to Start");
 
   snprintf(data->ctr_string, CTR_STRING_LEN, "CTR:--");
   snprintf(data->leak_string, LEAKAGE_STRING_LEN, "Leak:--");

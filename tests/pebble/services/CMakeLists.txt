@@ -15,6 +15,11 @@ add_custom_command(
 )
 add_custom_target(pbl_timezone_fixture DEPENDS ${timezone_fixture})
 
+pbl_clar_test(test_analytics_data_logging
+  SOURCES
+    pebble/services/data_logging/analytics.c
+)
+
 pbl_clar_test(test_language_pack_protocol
   SOURCES pebble/kernel/language_pack_protocol.c
 )
@@ -68,7 +73,7 @@ pbl_clar_test(test_language_pack_storage
     subsys/fs/pfs/pfs_fs.c
     tests/fakes/fake_pfs.c
     pebble/services/process_management/app_file.c
-    drivers/flash/flash_crc.c
+    drivers/flash/crc.c
     tests/fakes/fake_bootbits.c
     tests/fakes/fake_spi_flash.c
     tests/fakes/fake_rtc.c
@@ -111,6 +116,7 @@ pbl_clar_test(test_music_endpoint
     tests/fakes/fake_rtc.c
     pebble/services/music/endpoint.c
     pebble/services/music/service.c
+  DEFINES CONFIG_MUSIC_ALBUM_ART_RECENTS=2
 )
 
 pbl_clar_test(test_ping
@@ -122,6 +128,14 @@ pbl_clar_test(test_imaging
   SOURCES
     tests/fakes/fake_session.c
     pebble/services/imaging/imaging.c
+    kernel/scratch.c
+  DEFINES CONFIG_SCRATCH_HEAP_SHARED
+)
+
+pbl_clar_test(test_notification_image
+  SOURCES
+    pebble/services/notifications/notification_image.c
+  DEFINES CONFIG_NOTIFICATION_IMAGE_RECENTS=2
 )
 
 pbl_clar_test(test_compass_cal
@@ -239,7 +253,7 @@ pbl_clar_test(test_speaker_service
     pebble/services/speaker/pcm_stream.c
     pebble/services/speaker/track_player.c
     tests/fakes/fake_events.c
-  DEFINES CONFIG_SPEAKER=1 CONFIG_SERVICE_SPEAKER_STANDBY_MS=0 CONFIG_BATTERY_HIGH_LOAD=1
+  DEFINES CONFIG_SPEAKER=1 CONFIG_SERVICE_SPEAKER_STANDBY_MS=0 CONFIG_CHARGER_HIGH_LOAD=1
   OVERRIDES dummy_board
 )
 
@@ -306,7 +320,7 @@ pbl_clar_test(test_app_install_manager
     pebble/process_management/pebble_process_md.c
     pebble/services/blob_db/app_db.c
     pebble/process_management/pebble_process_info.c
-    drivers/flash/flash_crc.c
+    drivers/flash/crc.c
     tests/fakes/fake_rtc.c
     tests/fixtures/resources/builtin_resources.auto.c
     tests/fakes/fake_system_app_registry_apps.c
@@ -316,7 +330,7 @@ pbl_clar_test(test_app_install_manager
 pbl_clar_test(test_app_menu_data_source
   MODULES settings rand gtypes
   SOURCES
-    drivers/flash/flash_crc.c
+    drivers/flash/crc.c
     pebble/process_management/app_install_manager.c
     pebble/process_management/app_menu_data_source.c
     pebble/process_management/pebble_process_info.c
@@ -369,19 +383,10 @@ pbl_clar_test(test_accel_manager
     pebble/services/accel_manager/service.c
     tests/fakes/fake_events.c
   DEFINES
-    PBL_NO_LINKER_SCRIPT
     CONFIG_DEVICE_LOG_LEVEL=0
     CONFIG_SERVICE_ACCEL_MANAGER_BATCH_SAMPLES=25
     CONFIG_DEVICE_LOG_LEVEL=0
-    PBL_NO_LINKER_SCRIPT
   OVERRIDES dummy_board
-)
-
-pbl_clar_test(test_shared_prf_storage_v3
-  SOURCES
-    pebble/services/shared_prf_storage/shared_prf_storage.c
-    tests/fakes/fake_spi_flash.c
-  PLATFORMS emery
 )
 
 pbl_clar_test(test_app_file
@@ -482,8 +487,36 @@ pbl_clar_test(test_mic_capture
 )
 
 pbl_clar_test(test_voice_speex
-  SOURCES pebble/services/voice/voice_speex.c
+  SOURCES pebble/services/voice/voice_speex.c kernel/scratch.c
+  DEFINES CONFIG_SCRATCH_HEAP_SIZE=1048576
   LIBS speex
   INCLUDES third_party/speex third_party/speex/speex/include
   OVERRIDES dummy_board
+)
+
+pbl_clar_test(test_prf_update
+  SOURCES
+    pebble/services/prf_update/service.c
+    tests/fakes/fake_bootbits.c
+    tests/fakes/fake_spi_flash.c
+  DEFINES CONFIG_SERVICE_PRF_UPDATE_LOG_LEVEL=4
+  OVERRIDES dummy_board
+)
+
+pbl_clar_test(test_ams
+  SOURCES
+    pebble/services/music/ams_util.c
+    pebble/services/music/ams.c
+    subsys/bluetooth/clients/ams/ams.c
+    pebble/services/music/service.c
+    tests/fakes/fake_events.c
+    tests/fakes/fake_gattc_service.c
+    tests/fakes/fake_rtc.c
+  INCLUDES third_party/nimble/mynewt-nimble/nimble/host/include
+  DEFINES CONFIG_MUSIC_ALBUM_ART_RECENTS=0
+)
+
+pbl_clar_test(test_ams_util
+  SOURCES
+    pebble/services/music/ams_util.c
 )

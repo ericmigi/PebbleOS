@@ -2,10 +2,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/alarms/alarm.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/timeline/alarm_layout.h>
-#include <pbl/services/timeline/timeline_layout.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
 #include <pbl/util/testing.h>
@@ -16,6 +12,10 @@
 #include <applib/preferred_content_size.h>
 #include <font_resource_keys.auto.h>
 #include <kernel/ui/kernel_ui.h>
+#include <pebble/services/alarms/alarm.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/timeline/alarm_layout.h>
+#include <pebble/services/timeline/timeline_layout.h>
 
 //////////////////////////////////////////
 //  Card Mode
@@ -173,7 +173,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   };
   static const LayoutNodeVerticalConfig s_vertical_config = {
     .container.extent.node.type = LayoutNodeType_Vertical,
-    .container.num_nodes = ARRAY_LENGTH(s_vertical_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(s_vertical_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&s_vertical_config_nodes,
     .container.extent.offset.y = CARD_MARGIN_TOP,
     .container.extent.margin.h = CARD_MARGIN_TOP,

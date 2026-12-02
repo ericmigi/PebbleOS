@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
 #include <stdatomic.h>
 #include <time.h>
 
@@ -9,16 +10,15 @@
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/blob_db/pin_db.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/calendar.h>
-#include <pbl/services/timeline/event.h>
-#include <pbl/services/timeline/peek.h>
-#include <pbl/system/status_codes.h>
 #include <pbl/util/units.h>
 
 #include <kernel/events.h>
 #include <kernel/pebble_tasks.h>
+#include <pebble/services/blob_db/pin_db.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/calendar.h>
+#include <pebble/services/timeline/event.h>
+#include <pebble/services/timeline/peek.h>
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
 
@@ -71,7 +71,7 @@ static uint32_t prv_calc_timeout(const TimelineItem *item) {
     return 0;
   }
   const uint32_t timeout_s = ((start > now) ? start : end) - now;
-  return MIN(timeout_s, UINT32_MAX / PBL_MSEC_PER_SEC) * PBL_MSEC_PER_SEC;
+  return PBL_MIN(timeout_s, UINT32_MAX / PBL_MSEC_PER_SEC) * PBL_MSEC_PER_SEC;
 }
 
 static void prv_set_timer(unsigned int timeout_ms) {
@@ -131,12 +131,12 @@ static void prv_update_status(void) {
 
   // Filter
   TimelineItem item = {};
-  const status_t rv = pin_db_next_item_header(&item, prv_item_header_filter);
+  const int rv = pin_db_next_item_header(&item, prv_item_header_filter);
   uint32_t timeout_ms = 0;
-  if ((rv != S_SUCCESS) && (rv != S_NO_MORE_ITEMS)) {
+  if ((rv < 0) && (rv != -ENOENT)) {
     // A failure occurred. Call the update functions with a NULL item
     PBL_LOG_ERR("Failed to find next event.");
-  } else if (rv != S_NO_MORE_ITEMS) {
+  } else if (rv == 0) {
     // Calculate the timeout before the item buffer is re-used
     timeout_ms = prv_calc_timeout(&item);
   }
@@ -154,7 +154,7 @@ static void prv_update_status(void) {
     const uint32_t other_timeout_ms =
         state->impl->update(has_item ? &item : nullptr, &state->context);
     if (other_timeout_ms) {
-      timeout_ms = timeout_ms ? MIN(timeout_ms, other_timeout_ms) : other_timeout_ms;
+      timeout_ms = timeout_ms ? PBL_MIN(timeout_ms, other_timeout_ms) : other_timeout_ms;
     }
   }
 

@@ -22,9 +22,9 @@
 #include <syscall/syscall.h>
 
 #ifdef CONFIG_QEMU
-#include <hardware/qemu_memorymap.h>
+#include <devicetree/regs.h>
 
-#define FLASH_MAP_BASE QEMU_EXTFLASH_XIP_BASE
+#define FLASH_MAP_BASE PBL_DT_REG_FLASH0_MEM
 #else
 #define FLASH_MAP_BASE CONFIG_FLASH_BASE
 #endif
@@ -52,7 +52,7 @@ extern const uint32_t _heap_start[];
 extern const uint32_t __ramfunc_start[];
 #endif
 
-KERNEL_READONLY_DATA static uint32_t s_ro_bss_probe;
+PBL_KERNEL_READONLY_DATA static uint32_t s_ro_bss_probe;
 
 typedef enum {
   TestKind_WorkerRamWrite,

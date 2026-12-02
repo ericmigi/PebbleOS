@@ -9,12 +9,6 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/alarms/alarm.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/light.h>
-#include <pbl/services/time.h>
-#include <pbl/services/vibes/vibe_client.h>
-#include <pbl/services/vibes/vibe_score.h>
 #include <pbl/util/units.h>
 
 #include <applib/fonts/fonts.h>
@@ -26,17 +20,22 @@
 #include <kernel/event_loop.h>
 #include <kernel/low_power.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <pebble/services/alarms/alarm.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/light.h>
+#include <pebble/services/time.h>
+#include <pebble/services/vibes/vibe_client.h>
+#include <pebble/services/vibes/vibe_score.h>
 #include <resource/resource_ids.auto.h>
 
 #ifdef CONFIG_SPEAKER
 #include <time.h>
 
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/speaker/speaker_finish_reason.h>
-#include <pbl/services/speaker/speaker_service.h>
-
 #include <applib/event_service_client.h>
 #include <kernel/events.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/speaker/speaker_finish_reason.h>
+#include <pebble/services/speaker/speaker_service.h>
 #include <services/alarms/alarm_tones.h>
 #endif
 
@@ -284,7 +283,7 @@ static void prv_start_vibes(void) {
         low_power_is_active() ? (PBL_SEC_PER_MIN * PBL_MSEC_PER_SEC / TINTIN_LPM_VIBES_PER_MINUTE)
                               : TINTIN_VIBE_REPEAT_INTERVAL_MS;
   }
-  s_alarm_popup_data->max_vibes = DIVIDE_CEIL(VIBE_DURATION, vibe_repeat_interval_ms);
+  s_alarm_popup_data->max_vibes = PBL_DIV_ROUND_UP(VIBE_DURATION, vibe_repeat_interval_ms);
   PBL_LOG_DBG("Alarm vibe: start, low_power=%d, interval=%ums, max=%d", low_power_is_active(),
               vibe_repeat_interval_ms, s_alarm_popup_data->max_vibes);
   launcher_task_add_callback(prv_vibe_kernel_main_cb, nullptr);

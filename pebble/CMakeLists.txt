@@ -14,6 +14,20 @@ cmake_minimum_required(VERSION 3.20)
 find_package(PebbleOS REQUIRED HINTS ${CMAKE_CURRENT_SOURCE_DIR}/..)
 project(pebble LANGUAGES C ASM)
 
+# The SDK platform the firmware offers apps: the one of Kconfig.platform its
+# settings for the board pick. Tools are told it by name, and find what it
+# is like in tools/pebble_sdk_platform.py.
+set(PBL_PLATFORM_NAME ${CONFIG_PLATFORM_NAME})
+message(STATUS "Platform: ${PBL_PLATFORM_NAME}")
+
+# The oldest SDK whose apps run: 2.x apps are black and white, and
+# rectangular.
+if(CONFIG_PLATFORM_COLOR OR CONFIG_PLATFORM_ROUND)
+  set(PBL_MIN_SDK_VERSION 3)
+else()
+  set(PBL_MIN_SDK_VERSION 2)
+endif()
+
 # The recovery firmware is selected with -DVARIANT=prf, which loads
 # prj_prf.conf; keep the two spellings in sync.
 if(VARIANT STREQUAL "prf" AND NOT CONFIG_RECOVERY_FW)
@@ -28,33 +42,31 @@ include(sdk)
 
 # Third-party apps call the firmware through the SDK shims. The recovery
 # firmware runs none, and a firmware for a CPU other than a watch's only runs
-# them with Samsa interpreting them. The shippable SDK is for the watch's.
+# them with Samsa interpreting them. Either way the apps are the watch's, so
+# the SDK to build them with can be packaged from both.
 if(NOT CONFIG_RECOVERY_FW AND (CONFIG_CPU_CORTEX_M OR CONFIG_SAMSA))
   pbl_native_sdk()
   add_dependencies(pbl_generated_headers pbl_native_sdk)
   set(PBL_FIRMWARE_SOURCES ${PBL_PEBBLE_AUTO_C})
-endif()
-if(NOT CONFIG_RECOVERY_FW AND CONFIG_CPU_CORTEX_M)
   pbl_sdk()
 endif()
 
 # Samsa runs the apps built against the SDK generated above.
 if(CONFIG_SAMSA)
-  add_subdirectory(${PBL_BASE}/subsys/samsa ${CMAKE_BINARY_DIR}/subsys/samsa)
+  add_subdirectory(samsa ${CMAKE_BINARY_DIR}/pebble/samsa)
 endif()
 
 # The firmware's directories build under pebble/, where the generators and
 # the SDK tools expect what they generate.
 set(pebble_bin ${CMAKE_BINARY_DIR}/pebble)
 file(MAKE_DIRECTORY ${pebble_bin})
-pbl_include_directories(${CMAKE_CURRENT_SOURCE_DIR} ${pebble_bin})
+pbl_include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR} ${pebble_bin})
 
 set(dirs
   shell
   services
   applib
   mfg
-  comm
   debug
   kernel
   popups
@@ -88,6 +100,16 @@ endif()
 # none on.
 if(NOT CONFIG_RECOVERY_FW AND NOT CONFIG_SOC_POSIX)
   add_subdirectory(apps/stored ${pebble_bin}/apps/stored)
+endif()
+
+# The bootloader each watch boots the firmware with, flashed ahead of it.
+set(bootloader_asterix p2d-bootloader.hex)
+set(bootloader_getafix pr2-bootloader.hex)
+set(bootloader_obelix pt2-bootloader.hex)
+if(bootloader_${PBL_BOARD_NAME})
+  pbl_image(bootloader
+    HEX ${PBL_BASE}/third_party/bootloaders/pebbleos-bootloaders/${bootloader_${PBL_BOARD_NAME}}
+    PARTITION bootloader)
 endif()
 
 if(CONFIG_RECOVERY_FW)

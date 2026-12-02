@@ -3,7 +3,6 @@
 
 #include <stdio.h>
 
-#include <pbl/services/timeline/timeline_resources.h>
 #include <pbl/util/hash.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
@@ -18,8 +17,10 @@
 #include <applib/ui/text_layer.h>
 #include <applib/ui/window_private.h>
 #include <clar.h>
+#include <pebble/services/timeline/timeline_resources.h>
 #include <resource/resource.h>
 #include <resource/resource_ids.auto.h>
+#include <shell/prefs.h>
 #include <shell/system_theme.h>
 
 static GContext s_ctx;
@@ -79,6 +80,7 @@ uint16_t time_ms(time_t *tloc, uint16_t *out_ms) {
 static FrameBuffer *fb = nullptr;
 
 void test_expandable_dialog__initialize(void) {
+  display_orientation_set_left(false);
   fb = malloc(sizeof(FrameBuffer));
   framebuffer_init(fb, &(GSize){PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT});
   // Must use System init mode to enable orphan avoidance algorithm
@@ -173,4 +175,55 @@ void test_expandable_dialog__without_status_bar_retains_icon_margin(void) {
   cl_assert_equal_i(dialog->icon_layer.layer.frame.origin.y, 16 + PBL_IF_RECT_ELSE(0, 5));
   cl_assert_equal_i(dialog->text_layer.layer.frame.origin.y,
                     16 + dialog->icon_layer.layer.frame.size.h);
+}
+
+void test_expandable_dialog__left_hand_status_bar_remains_centered(void) {
+  display_orientation_set_left(true);
+  ExpandableDialog *expandable_dialog = expandable_dialog_create_with_params(
+      "Left hand", RESOURCE_ID_QUICK_DISMISS, "Confirm this action.", GColorBlack, GColorWhite,
+      nullptr, RESOURCE_ID_ACTION_BAR_ICON_CHECK, nullptr);
+  Dialog *dialog = expandable_dialog_get_dialog(expandable_dialog);
+  dialog_show_status_bar_layer(dialog, true);
+  prv_push_and_render_expandable_dialog(expandable_dialog, 0);
+  cl_assert_equal_i(dialog->status_layer.layer.frame.origin.x, 0);
+  cl_assert_equal_i(dialog->status_layer.layer.frame.size.w, PBL_DISPLAY_WIDTH);
+}
+
+void test_expandable_dialog__left_hand_content_mirrors_right_hand_margins(void) {
+  GRect right_frames[3];
+  for (int left = 0; left < 2; ++left) {
+    display_orientation_set_left(left);
+    ExpandableDialog *expandable = expandable_dialog_create_with_params(
+        "Margins", RESOURCE_ID_QUICK_DISMISS, "Confirm this action.", GColorBlack, GColorWhite,
+        nullptr, RESOURCE_ID_ACTION_BAR_ICON_CHECK, nullptr);
+    expandable_dialog_set_header(expandable, "Confirm");
+    prv_push_and_render_expandable_dialog(expandable, 0);
+    const GRect frames[] = {
+      expandable->header_layer.layer.frame,
+      expandable->dialog.text_layer.layer.frame,
+      expandable->dialog.icon_layer.layer.frame,
+    };
+    for (unsigned i = 0; i < PBL_ARRAY_SIZE(frames); ++i) {
+      if (!left) {
+        right_frames[i] = frames[i];
+      } else {
+        cl_assert_equal_i(frames[i].size.w, right_frames[i].size.w);
+        cl_assert_equal_i(frames[i].origin.x,
+                          PBL_DISPLAY_WIDTH - grect_get_max_x(&right_frames[i]));
+      }
+    }
+    window_deinit(&expandable->dialog.window);
+  }
+}
+
+void test_expandable_dialog__left_hand_dismiss_tutorial(void) {
+  display_orientation_set_left(true);
+  ExpandableDialog *expandable_dialog = expandable_dialog_create_with_params(
+      "Dismiss First Use", RESOURCE_ID_QUICK_DISMISS,
+      "Quickly dismiss all notifications by holding Select for 2 seconds from any notification.",
+      gcolor_legible_over(GColorLightGray), GColorLightGray, nullptr,
+      RESOURCE_ID_ACTION_BAR_ICON_CHECK, nullptr);
+  expandable_dialog_set_header(expandable_dialog, "Quick Dismiss");
+  prv_push_and_render_expandable_dialog(expandable_dialog, 0);
+  cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }

@@ -3,9 +3,6 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/timeline_layout.h>
-#include <pbl/services/timeline/timeline_resources.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
@@ -16,10 +13,14 @@
 #include <applib/graphics/text_resources.h>
 #include <applib/graphics/utf8.h>
 #include <applib/preferred_content_size.h>
+#include <applib/ui/action_button.h>
 #include <applib/ui/ui.h>
 #include <apps/system/timeline/layer.h>
 #include <apps/system/timeline/text_node.h>
 #include <kernel/ui/kernel_ui.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/timeline_layout.h>
+#include <pebble/services/timeline/timeline_resources.h>
 #include <popups/timeline/peek.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/timeline_resource_ids.auto.h>
@@ -95,6 +96,14 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout);
 
 static const TimelineLayoutStyle *prv_get_style(void) {
   return s_styles[PBL_IF_ROUND_ELSE(PreferredContentSizeDefault, system_theme_get_content_size())];
+}
+
+// Pin text (time, title, subtitle) is left-aligned on rect and right-aligned on round with the
+// right-hand strip; mirror it when the sidebar sits on the left.
+static GTextAlignment prv_get_pin_text_alignment(void) {
+  const bool on_right = timeline_layer_sidebar_is_on_right();
+  return PBL_IF_RECT_ELSE(on_right ? GTextAlignmentLeft : GTextAlignmentRight,
+                          on_right ? GTextAlignmentRight : GTextAlignmentLeft);
 }
 
 TimelineResourceId timeline_layout_get_icon_resource_id(LayoutLayerMode mode,
@@ -224,8 +233,11 @@ void timeline_layout_get_icon_frame(const GRect *bounds, TimelineScrollDirection
   // s_style_medium: future_top_margin=39, past layout origin=61, icon_offset_y=0
   [[maybe_unused]] const int offset_y_round =
       use_large_style ? (is_future ? 76 : -2) : (is_future ? 40 : 17);
+  // Right: +2 matches the historic pin-icon inset. Left: same outer inset from the screen edge.
   const GPoint origin = {
-    .x = bounds->size.w - size.w + 2,
+    .x = timeline_layer_sidebar_is_on_right()
+             ? (bounds->size.w - size.w + 2)
+             : (timeline_layer_get_icon_outer_inset() - 2 - bounds->origin.x),
     .y = PBL_IF_RECT_ELSE(offset_y_rect, offset_y_round),
   };
   *frame = (GRect){gpoint_add(bounds->origin, origin), size};
@@ -285,7 +297,8 @@ static void prv_init_icon(TimelineLayout *timeline_layout, const GRect *icon_fra
   if (timeline_layout->layout_layer.mode == LayoutLayerModeCard) {
     kino_layer_set_alignment(icon_layer, timeline_layout->impl->card_icon_align);
   } else if (PBL_IF_ROUND_ELSE(timeline_layout->layout_layer.mode == LayoutLayerModePeek, false)) {
-    kino_layer_set_alignment(icon_layer, GAlignLeft);
+    kino_layer_set_alignment(icon_layer,
+                             timeline_layer_sidebar_is_on_right() ? GAlignLeft : GAlignRight);
   }
   layer_add_child(&timeline_layout->layout_layer.layer, &icon_layer->layer);
   kino_layer_play(icon_layer);
@@ -357,8 +370,8 @@ static bool prv_measure_title_glyph(int index, Codepoint codepoint, void *contex
       text_resources_get_glyph(&metrics->ctx->font_cache, codepoint, metrics->font, &location);
   if (glyph && glyph->header.width_px && glyph->header.height_px) {
     const int16_t top = glyph->header.top_offset_px + location.baseline_adjust;
-    metrics->top = MIN(metrics->top, top);
-    metrics->bottom = MAX(metrics->bottom, top + glyph->header.height_px);
+    metrics->top = PBL_MIN(metrics->top, top);
+    metrics->bottom = PBL_MAX(metrics->bottom, top + glyph->header.height_px);
   }
   return true;
 }
@@ -378,7 +391,7 @@ static void prv_anchor_title(TimelineLayout *layout) {
     container->node.offset.y = -container->node.cached_size.h / 2;
     return;
   }
-  const int16_t last_line_offset = MAX(
+  const int16_t last_line_offset = PBL_MAX(
       title->node.cached_size.h - title->node.margin.h - font_height - title->line_spacing_delta,
       0);
   const int16_t title_center = (metrics.top + metrics.bottom + last_line_offset) / 2;
@@ -441,6 +454,7 @@ static GTextNode *prv_create_all_day_text_node(const TimelineLayout *layout) {
   };
   GTextNodeText *text_node = (GTextNodeText *)layout_create_text_node_from_config(
       &layout->layout_layer, &s_all_day_config.text.extent.node);
+  text_node->alignment = prv_get_pin_text_alignment();
   // TODO: remove once timeline list view text flow is enabled
   if (PBL_IF_ROUND_ELSE(layout->layout_layer.mode == LayoutLayerModePinnedThin, false)) {
     const bool is_future = (layout->info->scroll_direction == TimelineScrollDirectionDown);
@@ -493,13 +507,13 @@ static GTextNode *prv_create_hour_text_node(const TimelineLayout *layout) {
   };
   static const LayoutNodeHorizontalConfig s_horizontal_config = {
     .container.extent.node.type = LayoutNodeType_Horizontal,
-    .container.num_nodes = ARRAY_LENGTH(s_horizontal_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(s_horizontal_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&s_horizontal_config_nodes,
   };
 
   GTextNodeHorizontal *horizontal_node = (GTextNodeHorizontal *)layout_create_text_node_from_config(
       &layout->layout_layer, &s_horizontal_config.container.extent.node);
-  horizontal_node->horizontal_alignment = TIMELINE_LAYER_TEXT_ALIGNMENT;
+  horizontal_node->horizontal_alignment = prv_get_pin_text_alignment();
   return &horizontal_node->container.node;
 }
 
@@ -547,7 +561,9 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout) {
   if (time_text_node) {
 #if PBL_RECT
     // A long time may run into the sidebar's arrow instead of being cut short
-    time_text_node->margin.w -= timeline_layer_get_sidebar_arrow_width();
+    if (timeline_layer_sidebar_is_on_right()) {
+      time_text_node->margin.w -= timeline_layer_get_sidebar_arrow_width();
+    }
 #endif
     graphics_text_node_container_add_child(&vertical_node->container, time_text_node);
   }
@@ -557,7 +573,7 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout) {
   const TimelineLayoutStyle *style = prv_get_style();
   const bool thin_can_have_secondary = style->thin_can_have_secondary;
   const bool has_secondary =
-      (((is_peek || is_fat || thin_can_have_secondary) && !IS_EMPTY_STRING(secondary_text)) ||
+      (((is_peek || is_fat || thin_can_have_secondary) && !PBL_IS_EMPTY_STRING(secondary_text)) ||
        (is_peek && (pbl_realtime() < layout->info->timestamp)));
   const int peek_text_width =
       PBL_DISPLAY_WIDTH - TIMELINE_PEEK_ICON_BOX_WIDTH - (2 * TIMELINE_PEEK_MARGIN);
@@ -593,6 +609,9 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout) {
         primary_text
             ?: attribute_get_string(attributes, AttributeIdShortTitle, nullptr)
             ?: attribute_get_string(attributes, layout->impl->attributes.primary_id, "");
+    if (!is_peek) {
+      primary_node->alignment = prv_get_pin_text_alignment();
+    }
     primary_node->line_spacing_delta = style->primary_line_spacing_delta;
     int num_primary_lines = is_fat ? 2 : 1;
     if (is_peek) {
@@ -633,6 +652,9 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout) {
     } else {
       secondary_node->text = secondary_text;
     }
+    if (!is_peek) {
+      secondary_node->alignment = prv_get_pin_text_alignment();
+    }
     secondary_node->overflow = overflow;
     graphics_text_node_container_add_child(&vertical_node->container, &secondary_node->node);
 
@@ -651,11 +673,14 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout) {
 
   if (is_peek) {
     vertical_node->container.size.w = PBL_DISPLAY_WIDTH - TIMELINE_PEEK_ICON_BOX_WIDTH;
+    const bool icon_on_right = timeline_layer_sidebar_is_on_right();
     const size_t num_horizontal_nodes = 2;
     GTextNodeHorizontal *horizontal_node =
         graphics_text_node_create_horizontal(num_horizontal_nodes);
-    graphics_text_node_container_add_child(&horizontal_node->container,
-                                           &vertical_node->container.node);
+    if (icon_on_right) {
+      graphics_text_node_container_add_child(&horizontal_node->container,
+                                             &vertical_node->container.node);
+    }
     const size_t num_horizontal_icon_nodes = 1;
     const size_t num_vertical_icon_nodes = 1;
     GTextNodeHorizontal *horizontal_icon_node =
@@ -665,16 +690,22 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout) {
     graphics_text_node_container_add_child(&horizontal_icon_node->container,
                                            &vertical_icon_node->container.node);
     horizontal_icon_node->horizontal_alignment = GTextAlignmentCenter;
+    horizontal_icon_node->container.size.w = TIMELINE_PEEK_ICON_BOX_WIDTH;
     vertical_icon_node->vertical_alignment = GVerticalAlignmentCenter;
     GTextNodeCustom *icon_node = timeline_layout_create_icon_node(layout);
     const unsigned int num_concurrent = layout->info->num_concurrent;
     const unsigned int concurrent_height = timeline_peek_get_concurrent_height(num_concurrent);
-    gpoint_add_eq(
-        &icon_node->node.offset,
-        GPoint(PBL_IF_RECT_ELSE(1, 2), PBL_IF_RECT_ELSE(0, -1) - (concurrent_height / 2)));
+    const int16_t icon_offset_x = PBL_IF_RECT_ELSE(1, 2);
+    gpoint_add_eq(&icon_node->node.offset,
+                  GPoint(icon_on_right ? icon_offset_x : -icon_offset_x,
+                         PBL_IF_RECT_ELSE(0, -1) - (concurrent_height / 2)));
     graphics_text_node_container_add_child(&vertical_icon_node->container, &icon_node->node);
     graphics_text_node_container_add_child(&horizontal_node->container,
                                            &horizontal_icon_node->container.node);
+    if (!icon_on_right) {
+      graphics_text_node_container_add_child(&horizontal_node->container,
+                                             &vertical_node->container.node);
+    }
     return &horizontal_node->container.node;
   }
 
@@ -692,6 +723,7 @@ static void prv_get_pin_view_bounds(TimelineLayout *layout, GRect *box_out) {
     return;
   }
   box_out->size.w -= timeline_layer_get_ideal_sidebar_width();
+  box_out->origin.x += timeline_layer_get_pin_text_origin_x();
   if (PBL_IF_ROUND_ELSE(layout->layout_layer.mode == LayoutLayerModePinnedThin, false)) {
     const int thin_height = 20;
     box_out->size.h = thin_height;
@@ -703,7 +735,7 @@ static void prv_get_pin_view_bounds(TimelineLayout *layout, GRect *box_out) {
         fonts_get_font_height(system_theme_get_font(TextStyleFont_TimeHeaderNumbers)) -
         fonts_get_font_height(
             system_theme_get_font_for_default_size(TextStyleFont_TimeHeaderNumbers));
-    box_out->size.h += MAX(time_growth_h, 0);
+    box_out->size.h += PBL_MAX(time_growth_h, 0);
     // The title's glyph center is anchored to the icon's resting position within the pin, so
     // the title scrolls with the pin while the icon animates separately.
     const GRect pin_frame = {{0, timeline_layer_get_icon_offset_y()}, box_out->size};
@@ -716,7 +748,15 @@ static void prv_get_pin_view_bounds(TimelineLayout *layout, GRect *box_out) {
 
 static void prv_get_card_view_bounds(TimelineLayout *layout, GRect *box_out) {
   const GRect *frame = &((Layer *)layout)->frame;
-  *box_out = GRect(TIMELINE_CARD_MARGIN, 0, frame->size.w - 2 * TIMELINE_CARD_MARGIN,
+  int16_t left_margin = TIMELINE_CARD_MARGIN;
+#if PBL_RECT
+  if (!timeline_layer_sidebar_is_on_right()) {
+    // Keep the text clear of the action button on the left edge
+    const int16_t action_button_gap = 2;
+    left_margin = PBL_MAX(left_margin, action_button_get_visible_width() + action_button_gap);
+  }
+#endif
+  *box_out = GRect(left_margin, 0, frame->size.w - left_margin - TIMELINE_CARD_MARGIN,
                    TIMELINE_MAX_BOX_HEIGHT);
 }
 

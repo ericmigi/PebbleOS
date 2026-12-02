@@ -2,10 +2,10 @@
   "_notes": [ "You need to increase the revision for each change of this file AND",
               "increase PROCESS_INFO_CURRENT_SDK_VERSION_MINOR in pebble_process_info.h"
             ],
-  "revision" : "114",
+  "revision" : "118",
   "version" : "2.0",
   "files": [
-    "include/pbl/system/status_codes.h",
+    "pebble/applib/status.h",
     "pebble/applib/dict.h",
     "include/pbl/util/list.h",
     "include/pbl/util/math.h",
@@ -42,10 +42,12 @@
     "pebble/applib/cpu_cache.h",
     "pebble/applib/health_service.h",
     "pebble/applib/moddable/moddable.h",
+    "pebble/applib/notification_service.h",
     "pebble/applib/platform.h",
+    "pebble/applib/pressure_service.h",
     "pebble/applib/tick_timer_service.h",
     "pebble/applib/touch_service.h",
-    "include/pbl/services/touch/touch_event.h",
+    "pebble/include/pebble/services/touch/touch_event.h",
     "pebble/applib/pbl_std/pbl_std.h",
     "pebble/applib/pbl_std/locale.h",
     "pebble/applib/persist.h",
@@ -71,12 +73,12 @@
     "pebble/applib/graphics/graphics_line.h",
     "pebble/applib/graphics/gpath.h",
     "pebble/applib/graphics/text.h",
-    "include/pbl/services/accel_manager_types.h",
-    "include/pbl/services/battery/battery_state.h",
-    "include/pbl/services/clock.h",
-    "include/pbl/services/light_level.h",
-    "include/pbl/services/ecompass.h",
-    "include/pbl/services/wakeup.h",
+    "pebble/include/pebble/services/accel_manager_types.h",
+    "pebble/include/pebble/services/battery/battery_state.h",
+    "pebble/include/pebble/services/clock.h",
+    "pebble/include/pebble/services/light_level.h",
+    "pebble/include/pebble/services/ecompass.h",
+    "pebble/include/pebble/services/wakeup.h",
     "pebble/syscall/syscall.h",
     "pebble/kernel/events.h",
     "pebble/applib/preferred_content_size.h",
@@ -102,11 +104,11 @@
     "pebble/applib/ui/ui.h",
     "pebble/applib/ui/vibes.h",
     "pebble/applib/ui/speaker.h",
-    "include/pbl/services/speaker/limits.h",
-    "include/pbl/services/speaker/note_sequence.h",
-    "include/pbl/services/speaker/speaker_finish_reason.h",
-    "include/pbl/services/speaker/speaker_pcm_format.h",
-    "include/pbl/services/speaker/track.h",
+    "pebble/include/pebble/services/speaker/limits.h",
+    "pebble/include/pebble/services/speaker/note_sequence.h",
+    "pebble/include/pebble/services/speaker/speaker_finish_reason.h",
+    "pebble/include/pebble/services/speaker/speaker_pcm_format.h",
+    "pebble/include/pebble/services/speaker/track.h",
     "pebble/applib/ui/recognizer/recognizer.h",
     "pebble/applib/ui/recognizer/tap.h",
     "pebble/applib/ui/recognizer/pan.h",
@@ -129,13 +131,19 @@
   "exports": [
     {
       "type": "define",
-      "name": "ARRAY_LENGTH"
+      "name": "IS_ARRAY",
+      "implName": "PBL_IS_ARRAY"
+    }, {
+      "type": "define",
+      "name": "ARRAY_LENGTH",
+      "implName": "PBL_ARRAY_SIZE"
     }, {
       "type": "forward_struct",
       "name": "tm"
     }, {
       "type": "define",
-      "name": "IS_SIGNED"
+      "name": "IS_SIGNED",
+      "implName": "PBL_IS_SIGNED"
     }, {
       "type": "group",
       "name": "UI",
@@ -223,10 +231,12 @@
             }, {
               "type": "define",
               "name": "TRIGANGLE_TO_DEG",
+              "implName": "PBL_TRIGANGLE_TO_DEG",
               "addedRevision": "18"
             }, {
               "type": "define",
               "name": "DEG_TO_TRIGANGLE",
+              "implName": "PBL_DEG_TO_TRIGANGLE",
               "addedRevision": "68"
             }, {
               "type": "function",
@@ -287,6 +297,31 @@
             }, {
               "type": "define",
               "name": "PBL_PLATFORM_TYPE_CURRENT",
+              "sdkDefinition": [
+                "#if defined(PBL_PLATFORM_APLITE)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeAplite",
+                "#elif defined(PBL_PLATFORM_BASALT)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeBasalt",
+                "#elif defined(PBL_PLATFORM_CHALK)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeChalk",
+                "#elif defined(PBL_PLATFORM_DIORITE)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeDiorite",
+                "#elif defined(PBL_PLATFORM_EMERY)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeEmery",
+                "#elif defined(PBL_PLATFORM_FLINT)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeFlint",
+                "#elif defined(PBL_PLATFORM_GABBRO)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeGabbro",
+                "#elif defined(PBL_ROUND)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeGabbro",
+                "#elif defined(PBL_COLOR)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeEmery",
+                "#elif defined(PBL_BW)",
+                "#define PBL_PLATFORM_TYPE_CURRENT PlatformTypeFlint",
+                "#else",
+                "#error \"No PBL_PLATFORM_* defined: build with the defines of a platform\"",
+                "#endif"
+              ],
               "addedRevision": "87"
             }, {
               "type": "define",
@@ -296,6 +331,14 @@
               "type": "define",
               "name": "PBL_PLATFORM_SWITCH",
               "addedRevision": "87"
+            }, {
+              "type": "type",
+              "name": "PlatformFeature",
+              "addedRevision": "116"
+            }, {
+              "type": "function",
+              "name": "platform_has_feature",
+              "addedRevision": "116"
             }
           ]
         }, {
@@ -461,30 +504,30 @@
               "type": "group",
               "name": "IndexRingService",
               "appOnly": true,
-              "addedRevision": "114",
+              "addedRevision": "118",
               "exports": [
                 {
                   "type": "type",
                   "name": "IndexRingState",
-                  "addedRevision": "114"
+                  "addedRevision": "118"
                 }, {
                   "type": "type",
                   "name": "IndexRingHandler",
-                  "addedRevision": "114"
+                  "addedRevision": "118"
                 }, {
                   "type": "function",
                   "name": "index_ring_service_subscribe",
-                  "addedRevision": "114",
+                  "addedRevision": "118",
                   "stubReturn": "void"
                 }, {
                   "type": "function",
                   "name": "index_ring_service_unsubscribe",
-                  "addedRevision": "114",
+                  "addedRevision": "118",
                   "stubReturn": "void"
                 }, {
                   "type": "function",
                   "name": "index_ring_service_peek",
-                  "addedRevision": "114",
+                  "addedRevision": "118",
                   "stubReturn": "IndexRingStateUp"
                 }
               ]
@@ -506,6 +549,39 @@
                   "type": "function",
                   "name": "backlight_service_unsubscribe",
                   "addedRevision": "101"
+                }
+              ]
+            }, {
+              "type": "group",
+              "name": "NotificationService",
+              "appOnly": true,
+              "exports": [
+                {
+                  "type": "type",
+                  "name": "NotificationCountHandler",
+                  "addedRevision": "115"
+                }, {
+                  "type": "function",
+                  "name": "notification_service_subscribe",
+                  "addedRevision": "115"
+                }, {
+                  "type": "function",
+                  "name": "notification_service_unsubscribe",
+                  "addedRevision": "115"
+                }, {
+                  "type": "function",
+                  "name": "notification_service_peek_count",
+                  "addedRevision": "115"
+                }
+              ]
+            }, {
+              "type": "group",
+              "name": "PressureService",
+              "exports": [
+                {
+                  "type": "function",
+                  "name": "pressure_service_peek",
+                  "addedRevision": "117"
                 }
               ]
             }, {
@@ -815,7 +891,9 @@
               "addedRevision": "77"
             }, {
               "type": "define",
-              "name": "PBL_IF_HEALTH_ELSE"
+              "name": "PBL_IF_HEALTH_ELSE",
+              "selectedBy": "PBL_HEALTH",
+              "runtimeFeature": "PlatformFeatureHealth"
             }, {
               "type": "type",
               "name": "MeasurementSystem"
@@ -1104,7 +1182,9 @@
               "addedRevision": "69"
             }, {
               "type": "define",
-              "name": "PBL_IF_MICROPHONE_ELSE"
+              "name": "PBL_IF_MICROPHONE_ELSE",
+              "selectedBy": "PBL_MICROPHONE",
+              "runtimeFeature": "PlatformFeatureMicrophone"
             }
           ]
         }, {
@@ -1711,19 +1791,24 @@
               "addedRevision": "60"
             }, {
               "type": "define",
-              "name": "COLOR_FALLBACK"
+              "name": "COLOR_FALLBACK",
+              "selectedBy": "PBL_COLOR"
             }, {
               "type": "define",
-              "name": "PBL_IF_RECT_ELSE"
+              "name": "PBL_IF_RECT_ELSE",
+              "selectedBy": "PBL_RECT"
             }, {
               "type": "define",
-              "name": "PBL_IF_ROUND_ELSE"
+              "name": "PBL_IF_ROUND_ELSE",
+              "selectedBy": "PBL_ROUND"
             }, {
               "type": "define",
-              "name": "PBL_IF_BW_ELSE"
+              "name": "PBL_IF_BW_ELSE",
+              "selectedBy": "PBL_BW"
             }, {
               "type": "define",
-              "name": "PBL_IF_COLOR_ELSE"
+              "name": "PBL_IF_COLOR_ELSE",
+              "selectedBy": "PBL_COLOR"
             }, {
               "type": "type",
               "name": "GPoint"
@@ -2460,7 +2545,8 @@
             "name": "SMARTSTRAP_RAW_DATA_ATTRIBUTE_ID"
           }, {
             "type": "define",
-            "name": "PBL_IF_SMARTSTRAP_ELSE"
+            "name": "PBL_IF_SMARTSTRAP_ELSE",
+            "selectedBy": "PBL_SMARTSTRAP"
           }, {
             "type": "type",
             "name": "SmartstrapResult"
@@ -3990,6 +4076,18 @@
                   "type": "function",
                   "name": "action_bar_layer_set_icon_press_animation",
                   "addedRevision": "46"
+                }, {
+                  "type": "function",
+                  "name": "action_bar_layer_set_follows_orientation",
+                  "addedRevision": "114"
+                }, {
+                  "type": "function",
+                  "name": "action_bar_layer_is_on_left",
+                  "addedRevision": "114"
+                }, {
+                  "type": "function",
+                  "name": "action_bar_layer_inset_bounds",
+                  "addedRevision": "114"
                 }
               ]
             }, {

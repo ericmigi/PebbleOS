@@ -2,24 +2,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/kernel/time.h>
-#include <pbl/services/battery/battery_state.h>
 
-#ifdef CONFIG_BATTERY_SIM
-#include <pbl/drivers/battery/sim.h>
+#include <pebble/services/battery/battery_state.h>
+
+#ifdef CONFIG_CHARGER_SIM
+#include <pbl/drivers/charger/sim.h>
 #endif
 
 #include <pbl/analytics/analytics.h>
-#include <pbl/drivers/battery.h>
+#include <pbl/drivers/charger.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/syscall.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/battery/battery_curve.h>
 #include <pbl/util/math.h>
 #include <pbl/util/ratio.h>
 
 #include <kernel/events.h>
+#include <pebble/services/battery/battery_charger.h>
+#include <pebble/services/battery/battery_curve.h>
 
 PBL_LOG_MODULE_DECLARE(service_battery, CONFIG_SERVICE_BATTERY_LOG_LEVEL);
 
@@ -59,6 +61,8 @@ typedef struct BatteryState {
 } BatteryState;
 
 static BatteryState s_last_battery_state;
+//! Connection state before the last transition.
+static ConnectionStateID s_prev_connection;
 static void prv_update_callback(struct pbl_work *work);
 static PBL_DELAYED_WORK_DEFINE(s_periodic_timer, prv_update_callback);
 //! Whether the next run of the timer is a forced update.
@@ -69,7 +73,22 @@ static uint32_t s_analytics_last_cpct = 0;
 static void prv_schedule_update(uint32_t delay, bool force_update);
 PreciseBatteryChargeState prv_get_precise_charge_state(const BatteryState *state);
 
+static int prv_get_millivolts(uint16_t *mv) {
+  struct pbl_charger_measurements meas;
+  int ret;
+
+  ret = pbl_charger_get_measurements(CHARGER, &meas);
+  if (ret != 0) {
+    return ret;
+  }
+
+  *mv = (uint16_t)meas.voltage_mv;
+
+  return 0;
+}
+
 static void prv_transition(BatteryState *state, ConnectionStateID next_state) {
+  s_prev_connection = state->connection;
   state->connection = next_state;
   s_transitions[state->connection].enter();
 }
@@ -100,6 +119,12 @@ static void prv_update_plugged_change(void) {
 static void prv_update_done_charging(void) {
   prv_update_plugged_change();
 
+  // Only the end of a charge tells the full voltage: a charger that cannot report its status
+  // never charges, and is plugged in at any voltage
+  if (s_prev_connection != ConnectionStateChargingPlugged) {
+    return;
+  }
+
   // Amount in mV to drop the "Full" voltage by to briefly stay at 100% once unplugged
   const uint16_t BATTERY_FULL_FUDGE_AMOUNT = 10;
   PBL_LOG_DBG("Done charging - Updating curve");
@@ -117,7 +142,11 @@ static void battery_state_put_change_event(PreciseBatteryChargeState state) {
 }
 
 void battery_state_reset_filter(void) {
-  s_last_battery_state.voltage = battery_get_millivolts();
+  uint16_t mv;
+
+  if (prv_get_millivolts(&mv) == 0) {
+    s_last_battery_state.voltage = mv;
+  }
   // Reset the stabilization timer in case we encountered a current spike during the reset
   s_last_battery_state.init_time = pbl_uptime_ticks();
 }
@@ -176,8 +205,13 @@ static void prv_update_state(void *force_update) {
     }
   }
 
-  s_last_battery_state.voltage =
-      prv_filter_voltage(s_last_battery_state.voltage, battery_get_millivolts());
+  // A failed measurement is skipped, not averaged in
+  uint16_t mv;
+  if (prv_get_millivolts(&mv) == 0) {
+    s_last_battery_state.voltage = s_last_battery_state.voltage == 0U
+                                       ? mv
+                                       : prv_filter_voltage(s_last_battery_state.voltage, mv);
+  }
   bool charging = (s_last_battery_state.connection == ConnectionStateChargingPlugged);
 
   // Update Percent & Filtering
@@ -273,24 +307,24 @@ PBL_SYSCALL(BatteryChargeState, sys_battery_get_charge_state) {
 BatteryChargeState battery_get_charge_state(void) {
   bool is_plugged = (s_last_battery_state.connection != ConnectionStateDischargingUnplugged);
 
-#ifdef CONFIG_BATTERY_SIM
+#ifdef CONFIG_CHARGER_SIM
   // Read the exact percent the simulator was set to, skipping the lossy voltage-curve roundtrip
   // and the low-power-reserve remap so the watch displays exactly what was requested.
-  int32_t percent = MIN((int32_t)pbl_battery_sim_get_percent(), 100);
+  int32_t percent = PBL_MIN((int32_t)pbl_charger_sim_get_percent(), 100);
   int32_t percent_normalized = percent;
   uint8_t charge_percent = (uint8_t)percent;
 #else
   int32_t percent = pbl_ratio32_to_percent(s_last_battery_state.percent);
 
   // subtract low power reserve, so developer will see 0% when we're approaching low power mode
-  int32_t percent_normalized = MAX((percent - CONFIG_SERVICE_BATTERY_LOW_POWER_PERCENT +
-                                    percent / (100 / CONFIG_SERVICE_BATTERY_LOW_POWER_PERCENT)),
-                                   0);
+  int32_t percent_normalized = PBL_MAX((percent - CONFIG_SERVICE_BATTERY_LOW_POWER_PERCENT +
+                                        percent / (100 / CONFIG_SERVICE_BATTERY_LOW_POWER_PERCENT)),
+                                       0);
 
   // massage rounding factor so that between 100% to 50% charge the SOC reported is biased to a
   // higher charge percent bin.
-  int32_t rounding_factor = 5 + MAX(((percent - 50) / 10), 0);
-  uint8_t charge_percent = MIN(10 * ((percent_normalized + rounding_factor) / 10), 100);
+  int32_t rounding_factor = 5 + PBL_MAX(((percent - 50) / 10), 0);
+  uint8_t charge_percent = PBL_MIN(10 * ((percent_normalized + rounding_factor) / 10), 100);
 #endif
   BatteryChargeState state = {
     .charge_percent = charge_percent,
@@ -313,6 +347,10 @@ int32_t battery_state_get_temp(void) {
   return 0;
 }
 
+uint32_t battery_state_get_soc_cpct(void) {
+  return (uint32_t)(((uint64_t)s_last_battery_state.percent * 10000U) / PBL_RATIO32_MAX);
+}
+
 /////////////////
 // Analytics
 
@@ -328,7 +366,7 @@ static void prv_collect_battery(void) {
   PBL_ANALYTICS_SET_SIGNED(battery_voltage_delta, d_mv);
   s_analytics_previous_mv = battery_mv;
 
-  d_soc_cpct = MAX((int32_t)s_analytics_last_cpct - (int32_t)battery_soc_cpct, 0);
+  d_soc_cpct = PBL_MAX((int32_t)s_analytics_last_cpct - (int32_t)battery_soc_cpct, 0);
   PBL_ANALYTICS_SET_UNSIGNED(battery_soc_pct, battery_soc_cpct);
   PBL_ANALYTICS_SET_UNSIGNED(battery_soc_pct_drop, d_soc_cpct);
   s_analytics_last_cpct = battery_soc_cpct;

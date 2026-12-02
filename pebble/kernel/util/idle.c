@@ -24,7 +24,7 @@ static struct cpu_stats s_last;
 
 static void prv_snapshot(struct cpu_stats *stats) {
   stats->total_us = (pbl_uptime_ticks() * 1000000U) / PBL_TICK_HZ;
-  for (size_t i = 0; i < PBL_IDLE_STATES_MAX; i++) {
+  for (pbl_idle_state_id_t i = 0U; i < PBL_IDLE_STATES_MAX; i++) {
     stats->idle_us[i] = pbl_idle_residency_us(i);
   }
 }
@@ -49,7 +49,7 @@ static uint64_t prv_running_us(const struct cpu_stats *delta) {
 }
 
 static uint16_t prv_pct100(uint64_t part, uint64_t total) {
-  return (total > 0U) ? (uint16_t)MIN((part * 10000U) / total, 10000U) : 0U;
+  return (total > 0U) ? (uint16_t)PBL_MIN((part * 10000U) / total, 10000U) : 0U;
 }
 
 static void prv_collect_cpu_stats(void) {
@@ -67,16 +67,6 @@ static void prv_collect_cpu_stats(void) {
 PBL_ANALYTICS_COLLECTOR_DEFINE(prv_collect_cpu_stats);
 
 #ifdef CONFIG_SHELL
-static int prv_cmd_force_active(const struct pbl_shell *sh, size_t argc, char **argv) {
-  pbl_idle_set_enabled(false);
-  return 0;
-}
-
-static int prv_cmd_resume_normal(const struct pbl_shell *sh, size_t argc, char **argv) {
-  pbl_idle_set_enabled(true);
-  return 0;
-}
-
 static int prv_cmd_cpustats(const struct pbl_shell *sh, size_t argc, char **argv) {
   struct cpu_stats delta;
   uint64_t running_us;
@@ -97,13 +87,6 @@ static int prv_cmd_cpustats(const struct pbl_shell *sh, size_t argc, char **argv
   return 0;
 }
 
-PBL_SHELL_SUBCMD_SET_CREATE(sub_sys_scheduler);
-PBL_SHELL_SUBCMD_ADD(sub_sys, scheduler, sub_sys_scheduler, "Scheduler idle control", nullptr, 0,
-                     0);
-PBL_SHELL_SUBCMD_ADD(sub_sys_scheduler, force_active, nullptr, "Keep the CPU out of idle",
-                     prv_cmd_force_active, 0, 0);
-PBL_SHELL_SUBCMD_ADD(sub_sys_scheduler, resume_normal, nullptr, "Allow the CPU to idle again",
-                     prv_cmd_resume_normal, 0, 0);
 PBL_SHELL_SUBCMD_ADD(sub_sys, cpustats, nullptr, "Show CPU time per idle state since collected",
                      prv_cmd_cpustats, 0, 0);
 #endif

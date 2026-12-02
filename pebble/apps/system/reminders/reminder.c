@@ -12,11 +12,6 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/time.h>
 #include <pbl/pp/protocol.h>
-#include <pbl/services/blob_db/watch_app_prefs_db.h>
-#include <pbl/services/bluetooth/bluetooth_persistent_storage.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/timeline.h>
 #include <pbl/util/units.h>
 
 #include <applib/app.h>
@@ -27,6 +22,11 @@
 #include <applib/voice/transcription_dialog.h>
 #include <applib/voice/voice_window.h>
 #include <kernel/events.h>
+#include <pebble/services/app_session.h>
+#include <pebble/services/blob_db/watch_app_prefs_db.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/timeline.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
 #include <resource/timeline_resource_ids.auto.h>
@@ -159,22 +159,22 @@ static void prv_build_transcription_dialog_text(ReminderAppData *data) {
   strncpy(data->dialog_text, data->reminder_str, sentence_len);
   // Having to call MAX everytime is a bit silly, but the strn function expect a size_t (unsigned).
   // Calling MAX ensures that a negative value isn't passed in which gets cast to something positive
-  buf_space_remaining = MAX(buf_space_remaining - sentence_len, 0);
+  buf_space_remaining = PBL_MAX(buf_space_remaining - sentence_len, 0);
 
   strncat(data->dialog_text, "\n\n", buf_space_remaining);
-  buf_space_remaining = MAX(buf_space_remaining - 2, 0);
+  buf_space_remaining = PBL_MAX(buf_space_remaining - 2, 0);
 
   char tmp[date_time_len];
   clock_get_friendly_date(tmp, date_time_len, data->timestamp);
   strncat(data->dialog_text, tmp, buf_space_remaining);
-  buf_space_remaining = MAX(buf_space_remaining - strlen(tmp), 0);
+  buf_space_remaining = PBL_MAX(buf_space_remaining - strlen(tmp), 0);
   strncat(data->dialog_text, " ", buf_space_remaining);
-  buf_space_remaining = MAX(buf_space_remaining - 1, 0);
+  buf_space_remaining = PBL_MAX(buf_space_remaining - 1, 0);
   ;
 
   clock_get_time_number(tmp, date_time_len, data->timestamp);
   strncat(data->dialog_text, tmp, buf_space_remaining);
-  buf_space_remaining = MAX(buf_space_remaining - strlen(tmp), 0);
+  buf_space_remaining = PBL_MAX(buf_space_remaining - strlen(tmp), 0);
 
   clock_get_time_word(tmp, date_time_len, data->timestamp);
   strncat(data->dialog_text, tmp, buf_space_remaining);
@@ -286,7 +286,7 @@ static void prv_main(void) {
 
 const PebbleProcessMd *reminder_app_get_info(void) {
   struct pbl_pp_capabilities capabilities;
-  bt_persistent_storage_get_cached_system_capabilities(&capabilities);
+  app_session_get_system_capabilities(&capabilities);
   SerializedReminderAppPrefs *prefs = watch_app_prefs_get_reminder();
 
   const bool is_visible_in_launcher =

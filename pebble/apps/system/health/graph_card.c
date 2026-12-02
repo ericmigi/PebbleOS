@@ -4,8 +4,6 @@
 #include "graph_card.h"
 
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/time.h>
 #include <pbl/util/math.h>
 #include <pbl/util/string.h>
 #include <pbl/util/time.h>
@@ -15,6 +13,8 @@
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/text.h>
 #include <applib/platform.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/time.h>
 
 // Compile-time display offset calculations
 #define DISPLAY_Y_OFFSET ((PBL_DISPLAY_HEIGHT - LEGACY_2X_DISP_ROWS) / 2)
@@ -102,7 +102,7 @@ static int32_t prv_get_day_point(HealthGraphCard *graph_card, int weekday) {
 
 static int32_t prv_convert_to_graph_height(HealthGraphCard *graph_card, int32_t point) {
   // Round up in order to show the minimum stub bar once progress begins
-  int bar_height = (point * GRAPH_HEIGHT + graph_card->data_max - 1) / graph_card->data_max;
+  int bar_height = PBL_DIV_ROUND_UP(point * GRAPH_HEIGHT, graph_card->data_max);
   const int minimum_stub_height = 5;
   if (bar_height > 0 && bar_height < minimum_stub_height) {
     // Show the minimum stub bar if progress just began
@@ -138,7 +138,7 @@ static void prv_draw_day_bar_wide(GContext *ctx, const GRect *box, const GRect *
 static void prv_draw_day_bar_thin(GContext *ctx, const GRect *box, int weekday, GColor bar_color) {
   GRect thin_box = *box;
   // Nudge the bars before Thursday (inclusive). Note that Sunday is on the right side, at the end
-  const int thin_offset_x = WITHIN(weekday, PBL_MONDAY, PBL_THURSDAY) ? 1 : 0;
+  const int thin_offset_x = PBL_IN_RANGE(weekday, PBL_MONDAY, PBL_THURSDAY) ? 1 : 0;
   const int thin_width = 5;
   thin_box.origin.x += thin_offset_x + (box->size.w - thin_width) / 2;
   thin_box.size.w = thin_width;
@@ -224,7 +224,7 @@ static void prv_draw_avg_line(HealthGraphCard *graph_card, GContext *ctx, int32_
     return;
   }
   const int offset_y =
-      LABEL_OFFSET_Y - MAX(prv_convert_to_graph_height(graph_card, avg), AVG_LINE_HEIGHT / 2);
+      LABEL_OFFSET_Y - PBL_MAX(prv_convert_to_graph_height(graph_card, avg), AVG_LINE_HEIGHT / 2);
   graphics_context_set_fill_color(ctx, AVG_LINE_COLOR);
   graphics_fill_rect(
       ctx, &(GRect){{offset_x, offset_y - AVG_LINE_HEIGHT / 2}, {width, AVG_LINE_HEIGHT}});
@@ -368,7 +368,7 @@ static void prv_draw_info(HealthGraphCard *graph_card, GContext *ctx) {
     const int32_t day_point = prv_get_info_data_point(graph_card);
     graph_card->info_update(graph_card, day_point, buffer, sizeof(buffer));
   }
-  if (IS_EMPTY_STRING(buffer)) {
+  if (PBL_IS_EMPTY_STRING(buffer)) {
     return;
   }
   prv_draw_info_with_text(graph_card, ctx, buffer);
@@ -425,7 +425,7 @@ void health_graph_card_configure(HealthGraphCard *graph_card, const HealthGraphC
     memcpy(graph_card->day_data, config->graph_data->day_data, sizeof(graph_card->day_data));
     graph_card->data_timestamp = config->graph_data->timestamp;
     graph_card->data_max =
-        MAX(config->graph_data->default_max, config->graph_data->stats.daily.max);
+        PBL_MAX(config->graph_data->default_max, config->graph_data->stats.daily.max);
   }
   if (config->info_update) {
     graph_card->info_update = config->info_update;

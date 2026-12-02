@@ -6,13 +6,12 @@
 #include "common.h"
 #include "peek_layer.h"
 
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/timeline/timeline_layout.h>
-#include <pbl/services/timeline/timeline_layout_animations.h>
-
 #include <applib/graphics/text.h>
 #include <applib/ui/animation.h>
 #include <applib/ui/layer.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/timeline/timeline_layout.h>
+#include <pebble/services/timeline/timeline_layout_animations.h>
 
 #define TIMELINE_NUM_ITEMS_IN_TIMELINE_LAYER (TIMELINE_NUM_VISIBLE_ITEMS + 2)
 
@@ -87,6 +86,15 @@ uint16_t timeline_layer_get_ideal_sidebar_width(void);
 
 //! Width of the sidebar's arrow, which points into the pin area
 uint16_t timeline_layer_get_sidebar_arrow_width(void);
+
+//! False in Left-Handed Mode so the pin strip sits on the button side.
+bool timeline_layer_sidebar_is_on_right(void);
+
+//! Outer inset used to place pin icons inside the sidebar (mirrors the right-hand strip).
+int16_t timeline_layer_get_icon_outer_inset(void);
+
+//! Extra x origin for pin text when the sidebar is on the left, so the gap matches right_margin.
+int16_t timeline_layer_get_pin_text_origin_x(void);
 
 void timeline_layer_get_layout_frame(TimelineLayer *layer, int index, GRect *frame_out);
 

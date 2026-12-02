@@ -3,12 +3,12 @@
 
 #include <pbl/kernel/assert.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/attributes_actions.h>
-#include <pbl/services/timeline/item.h>
 #include <pbl/util/testing.h>
 
 #include <applib/applib_malloc.auto.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/attributes_actions.h>
+#include <pebble/services/timeline/item.h>
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
 
@@ -71,7 +71,7 @@ bool timeline_item_create_from_serial_data(TimelineItem *item, uint8_t num_attri
   PBL_ASSERTN(string_alloc_size != nullptr);
 
   // Determine string buffer allocation size based on serialized data
-  uint8_t attributes_per_action[MAX(num_actions, 1)];
+  uint8_t attributes_per_action[PBL_MAX(num_actions, 1)];
   bool r = attributes_actions_parse_serial_data(num_attributes, num_actions, data, size,
                                                 string_alloc_size, attributes_per_action);
   if (!r) {

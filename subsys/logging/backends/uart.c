@@ -4,9 +4,7 @@
 #include <ctype.h>
 #include <stdio.h>
 
-#include <pbl/board.h>
 #include <pbl/console/console.h>
-#include <pbl/drivers/uart.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/kernel/debug.h>
 #include <pbl/kernel/irq.h>
@@ -16,7 +14,6 @@
 #include <pbl/kernel/work.h>
 #include <pbl/logging/backend.h>
 #include <pbl/logging/logging.h>
-#include <pbl/mcu/interrupts.h>
 #include <pbl/util/circular_buffer.h>
 #include <pbl/util/math.h>
 #include <pbl/util/string.h>
@@ -48,8 +45,8 @@ static void prv_log_timestamp(void) {
   uint32_t day_s = (uint32_t)((now_ms / 1000U) % (24U * 60U * 60U));
   unsigned int time_ms = (unsigned int)(now_ms % 1000U);
 
-  sniprintf(buffer, TIMESTAMP_BUFFER_SIZE, "%02u:%02u:%02u.%03u ", (unsigned int)(day_s / 3600U),
-            (unsigned int)((day_s / 60U) % 60U), (unsigned int)(day_s % 60U), time_ms);
+  snprintf(buffer, TIMESTAMP_BUFFER_SIZE, "%02u:%02u:%02u.%03u ", (unsigned int)(day_s / 3600U),
+           (unsigned int)((day_s / 60U) % 60U), (unsigned int)(day_s % 60U), time_ms);
 
   prv_write(buffer);
 }
@@ -75,7 +72,7 @@ static void prv_log_serial(uint8_t log_level, const char *src_filename, int src_
   prv_log_timestamp();
 
   // Write out the filename
-  src_filename = GET_FILE_NAME(src_filename);
+  src_filename = PBL_BASENAME(src_filename);
   prv_write(src_filename);
 
   // Write out the line number
@@ -144,7 +141,7 @@ static void prv_isr_flush(struct pbl_work *work) {
 static PBL_WORK_DEFINE(s_isr_flush_work, prv_isr_flush);
 
 static void prv_isr_enqueue(uint8_t level, const char *text) {
-  const size_t len = MIN(strlen(text), ISR_MSG_MAX);
+  const size_t len = PBL_MIN(strlen(text), ISR_MSG_MAX);
 
   pbl_irq_lock();
   const bool was_empty = (circular_buffer_get_read_space_remaining(&s_isr_buffer) == 0U);
@@ -182,7 +179,7 @@ static void prv_backend_process(const struct pbl_log_backend *backend,
   }
 
   if ((msg->flags & PBL_LOG_MSG_ASYNC) &&
-      (pbl_irq_is_locked() || mcu_state_is_isr() || pbl_sched_is_locked())) {
+      (pbl_irq_is_locked() || pbl_in_isr() || pbl_sched_is_locked())) {
     prv_isr_enqueue(msg->level, msg->text);
     return;
   }
@@ -190,14 +187,7 @@ static void prv_backend_process(const struct pbl_log_backend *backend,
   prv_log_line(msg->level, msg->file, msg->line, msg->text);
 }
 
-static void prv_backend_early_init(const struct pbl_log_backend *backend) {
-  const struct pbl_uart_config cfg = {.baudrate = CONFIG_CONSOLE_BAUDRATE};
-
-  (void)pbl_uart_early_init(CONSOLE_UART, &cfg);
-}
-
 static const struct pbl_log_backend_api s_api = {
-  .early_init = prv_backend_early_init,
   .init = prv_backend_init,
   .process = prv_backend_process,
   .panic = prv_backend_panic,

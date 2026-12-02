@@ -8,13 +8,13 @@
 #include <pbl/cron/cron.h>
 #include <pbl/fs/fs.h>
 #include <pbl/kernel/work.h>
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/notifications/do_not_disturb.h>
 #include <pbl/settings/settings.h>
 
 #include <applib/ui/action_toggle.h>
 #include <clar.h>
 #include <kernel/events.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/notifications/do_not_disturb.h>
 #include <resource/resource.h>
 
 // Stubs
@@ -800,7 +800,7 @@ void test_do_not_disturb__invalid_slots_rejected(void) {
     {.kind = DoNotDisturbScheduleKindEveryday, .schedule = {.from_hour = 24}},
     {.kind = DoNotDisturbScheduleKindEveryday, .schedule = {.to_minute = 60}},
   };
-  for (unsigned int i = 0; i < ARRAY_LENGTH(invalid); i++) {
+  for (unsigned int i = 0; i < PBL_ARRAY_SIZE(invalid); i++) {
     cl_assert(!do_not_disturb_schedule_slot_is_valid(&invalid[i]));
     cl_assert_equal_i(do_not_disturb_add_schedule_slot(&invalid[i]), -EINVAL);
     cl_assert_equal_i(do_not_disturb_set_schedule_slot(0, &invalid[i]), -EINVAL);

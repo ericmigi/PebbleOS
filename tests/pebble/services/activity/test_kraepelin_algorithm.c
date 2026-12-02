@@ -10,8 +10,6 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/kraepelin/kraepelin.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/activity/activity_algorithm.h>
-#include <pbl/services/activity/kraepelin/activity_algorithm_kraepelin.h>
 #include <pbl/util/list.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
@@ -19,6 +17,8 @@
 
 #include <applib/accel_service.h>
 #include <clar.h>
+#include <pebble/services/activity/activity_algorithm.h>
+#include <pebble/services/activity/kraepelin/activity_algorithm_kraepelin.h>
 
 // Stubs
 
@@ -341,7 +341,7 @@ static uint32_t prv_feed_kalg_samples(struct pbl_kraepelin_sample *data, int num
 
   // Run some data through it, 1 minute at a time
   while (num_samples_left) {
-    int chunk_size = MIN(num_samples_left, PBL_KRAEPELIN_SAMPLE_HZ * PBL_SEC_PER_MIN);
+    int chunk_size = PBL_MIN(num_samples_left, PBL_KRAEPELIN_SAMPLE_HZ * PBL_SEC_PER_MIN);
     uint32_t steps;
     uint32_t consumed_samples;
     steps = pbl_kraepelin_analyze_samples(s_kalg_state, data, chunk_size, &consumed_samples);
@@ -1530,7 +1530,7 @@ void test_kraepelin_algorithm__sleep_tests(void) {
 
     ActualValue *actual = &result.total;
     ExpectedValue *expected = &entry->total;
-    for (int j = 0; j < ARRAY_LENGTH(metrics); j++, actual++, expected++) {
+    for (int j = 0; j < PBL_ARRAY_SIZE(metrics); j++, actual++, expected++) {
       result.weighted_err +=
           prv_compute_test_error(metrics[j], expected, actual, entry->weight, &result.all_passed);
     }
@@ -1555,13 +1555,13 @@ void test_kraepelin_algorithm__sleep_tests(void) {
   printf("\n%-24s", "name");
 
   // Print header line
-  for (int i = 0; i < ARRAY_LENGTH(metrics); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(metrics); i++) {
     printf(" exp_%-8s act_%-7s", metrics[i], metrics[i]);
   }
   printf(" %-10s %-10s", "weight_err", "status");
 
   printf("\n------------------------");
-  for (int i = 0; i < ARRAY_LENGTH(metrics); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(metrics); i++) {
     printf("| ---------------------- ");
   }
 
@@ -1584,7 +1584,7 @@ void test_kraepelin_algorithm__sleep_tests(void) {
     // Print each metric for this test
     ActualValue *actual = &results->total;
     ExpectedValue *expected = &entry->total;
-    for (int j = 0; j < ARRAY_LENGTH(metrics); j++, actual++, expected++) {
+    for (int j = 0; j < PBL_ARRAY_SIZE(metrics); j++, actual++, expected++) {
       char *indicator;
       if (actual->passed) {
         indicator = "  ";
@@ -1714,7 +1714,7 @@ void test_kraepelin_algorithm__activity_tests(void) {
 
     ActualValue *actual = &result.activity_type;
     ExpectedValue *expected = &entry->activity_type;
-    for (int j = 0; j < ARRAY_LENGTH(metrics); j++, actual++, expected++) {
+    for (int j = 0; j < PBL_ARRAY_SIZE(metrics); j++, actual++, expected++) {
       result.weighted_err +=
           prv_compute_test_error(metrics[j], expected, actual, entry->weight, &result.all_passed);
     }
@@ -1739,13 +1739,13 @@ void test_kraepelin_algorithm__activity_tests(void) {
   printf("\n%-24s", "name");
 
   // Print header line
-  for (int i = 0; i < ARRAY_LENGTH(metrics); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(metrics); i++) {
     printf(" exp_%-8s act_%-7s", metrics[i], metrics[i]);
   }
   printf(" %-10s %-10s", "weight_err", "status");
 
   printf("\n------------------------");
-  for (int i = 0; i < ARRAY_LENGTH(metrics); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(metrics); i++) {
     printf("| ---------------------- ");
   }
 
@@ -1768,7 +1768,7 @@ void test_kraepelin_algorithm__activity_tests(void) {
     // Print each metric for this test
     ActualValue *actual = &results->activity_type;
     ExpectedValue *expected = &entry->activity_type;
-    for (int j = 0; j < ARRAY_LENGTH(metrics); j++, actual++, expected++) {
+    for (int j = 0; j < PBL_ARRAY_SIZE(metrics); j++, actual++, expected++) {
       char *indicator;
       if (actual->passed) {
         indicator = "  ";
@@ -1817,7 +1817,7 @@ void test_kraepelin_algorithm__minute_stats(void) {
         .vmc = 1205,
       },
     };
-    prv_test_minute_data(samples, num_samples, exp_minutes, ARRAY_LENGTH(exp_minutes));
+    prv_test_minute_data(samples, num_samples, exp_minutes, PBL_ARRAY_SIZE(exp_minutes));
   }
 
   // Run the working at desk sample
@@ -1832,7 +1832,7 @@ void test_kraepelin_algorithm__minute_stats(void) {
         .vmc = 1787,
       },
     };
-    prv_test_minute_data(samples, num_samples, exp_minutes, ARRAY_LENGTH(exp_minutes));
+    prv_test_minute_data(samples, num_samples, exp_minutes, PBL_ARRAY_SIZE(exp_minutes));
   }
 
   // Run the not moving sample
@@ -1852,7 +1852,7 @@ void test_kraepelin_algorithm__minute_stats(void) {
         .vmc = 0,
       },
     };
-    prv_test_minute_data(samples, num_samples, exp_minutes, ARRAY_LENGTH(exp_minutes));
+    prv_test_minute_data(samples, num_samples, exp_minutes, PBL_ARRAY_SIZE(exp_minutes));
   }
 }
 
@@ -2273,4 +2273,99 @@ void test_kraepelin_algorithm__step_activity_in_progress(void) {
 
   pbl_free(s_kalg_state);
   s_kalg_state = nullptr;
+}
+
+// ---------------------------------------------------------------------------------------
+// Feed worn minutes, with the verdict of an external sleep classifier if not negative
+#define SLEEP_VERDICT_NONE (-1)
+
+static void prv_feed_sleep_minutes(int num_minutes, uint16_t vmc, int asleep) {
+  time_t now = pbl_realtime();
+  for (int i = 0; i < num_minutes; i++) {
+    if (asleep != SLEEP_VERDICT_NONE) {
+      pbl_kraepelin_set_sleep_minute(s_kalg_state, asleep);
+    }
+    // The orientation keeps changing, as it does on a wrist
+    const uint8_t orientation = ((now / PBL_SEC_PER_MIN) % 2) ? 0x35 : 0x47;
+    pbl_kraepelin_activities_update(s_kalg_state, now, 0 /*steps*/, vmc, orientation,
+                                    false /*definitely_not_worn*/, 0 /*resting_calories*/,
+                                    0 /*active_calories*/, 0 /*distance_mm*/,
+                                    false /*shutting_down*/, prv_sleep_session_callback, nullptr);
+    now += PBL_SEC_PER_MIN;
+    pbl_realtime_set(now);
+  }
+}
+
+static const KAlgTestSleepSession *prv_only_sleep_session(void) {
+  const KAlgTestSleepSession *found = nullptr;
+  for (int i = 0; i < s_num_captured_sleep_sessions; i++) {
+    if (s_captured_sleep_sessions[i].activity == PBL_KRAEPELIN_ACTIVITY_SLEEP) {
+      cl_assert(!found);
+      found = &s_captured_sleep_sessions[i];
+    }
+  }
+  return found;
+}
+
+static void prv_sleep_verdict_test_init(void) {
+  s_kalg_state = pbl_zalloc(pbl_kraepelin_state_size());
+  pbl_kraepelin_init(s_kalg_state, nullptr, prv_stats_cb);
+  s_num_captured_sleep_sessions = 0;
+  pbl_realtime_set(WALK_TEST_START_UTC);
+}
+
+static void prv_sleep_verdict_test_deinit(void) {
+  pbl_free(s_kalg_state);
+  s_kalg_state = nullptr;
+}
+
+// VMC far too high for the sleep score, and for the average VMC of a sleep session
+#define SLEEP_VERDICT_AWAKE_VMC  2000
+#define SLEEP_VERDICT_ASLEEP_VMC 10
+
+// An external classifier finds sleep that the sleep score rejects
+void test_kraepelin_algorithm__sleep_verdict_asleep(void) {
+  const int k_awake_m = 20;
+  const int k_asleep_m = 120;
+
+  // Without verdict there is no sleep
+  prv_sleep_verdict_test_init();
+  prv_feed_sleep_minutes(k_awake_m + k_asleep_m + 30, SLEEP_VERDICT_AWAKE_VMC, SLEEP_VERDICT_NONE);
+  cl_assert(!prv_only_sleep_session());
+  prv_sleep_verdict_test_deinit();
+
+  prv_sleep_verdict_test_init();
+  prv_feed_sleep_minutes(k_awake_m, SLEEP_VERDICT_AWAKE_VMC, false);
+  prv_feed_sleep_minutes(k_asleep_m, SLEEP_VERDICT_AWAKE_VMC, true);
+  prv_feed_sleep_minutes(30, SLEEP_VERDICT_AWAKE_VMC, false);
+
+  // The verdicts are for the minutes scored, which lag the ones fed
+  const KAlgTestSleepSession *session = prv_only_sleep_session();
+  cl_assert(session);
+  const int start_m = (session->start_utc - WALK_TEST_START_UTC) / PBL_SEC_PER_MIN;
+  cl_assert_equal_i(start_m, k_awake_m - PBL_KRAEPELIN_SLEEP_SCORE_LAG_M - 2);
+  cl_assert_equal_i(session->len_m, k_asleep_m);
+  prv_sleep_verdict_test_deinit();
+}
+
+// An external classifier rejects sleep that the sleep score finds
+void test_kraepelin_algorithm__sleep_verdict_awake(void) {
+  prv_sleep_verdict_test_init();
+  prv_feed_sleep_minutes(150, SLEEP_VERDICT_ASLEEP_VMC, SLEEP_VERDICT_NONE);
+  cl_assert(prv_only_sleep_session());
+  prv_sleep_verdict_test_deinit();
+
+  prv_sleep_verdict_test_init();
+  prv_feed_sleep_minutes(150, SLEEP_VERDICT_ASLEEP_VMC, false);
+  cl_assert(!prv_only_sleep_session());
+  prv_sleep_verdict_test_deinit();
+}
+
+// A verdict only applies to the next update
+void test_kraepelin_algorithm__sleep_verdict_is_one_shot(void) {
+  prv_sleep_verdict_test_init();
+  prv_feed_sleep_minutes(20, SLEEP_VERDICT_AWAKE_VMC, true);
+  prv_feed_sleep_minutes(150, SLEEP_VERDICT_AWAKE_VMC, SLEEP_VERDICT_NONE);
+  cl_assert(!prv_only_sleep_session());
+  prv_sleep_verdict_test_deinit();
 }

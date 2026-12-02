@@ -5,12 +5,11 @@
 
 #include <pbl/pp/send.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/blob_db/api.h>
-#include <pbl/services/blob_db/endpoint.h>
-#include <pbl/services/blob_db/sync.h>
-#include <pbl/services/bluetooth/bluetooth_persistent_storage.h>
 
 #include <clar.h>
+#include <pebble/services/blob_db/api.h>
+#include <pebble/services/blob_db/endpoint.h>
+#include <pebble/services/blob_db/sync.h>
 
 // Fakes
 ////////////////////////////////////
@@ -83,9 +82,9 @@ void blob_db_sync_cancel(BlobDBSyncSession *session) {
   did_sync_cancel = true;
 }
 
-status_t blob_db_sync_db(BlobDBId db_id) {
+int blob_db_sync_db(BlobDBId db_id) {
   did_sync_db = true;
-  return S_SUCCESS;
+  return 0;
 }
 
 // A fake dirty item is needed because the error path of the write/writeback response handler

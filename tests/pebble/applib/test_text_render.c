@@ -3,6 +3,8 @@
 
 #include <string.h>
 
+#include <pbl/util/math.h>
+
 #include <applib/graphics/gcontext.h>
 #include <applib/graphics/gtypes.h>
 #include <applib/graphics/text_render.h>
@@ -37,7 +39,7 @@ size_t resource_load_byte_range_system(ResAppNum app_num, uint32_t id, uint32_t 
   if (start_bytes >= sizeof(s_font_data)) {
     return 0;
   }
-  num_bytes = MIN(num_bytes, sizeof(s_font_data) - start_bytes);
+  num_bytes = PBL_MIN(num_bytes, sizeof(s_font_data) - start_bytes);
   memcpy(buffer, &s_font_data[start_bytes], num_bytes);
   return num_bytes;
 }
@@ -63,7 +65,7 @@ static int32_t prv_get_8bit_x_from_1bit_x(int32_t dest_1bit_x) {
 
 void test_text_render__convert_1bit_to_8bit_144x168(void) {
   GSize size = GSize(144, 168);
-  const int row_1bit_size_words = 1 + (size.w - 1) / 32;
+  const int row_1bit_size_words = PBL_DIV_ROUND_UP(size.w, 32);
 
   GBitmap *bitmap = gbitmap_create_blank(size, GBitmapFormat8Bit);
 
@@ -98,7 +100,7 @@ void test_text_render__convert_1bit_to_8bit_144x168(void) {
 
 void test_text_render__convert_1bit_to_8bit_180x180(void) {
   GSize size = GSize(180, 180);
-  const int row_1bit_size_words = 1 + (size.w - 1) / 32;
+  const int row_1bit_size_words = PBL_DIV_ROUND_UP(size.w, 32);
 
   GBitmap *bitmap = gbitmap_create_blank(size, GBitmapFormat8Bit);
 

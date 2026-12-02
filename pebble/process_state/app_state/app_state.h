@@ -4,8 +4,6 @@
 #pragma once
 
 #include <pbl/kernel/heap.h>
-#include <pbl/services/app_glances/app_glance_service.h>
-#include <pbl/services/timeline/timeline_actions.h>
 
 #include <applib/accel_service_private.h>
 #include <applib/app_focus_service.h>
@@ -23,6 +21,7 @@
 #include <applib/index_ring_service_private.h>
 #include <applib/mic_capture_private.h>
 #include <applib/mic_stream_private.h>
+#include <applib/notification_service_private.h>
 #include <applib/pbl_std/locale.h>
 #include <applib/plugin_service_private.h>
 #include <applib/tick_timer_service.h>
@@ -35,6 +34,8 @@
 #include <applib/ui/window_stack_private.h>
 #include <applib/unobstructed_area_service_private.h>
 #include <logging/logging_private.h>
+#include <pebble/services/app_glances/app_glance_service.h>
+#include <pebble/services/timeline/timeline_actions.h>
 
 struct _reent;
 
@@ -112,6 +113,8 @@ LogState *app_state_get_log_state(void);
 BatteryStateServiceState *app_state_get_battery_state_service_state(void);
 
 DarkModeServiceState *app_state_get_dark_mode_service_state(void);
+
+NotificationServiceState *app_state_get_notification_service_state(void);
 
 BacklightServiceState *app_state_get_backlight_service_state(void);
 

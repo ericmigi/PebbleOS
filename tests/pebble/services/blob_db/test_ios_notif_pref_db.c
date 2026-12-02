@@ -4,11 +4,11 @@
 #include <string.h>
 
 #include <pbl/kernel/malloc.h>
-#include <pbl/services/blob_db/ios_notif_pref_db.h>
 #include <pbl/settings/settings.h>
 #include <pbl/util/size.h>
 
 #include <clar.h>
+#include <pebble/services/blob_db/ios_notif_pref_db.h>
 
 // Fixture
 ////////////////////////////////////////////////////////////////
@@ -206,12 +206,12 @@ void test_ios_notif_pref_db__is_dirty_insert_from_phone(void) {
 
   // Insert a bunch of known apps "from the phone"
   // They should NOT be dirty (the phone is the source of truth)
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     ios_notif_pref_db_insert((uint8_t *)keys[i], key_len, (uint8_t *)values[i], value_len);
   }
 
   bool is_dirty = true;
-  cl_assert_equal_i(ios_notif_pref_db_is_dirty(&is_dirty), S_SUCCESS);
+  cl_assert_equal_i(ios_notif_pref_db_is_dirty(&is_dirty), 0);
   cl_assert(!is_dirty);
 
   BlobDBDirtyItem *dirty_list = ios_notif_pref_db_get_dirty_list();
@@ -224,17 +224,17 @@ void test_ios_notif_pref_db__is_dirty_insert_locally(void) {
 
   // Insert a bunch of known apps "from the watch"
   // These should be dirty (the phone is the source of truth)
-  for (int i = 0; i < ARRAY_LENGTH(keys); ++i) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(keys); ++i) {
     ios_notif_pref_db_store_prefs((uint8_t *)keys[i], key_len, nullptr, nullptr);
   }
 
   bool is_dirty = false;
-  cl_assert_equal_i(ios_notif_pref_db_is_dirty(&is_dirty), S_SUCCESS);
+  cl_assert_equal_i(ios_notif_pref_db_is_dirty(&is_dirty), 0);
   cl_assert(is_dirty);
 
   BlobDBDirtyItem *dirty_list = ios_notif_pref_db_get_dirty_list();
   cl_assert(dirty_list);
-  cl_assert(list_count((ListNode *)dirty_list) == ARRAY_LENGTH(keys));
+  cl_assert(list_count((ListNode *)dirty_list) == PBL_ARRAY_SIZE(keys));
 
   // Mark some items as synced
   ios_notif_pref_db_mark_synced((uint8_t *)keys[0], key_len);
@@ -242,7 +242,7 @@ void test_ios_notif_pref_db__is_dirty_insert_locally(void) {
   ios_notif_pref_db_mark_synced((uint8_t *)keys[2], key_len);
 
   // We should now only have 2 dirty items
-  cl_assert_equal_i(ios_notif_pref_db_is_dirty(&is_dirty), S_SUCCESS);
+  cl_assert_equal_i(ios_notif_pref_db_is_dirty(&is_dirty), 0);
   cl_assert(is_dirty);
 
   dirty_list = ios_notif_pref_db_get_dirty_list();
@@ -254,7 +254,7 @@ void test_ios_notif_pref_db__is_dirty_insert_locally(void) {
   ios_notif_pref_db_mark_synced((uint8_t *)keys[4], key_len);
 
   // And nothing should be dirty
-  cl_assert_equal_i(ios_notif_pref_db_is_dirty(&is_dirty), S_SUCCESS);
+  cl_assert_equal_i(ios_notif_pref_db_is_dirty(&is_dirty), 0);
   cl_assert(!is_dirty);
 
   dirty_list = ios_notif_pref_db_get_dirty_list();

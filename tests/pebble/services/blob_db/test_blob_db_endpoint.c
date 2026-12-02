@@ -5,11 +5,11 @@
 
 #include <pbl/kernel/compiler.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/blob_db/api.h>
-#include <pbl/services/blob_db/endpoint.h>
-#include <pbl/services/bluetooth/bluetooth_persistent_storage.h>
 
 #include <clar.h>
+#include <pebble/services/blob_db/api.h>
+#include <pebble/services/blob_db/endpoint.h>
+#include <pebble/services/blob_db/faithful.h>
 
 // Fakes
 ////////////////////////////////////
@@ -19,7 +19,7 @@
 // Stubs
 ////////////////////////////////////
 
-void bt_persistent_storage_set_unfaithful(bool is_unfaithful) {
+void blob_db_set_faithful(bool faithful) {
   return;
 }
 
@@ -70,7 +70,7 @@ void test_blob_db_endpoint__initialize(void) {
   blob_db_set_accepting_messages(true);
   fake_comm_session_init();
   struct fake_transport *transport =
-      fake_transport_create(PBL_PP_DESTINATION_SYSTEM, nullptr, prv_sent_data_cb);
+      fake_transport_create(PBL_PP_DESTINATION_SYSTEM, prv_sent_data_cb);
   s_session = fake_transport_set_connected(transport, true /* connected */);
   fake_sys_work_set_num_free(sys_work_queue_size);
 }
@@ -834,6 +834,21 @@ void test_blob_db_endpoint__handle_clear_command_success(void) {
   resp_ptr += sizeof(uint8_t);
 
   cl_assert_equal_i((resp_ptr - s_data), s_sending_data_length);
+}
+
+static BlobDBResponse prv_clear_response(uint8_t db_id) {
+  const uint8_t cmd[] = {BLOB_DB_COMMAND_CLEAR, 0x17, 0x00, db_id};
+  const uint8_t *resp_ptr = process_blob_db_command(cmd, sizeof(cmd));
+  cl_assert_equal_i(0x17, *(uint16_t *)resp_ptr);
+  return resp_ptr[sizeof(uint16_t)];
+}
+
+void test_blob_db_endpoint__handle_clear_command_invalid_database(void) {
+  cl_assert_equal_i(BLOB_DB_INVALID_DATABASE_ID, prv_clear_response(NumBlobDBs));
+}
+
+void test_blob_db_endpoint__handle_clear_command_unsupported(void) {
+  cl_assert_equal_i(BLOB_DB_DATA_STALE, prv_clear_response(BlobDBIdTest));
 }
 
 /*************************************

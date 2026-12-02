@@ -9,9 +9,6 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/fatal.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/activity/activity.h>
-#include <pbl/services/hrm/hrm_manager.h>
-#include <pbl/services/time.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/stats.h>
@@ -24,6 +21,9 @@
 #include <applib/applib_malloc.auto.h>
 #include <applib/pbl_std/pbl_std.h>
 #include <kernel/events.h>
+#include <pebble/services/activity/activity.h>
+#include <pebble/services/hrm/hrm_manager.h>
+#include <pebble/services/time.h>
 #include <process_state/app_state/app_state.h>
 #include <process_state/worker_state/worker_state.h>
 #include <shell/prefs_syscalls.h>
@@ -207,7 +207,7 @@ static bool prv_get_metric_daily_history(HealthServiceState *state, HealthMetric
   }
 
   // Read in the metric history
-  if (!sys_activity_get_metric(prv_get_activity_metric(metric), ARRAY_LENGTH(daily->totals),
+  if (!sys_activity_get_metric(prv_get_activity_metric(metric), PBL_ARRAY_SIZE(daily->totals),
                                daily->totals)) {
     PBL_LOG_ERR("Error fetching metric data");
     return false;
@@ -243,10 +243,10 @@ static bool prv_get_metric_stats(HealthServiceState *state, HealthMetric metric,
   *stats = (HealthServiceMetricStats){};
   const enum pbl_stats_op op = (PBL_STATS_OP_SUM | PBL_STATS_OP_AVERAGE | PBL_STATS_OP_COUNT |
                                 PBL_STATS_OP_MIN | PBL_STATS_OP_MAX);
-  pbl_stats_calculate(op, daily_totals.totals, ARRAY_LENGTH(daily_totals.totals),
+  pbl_stats_calculate(op, daily_totals.totals, PBL_ARRAY_SIZE(daily_totals.totals),
                       health_service_private_weekday_filter, (void *)(uintptr_t)local_tm->tm_wday,
                       &stats->weekday.sum);
-  pbl_stats_calculate(op, daily_totals.totals, ARRAY_LENGTH(daily_totals.totals),
+  pbl_stats_calculate(op, daily_totals.totals, PBL_ARRAY_SIZE(daily_totals.totals),
                       health_service_private_weekend_filter, (void *)(uintptr_t)local_tm->tm_wday,
                       &stats->weekend.sum);
   // We want to sum only the days that are this far from index 0 (which is local_tm.tm_wday)
@@ -254,14 +254,15 @@ static bool prv_get_metric_stats(HealthServiceState *state, HealthMetric metric,
   if (day_offset < 0) {
     day_offset += PBL_DAY_PER_WEEK;
   }
-  pbl_stats_calculate(op, daily_totals.totals, ARRAY_LENGTH(daily_totals.totals),
+  pbl_stats_calculate(op, daily_totals.totals, PBL_ARRAY_SIZE(daily_totals.totals),
                       health_service_private_weekly_filter, (void *)(uintptr_t)day_offset,
                       &stats->weekly.sum);
 
   // If the average is 0 (this can happen if we don't have any history), set the averages based
   // on today's total so far
   time_t seconds_today = now_utc - sys_time_start_of_today();
-  HealthValue per_day_default = (daily_totals.totals[0] * PBL_SEC_PER_DAY) / MAX(1, seconds_today);
+  HealthValue per_day_default =
+      (daily_totals.totals[0] * PBL_SEC_PER_DAY) / PBL_MAX(1, seconds_today);
   if (stats->weekday.sum == 0) {
     stats->weekday = (HealthServiceStats){
       .sum = per_day_default,
@@ -285,8 +286,8 @@ static bool prv_get_metric_stats(HealthServiceState *state, HealthMetric metric,
   stats->daily.sum = stats->weekday.sum + stats->weekend.sum;
   stats->daily.count = stats->weekday.count + stats->weekend.count;
   stats->daily.avg = stats->daily.count ? stats->daily.sum / stats->daily.count : 0;
-  stats->daily.min = MIN(stats->weekday.min, stats->weekend.min);
-  stats->daily.max = MAX(stats->weekday.max, stats->weekend.max);
+  stats->daily.min = PBL_MIN(stats->weekday.min, stats->weekend.min);
+  stats->daily.max = PBL_MAX(stats->weekday.max, stats->weekend.max);
 
   return true;
 }
@@ -376,7 +377,7 @@ static HealthValue prv_sum_intraday_averages(ActivityMetricAverages *averages, t
   while (chunk_start_time < time_end) {
     int seconds_left = time_end - chunk_start_time;
     int seconds_in_chunk = k_seconds_per_step_avg - (second_idx % k_seconds_per_step_avg);
-    seconds_in_chunk = MIN(seconds_left, seconds_in_chunk);
+    seconds_in_chunk = PBL_MIN(seconds_left, seconds_in_chunk);
 
     if (averages->average[chunk_idx] != ACTIVITY_METRIC_AVERAGES_UNKNOWN) {
       if (seconds_in_chunk == k_seconds_per_step_avg) {
@@ -421,9 +422,9 @@ PBL_T_STATIC bool prv_calculate_time_range(time_t time_start, time_t time_end,
   const time_t midnight_after_now = prv_get_midnight_of_local_time(now) + PBL_SEC_PER_DAY;
 
   // never work with values in the future
-  time_end = MIN(time_end, now);
+  time_end = PBL_MIN(time_end, now);
   // never work with values older than the supported history of data
-  time_start = MAX(time_start, midnight_after_now - (PBL_SEC_PER_DAY * ACTIVITY_HISTORY_DAYS));
+  time_start = PBL_MAX(time_start, midnight_after_now - (PBL_SEC_PER_DAY * ACTIVITY_HISTORY_DAYS));
   if (time_end < time_start) {
     return false;
   }
@@ -468,7 +469,9 @@ static HealthServiceAccessibilityMask prv_get_range_and_daily_history(
     HealthServiceTimeRange *time_range, HealthServiceDailyHistory *daily_history) {
   PBL_ASSERTN((time_range != nullptr) && (daily_history != nullptr));
 
-  // TODO: reply with HealthServiceAccessibilityMaskNoPermission once permissions exist
+  if (!sys_activity_health_allowed()) {
+    return HealthServiceAccessibilityMaskNoPermission;
+  }
 
   if (!prv_get_metric_daily_history(state, metric, daily_history)) {
     return HealthServiceAccessibilityMaskNotAvailable;
@@ -527,7 +530,7 @@ static HealthValue prv_compute_aggregate_using_daily_totals(HealthServiceState *
   // If we are summing, scale the values for the first and last day of the time range. For
   // min, max, and avg scaling does not apply.
   if (aggregation == HealthAggregationSum) {
-    prv_adjust_value_boundaries(daily_history.totals, ARRAY_LENGTH(daily_history.totals),
+    prv_adjust_value_boundaries(daily_history.totals, PBL_ARRAY_SIZE(daily_history.totals),
                                 &time_range);
   }
 
@@ -539,21 +542,21 @@ static HealthValue prv_compute_aggregate_using_daily_totals(HealthServiceState *
         result += daily_history.totals[i + time_range.last_day_idx];
       }
       if (aggregation == HealthAggregationAvg) {
-        result = ROUND(result, time_range.num_days);
+        result = PBL_DIV_ROUND_CLOSEST(result, time_range.num_days);
       }
       break;
 
     case HealthAggregationMax:
       result = INT32_MIN;
       for (uint32_t i = 0; i < time_range.num_days; i++) {
-        result = MAX(result, daily_history.totals[i + time_range.last_day_idx]);
+        result = PBL_MAX(result, daily_history.totals[i + time_range.last_day_idx]);
       }
       break;
 
     case HealthAggregationMin:
       result = INT32_MAX;
       for (uint32_t i = 0; i < time_range.num_days; i++) {
-        result = MIN(result, daily_history.totals[i + time_range.last_day_idx]);
+        result = PBL_MIN(result, daily_history.totals[i + time_range.last_day_idx]);
       }
       break;
   }
@@ -669,7 +672,7 @@ static HealthValue prv_compute_aggregate_using_minute_history(HealthServiceState
   HealthMinuteData *minute_data = state->cache->minute_data;
   bool more_data = true;
   while (more_data && (time_start < time_end)) {
-    uint32_t num_records = ARRAY_LENGTH(state->cache->minute_data);
+    uint32_t num_records = PBL_ARRAY_SIZE(state->cache->minute_data);
     PBL_LOG_DBG("Fetching %" PRIu32 " minute records for %d to %d...", num_records, (int)time_start,
                 (int)time_end);
     bool success = sys_activity_get_minute_history(minute_data, &num_records, &time_start);
@@ -697,10 +700,10 @@ static HealthValue prv_compute_aggregate_using_minute_history(HealthServiceState
           value += minute_data[i].heart_rate_bpm;
           break;
         case HealthAggregationMax:
-          value = MAX(value, minute_data[i].heart_rate_bpm);
+          value = PBL_MAX(value, minute_data[i].heart_rate_bpm);
           break;
         case HealthAggregationMin:
-          value = MIN(value, minute_data[i].heart_rate_bpm);
+          value = PBL_MIN(value, minute_data[i].heart_rate_bpm);
           break;
         case HealthAggregationSum:
           pbl_panic();
@@ -712,7 +715,7 @@ static HealthValue prv_compute_aggregate_using_minute_history(HealthServiceState
   // Post-process the metric if necessary
   if (aggregation == HealthAggregationAvg) {
     if (num_samples > 0) {
-      value = ROUND(value, num_samples);
+      value = PBL_DIV_ROUND_CLOSEST(value, num_samples);
     }
   }
   if (num_samples == 0) {
@@ -1128,7 +1131,7 @@ static HealthValue prv_aggregate_averaged(HealthMetric metric, time_t time_start
       result = 0;
     }
     if (num_sums > 0) {
-      result = ROUND(result, num_sums);
+      result = PBL_DIV_ROUND_CLOSEST(result, num_sums);
     }
     return result;
   }
@@ -1254,7 +1257,7 @@ static bool prv_update_hrm_subscription(HealthServiceState *state) {
   }
   uint16_t interval_sec;
   if ((hr_sec != 0) && (hrv_sec != 0)) {
-    interval_sec = MIN(hr_sec, hrv_sec);
+    interval_sec = PBL_MIN(hr_sec, hrv_sec);
   } else {
     interval_sec = (hr_sec != 0) ? hr_sec : hrv_sec;
   }
@@ -1356,7 +1359,7 @@ uint32_t health_service_get_minute_history(HealthMinuteData *minute_data, uint32
     const time_t upper_bounded_end = time_end + PBL_SEC_PER_MIN - 1;
     const uint32_t needed_partial_minutes =
         (upper_bounded_end - lower_bounded_start) / PBL_SEC_PER_MIN;
-    num_records = MIN(num_records, needed_partial_minutes);
+    num_records = PBL_MIN(num_records, needed_partial_minutes);
   }
 
   const bool success = sys_activity_get_minute_history(minute_data, &num_records, &time_start);
@@ -1429,12 +1432,13 @@ void health_service_activities_iterate(HealthActivityMask activity_mask, pbl_tim
     return;
   }
 
-  uint32_t num_sessions = ARRAY_LENGTH(state->cache->sessions);
+  uint32_t num_sessions = PBL_ARRAY_SIZE(state->cache->sessions);
   if (!sys_activity_get_sessions(&num_sessions, state->cache->sessions)) {
     return;
   }
 
-  const uint32_t actual_num_sessions = MIN(num_sessions, ARRAY_LENGTH(state->cache->sessions));
+  const uint32_t actual_num_sessions =
+      PBL_MIN(num_sessions, PBL_ARRAY_SIZE(state->cache->sessions));
   prv_sessions_sort(state->cache->sessions, actual_num_sessions, direction);
 
   for (uint32_t idx = 0; idx < actual_num_sessions; idx++) {
@@ -1487,7 +1491,9 @@ HealthServiceAccessibilityMask health_service_any_activity_accessible(
     HealthActivityMask activity_mask, pbl_time32_t start_time32, pbl_time32_t end_time32) {
   const time_t start_time = app_time_from_time32(start_time32);
   const time_t end_time = app_time_from_time32(end_time32);
-  // TODO: reply with HealthServiceAccessibilityMaskNoPermission once permissions exist
+  if (!sys_activity_health_allowed()) {
+    return HealthServiceAccessibilityMaskNoPermission;
+  }
 
   if (activity_mask == HealthActivityNone) {
     return HealthServiceAccessibilityMaskNotAvailable;

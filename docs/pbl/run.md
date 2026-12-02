@@ -31,9 +31,10 @@ The launched QEMU exposes:
 
 - An interactive QEMU monitor on the launching terminal (`-monitor stdio`)
 - A programmatic socket monitor (`-monitor unix:build/qemu-mon.sock`)
-- The serial console over TCP on `localhost:12345`, for {doc}`console`
-- The Pebble protocol over TCP on `localhost:12344`, for the `pebble` tool
-  and {doc}`emulator`
+- The serial console over TCP on `localhost:12345`, for {doc}`console`, and
+  for the Pebble protocol sessions of {doc}`emulator` and the `pebble` tool
+- The serial protocol that drives the emulated hardware over TCP on
+  `localhost:12344`, for {doc}`emulator` and the `pebble` tool
 
 UART1 output is also captured to `uart1.log` in the repository root.
 {doc}`../development/emulation/emulator` covers what the emulator models and how to
@@ -44,8 +45,9 @@ operate it.
 On a native board, the `native` runner starts the
 {doc}`native simulator <../development/emulation/native_simulator>`, with
 its external flash in `pebbleos-flash.bin` in the build directory, kept
-across runs, and the Pebble protocol over TCP on `localhost:12344`, as the
-emulator, for the `pebble` tool and {doc}`emulator`. Arguments after `--`
+across runs, and the same two TCP ports as the emulator: the console on
+`localhost:12345`, which the terminal keeps as well, and the serial protocol
+that drives the simulated hardware on `localhost:12344`. Arguments after `--`
 are the program's own options, e.g. a window scale factor:
 
 ```shell
@@ -54,8 +56,9 @@ pbl build
 pbl run -- -s 2
 ```
 
-`--bt-hci` connects the Bluetooth HCI UART of a `CONFIG_BT_HCI_UART` build
-to a controller, as in the emulator.
+`--bt-hci` connects the Bluetooth HCI UART of a `CONFIG_NIMBLE_HCI_UART` build
+to a controller, and `--bt-addr` gives the watch its Bluetooth address, as in
+the emulator.
 
 ## In a browser
 
@@ -88,6 +91,18 @@ The first time, the system resources have to be written too. The `sftool`
 runner, and the `openocd` and `nrfutil` ones on asterix, take `--resources`;
 otherwise, image them over the serial console once the firmware is running,
 with {doc}`image_resources`.
+
+`pbl run` flashes every image of the build, such as the bootloader the
+firmware boots with (see {ref}`application-images`). `--image app` flashes
+only the application.
+
+A recovery firmware build is flashed to run, like any other. `--provision`
+installs it instead the way a watch is provisioned, where the bootloader
+takes it from: on asterix, whose bootloader copies the firmware into place,
+it is written to its partition of the external flash and the firmware is
+erased from the internal flash, so the bootloader copies the recovery
+firmware in on the next boot. On the SF32LB watches the recovery firmware
+runs from its partition, so it is flashed there either way.
 
 When both firmware and resources are written, the watch boots into the
 main application; {doc}`console` shows its logs.

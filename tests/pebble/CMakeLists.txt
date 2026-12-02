@@ -149,6 +149,7 @@ pbl_clar_test(test_app_manager
   MODULES rand
   SOURCES
     pebble/applib/app_exit_reason.c
+    pebble/applib/platform.c
     pebble/process_management/process_manager.c
     pebble/process_management/pebble_process_info.c
     pebble/process_management/app_manager.c
@@ -164,6 +165,7 @@ pbl_clar_test(test_app_manager
 
 pbl_clar_test(test_process_manager
   SOURCES
+    pebble/applib/platform.c
     pebble/process_management/pebble_process_info.c
     pebble/process_management/process_manager.c
   OVERRIDES dummy_board
@@ -182,7 +184,7 @@ pbl_clar_test(test_pebble_process_md
   SOURCES
     pebble/process_management/pebble_process_info.c
     pebble/process_management/pebble_process_md.c
-  PLATFORMS emery gabbro
+  PLATFORMS emery flint gabbro
 )
 
 pbl_clar_test(test_phone_formatting
@@ -208,6 +210,12 @@ pbl_clar_test(test_app_run_state
     pebble/process_management/app_run_state.c
 )
 
+pbl_clar_test(test_app_throttle
+  SOURCES
+    pebble/process_management/app_throttle.c
+  DEFINES CONFIG_TASK_WDT_TIMEOUT_MS=5000
+)
+
 pbl_clar_test(test_text_layout_8_bit
   SOURCE test_text_layout.c
   MODULES graphics text
@@ -230,4 +238,11 @@ pbl_clar_test(test_event_syscalls
   SOURCES
     pebble/syscall/event_syscalls.c
   DEFINES UNITTEST_WITH_SYSCALL_PRIVILEGES=1
+)
+
+pbl_clar_test(test_qemu_serial
+  SOURCES
+    pebble/debug/qemu/serial_util.c
+    tests/fakes/fake_rtc.c
+  OVERRIDES dummy_board
 )

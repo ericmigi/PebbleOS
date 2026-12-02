@@ -102,8 +102,7 @@ def pytest_addoption(parser):
         default=[],
         metavar="SCHEME:ADDRESS",
         help="Connect with this backend instead of the device's default; may "
-        "be repeated (serial:TTY[@BAUD], devconn:HOST[:PORT], "
-        "qemu:HOST:PORT)",
+        "be repeated (serial:TTY[@BAUD], devconn:HOST[:PORT])",
     )
     group.addoption(
         "--flash-before",
@@ -147,10 +146,18 @@ def pytest_addoption(parser):
         "--bt-hci",
         metavar="CONTROLLER",
         help="H4 controller for emulator and native builds with "
-        "CONFIG_BT_HCI_UART: 'virtual' for Bumble's software controllers, "
+        "CONFIG_NIMBLE_HCI_UART: 'virtual' for Bumble's software controllers, "
         "which also give the phone one (the default), 'lab' for the lab's "
         "first dongle (the phone taking its second), or the serial port of an "
         "hci_uart dongle (for QEMU, any -serial spec)",
+    )
+    group.addoption(
+        "--bt-addr",
+        metavar="ADDRESS",
+        help="Random static Bluetooth address an emulator or native build "
+        "uses, e.g. C0:00:00:00:00:01, to keep its identity across runs with "
+        "a controller that has no address of its own (default: its "
+        "controller's)",
     )
     group.addoption(
         "--ble-controller",
@@ -177,10 +184,12 @@ def pytest_addoption(parser):
         help="Power the watch from a PPK2 on PORT ('auto' to find it)",
     )
     group.addoption(
-        "--ppk2-voltage",
+        "--voltage",
+        dest="voltage_mv",
         type=int,
         metavar="MV",
-        help="VBAT the PPK2 supplies, in millivolts (default: 3800)",
+        help="The voltage the supply gives the device, in millivolts "
+        "(default: the device's in the lab)",
     )
 
 
@@ -224,14 +233,14 @@ def pytest_configure(config):
 def _resolve_setup(config, build, board, device_type):
     lab_path = config.getoption("lab")
     lab = labs.load(lab_path) if lab_path else None
-    return labs.resolve(
+    setup = labs.resolve(
         build if build is not None and board == build.board else None,
         device_type,
         {
             "serial": config.getoption("device_serial"),
             "serial_baud": config.getoption("device_serial_baud"),
             "ppk2": config.getoption("ppk2"),
-            "voltage_mv": config.getoption("ppk2_voltage"),
+            "voltage_mv": config.getoption("voltage_mv"),
             "bt_hci": config.getoption("bt_hci"),
             "ble_controller": config.getoption("ble_controller"),
             "watch": config.getoption("lab_watch"),
@@ -239,6 +248,9 @@ def _resolve_setup(config, build, board, device_type):
         },
         lab,
     )
+    if device_type == "hardware":
+        setup.check_daemon()
+    return setup
 
 
 def _marker_args(item, name):

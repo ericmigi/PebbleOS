@@ -16,7 +16,7 @@
 #include <applib/app_light.h>
 #include <applib/app_message/app_message.h>
 #include <applib/mic_capture.h>
-#include <pbl/services/index_ring.h>
+#include <pebble/services/index_ring.h>
 
 // The Index watchapp's AppMessage protocol, shared with CoreApp's IndexWatchCompanion.
 #define KEY_CMD  10000
@@ -148,7 +148,7 @@ void index_protocol_pump(IndexApp *app) {
     if (!iter) {
       return;
     }
-    const int32_t count = MIN(INDEX_CHUNK, app->spool_len - app->spool_sent);
+    const int32_t count = PBL_MIN(INDEX_CHUNK, app->spool_len - app->spool_sent);
     pbl_base64_encode(app->store->base64, sizeof(app->store->base64), app->spool + app->spool_sent,
                       count);
     prv_int(iter, KEY_CMD, CMD_AUDIO);
@@ -379,7 +379,7 @@ static void prv_feed_turn(IndexApp *app, int32_t index, int32_t count, const cha
   if (index < 0 || index >= count) {
     return;
   }
-  const int32_t keep = MIN(count, INDEX_FEED_TURNS);
+  const int32_t keep = PBL_MIN(count, INDEX_FEED_TURNS);
   const int32_t slot = index - (count - keep);
   if (slot < 0 || slot >= INDEX_FEED_TURNS) {
     return;
@@ -481,7 +481,7 @@ static void prv_received(DictionaryIterator *iter, void *context) {
       break; // one RAM spool: nothing to let go early
     case CMD_RESEND:
       if (app->spool && seq >= 0 && seq <= app->spool_len) {
-        app->spool_sent = MIN(app->spool_sent, seq);
+        app->spool_sent = PBL_MIN(app->spool_sent, seq);
       }
       break;
     case CMD_DONE:

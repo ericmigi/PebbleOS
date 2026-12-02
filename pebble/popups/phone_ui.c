@@ -17,23 +17,14 @@
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/blob_db/ios_notif_pref_db.h>
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/light.h>
-#include <pbl/services/notifications/alerts.h>
-#include <pbl/services/notifications/notification_constants.h>
-#include <pbl/services/phone_call.h>
-#include <pbl/services/timeline/timeline.h>
-#include <pbl/services/timeline/timeline_actions.h>
-#include <pbl/services/timeline/timeline_resources.h>
-#include <pbl/services/vibes/vibe_client.h>
-#include <pbl/services/vibes/vibe_score.h>
 #include <pbl/util/math.h>
+#include <pbl/util/size.h>
 #include <pbl/util/trig.h>
 #include <pbl/util/units.h>
 
 #include <applib/fonts/fonts.h>
 #include <applib/ui/action_bar_layer.h>
+#include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/kino/kino_layer.h>
 #include <applib/ui/kino/kino_reel/morph_square.h>
 #include <applib/ui/kino/kino_reel/transform.h>
@@ -46,6 +37,17 @@
 #include <kernel/ui/kernel_ui.h>
 #include <kernel/ui/modals/modal_manager.h>
 #include <kernel/ui/system_icons.h>
+#include <pebble/services/blob_db/ios_notif_pref_db.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/light.h>
+#include <pebble/services/notifications/alerts.h>
+#include <pebble/services/notifications/notification_constants.h>
+#include <pebble/services/phone_call.h>
+#include <pebble/services/timeline/timeline.h>
+#include <pebble/services/timeline/timeline_actions.h>
+#include <pebble/services/timeline/timeline_resources.h>
+#include <pebble/services/vibes/vibe_client.h>
+#include <pebble/services/vibes/vibe_score.h>
 #include <popups/notifications/notifications_presented_list.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/system_theme.h>
@@ -73,14 +75,10 @@
 #define TEXT_RIGHTSIDE_PADDING \
   PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH, ACTION_BAR_WIDTH + RIGHTSIDE_PADDING - TEXT_MARGIN_WIDTH)
 #define ICON_WIDTH 80
-// Center icon horizontally in content area (display width minus action bar)
-#define ICON_POSITION_X                                                       \
-  PBL_IF_RECT_ELSE(((PBL_DISPLAY_WIDTH - ACTION_BAR_WIDTH - ICON_WIDTH) / 2), \
-                   PBL_DISPLAY_HEIGHT - (ACTION_BAR_WIDTH + RIGHTSIDE_PADDING) - ICON_WIDTH)
-
-#if PBL_ROUND
-#define ICON_POSITION_CENTERED_X (PBL_DISPLAY_HEIGHT / 2 - ICON_WIDTH / 2)
-#endif
+// Center icon horizontally in content area (display width minus action bar).
+// Round layouts center it at runtime instead, as the action bar side can change.
+#define ICON_POSITION_X \
+  PBL_IF_RECT_ELSE(((PBL_DISPLAY_WIDTH - ACTION_BAR_WIDTH - ICON_WIDTH) / 2), 0)
 
 static const int16_t DOT_SIZE = 8;
 static const uint32_t UNFOLD_DURATION = 300;
@@ -184,20 +182,26 @@ typedef struct {
 // - Caller ID text area
 // - Status text area
 // Extra vertical space on larger displays is distributed to improve spacing
-#define PHONE_EXTRA_HEIGHT     PBL_IF_RECT_ELSE((PBL_DISPLAY_HEIGHT - 168), 0)
-#define PHONE_ICON_POS_Y_ROUND (22 + ((PBL_DISPLAY_HEIGHT > 180) ? 10 : 0))
+#define PHONE_EXTRA_HEIGHT PBL_IF_RECT_ELSE((PBL_DISPLAY_HEIGHT - 168), 0)
+// Larger round displays shift the whole stack down to keep the 180px spacing
+#define PHONE_ROUND_EXTRA_Y    ((PBL_DISPLAY_HEIGHT > 180) ? 10 : 0)
+#define PHONE_ICON_POS_Y_ROUND (22 + PHONE_ROUND_EXTRA_Y)
 
 // Default style: icon near top, text below
 #define PHONE_ICON_POS_Y_DEFAULT \
   PBL_IF_RECT_ELSE((25 + PHONE_EXTRA_HEIGHT / 4), PHONE_ICON_POS_Y_ROUND)
-#define PHONE_CALLER_ID_POS_Y_DEFAULT PBL_IF_RECT_ELSE((102 + PHONE_EXTRA_HEIGHT / 2), 93)
-#define PHONE_STATUS_POS_Y_DEFAULT    PBL_IF_RECT_ELSE((142 + PHONE_EXTRA_HEIGHT * 3 / 4), 144)
+#define PHONE_CALLER_ID_POS_Y_DEFAULT \
+  PBL_IF_RECT_ELSE((102 + PHONE_EXTRA_HEIGHT / 2), 93 + PHONE_ROUND_EXTRA_Y)
+#define PHONE_STATUS_POS_Y_DEFAULT \
+  PBL_IF_RECT_ELSE((142 + PHONE_EXTRA_HEIGHT * 3 / 4), 144 + PHONE_ROUND_EXTRA_Y)
 
 // Large style: more compact icon placement, larger text area
 #define PHONE_ICON_POS_Y_LARGE \
   PBL_IF_RECT_ELSE((11 + PHONE_EXTRA_HEIGHT / 4), PHONE_ICON_POS_Y_ROUND)
-#define PHONE_CALLER_ID_POS_Y_LARGE PBL_IF_RECT_ELSE((80 + PHONE_EXTRA_HEIGHT / 2), 88)
-#define PHONE_STATUS_POS_Y_LARGE    PBL_IF_RECT_ELSE((138 + PHONE_EXTRA_HEIGHT * 3 / 4), 144)
+#define PHONE_CALLER_ID_POS_Y_LARGE \
+  PBL_IF_RECT_ELSE((80 + PHONE_EXTRA_HEIGHT / 2), 88 + PHONE_ROUND_EXTRA_Y)
+#define PHONE_STATUS_POS_Y_LARGE \
+  PBL_IF_RECT_ELSE((138 + PHONE_EXTRA_HEIGHT * 3 / 4), 144 + PHONE_ROUND_EXTRA_Y)
 
 static const PhoneStyle s_phone_style_default = {
   .icon_size = TimelineResourceSizeLarge,
@@ -442,7 +446,7 @@ static void prv_set_caller_id_text(PebblePhoneCaller *caller) {
 #endif
   s_phone_ui_data->caller_id_text_layer.layer.bounds.size.h = content_height;
   s_phone_ui_data->caller_id_text_layer.layer.frame.size.h =
-      MAX(s_phone_ui_data->style->caller_id_height, content_height);
+      PBL_MAX(s_phone_ui_data->style->caller_id_height, content_height);
   text_layer_set_text(&s_phone_ui_data->caller_id_text_layer, s_phone_ui_data->caller_id_text_buf);
 }
 
@@ -492,7 +496,7 @@ static void prv_start_ringing(void) {
   }
   unsigned int vibe_interval_ms = vibe_score_get_duration_ms(s_phone_ui_data->vibe_score) +
                                   vibe_score_get_repeat_delay_ms(s_phone_ui_data->vibe_score);
-  vibe_repeat_interval_sec = MAX(DIVIDE_CEIL(vibe_interval_ms, PBL_MSEC_PER_SEC), 1U);
+  vibe_repeat_interval_sec = PBL_MAX(PBL_DIV_ROUND_UP(vibe_interval_ms, PBL_MSEC_PER_SEC), 1U);
   prv_ring(nullptr);
   pbl_wallclock_work_start(&pbl_sys_workq_high, &s_phone_ui_data->ring_timer, 1,
                            vibe_repeat_interval_sec);
@@ -545,11 +549,11 @@ static void prv_update_call_time(void *unused) {
   if (minutes >= PBL_MIN_PER_HOUR) {
     const int hours = minutes / PBL_MIN_PER_HOUR;
     minutes = minutes % PBL_MIN_PER_HOUR;
-    sniprintf(s_phone_ui_data->call_status_text_buf, CALL_STATUS_BUFFER_LENGTH, "%u:%02u:%02u",
-              hours, minutes, seconds);
+    snprintf(s_phone_ui_data->call_status_text_buf, CALL_STATUS_BUFFER_LENGTH, "%u:%02u:%02u",
+             hours, minutes, seconds);
   } else {
-    sniprintf(s_phone_ui_data->call_status_text_buf, CALL_STATUS_BUFFER_LENGTH, "%u:%02u", minutes,
-              seconds);
+    snprintf(s_phone_ui_data->call_status_text_buf, CALL_STATUS_BUFFER_LENGTH, "%u:%02u", minutes,
+             seconds);
   }
   text_layer_set_text(&s_phone_ui_data->call_status_text_layer,
                       s_phone_ui_data->call_status_text_buf);
@@ -721,23 +725,27 @@ static void prv_hide_action_bar(void) {
   s_phone_ui_data->hid_action_bar = true;
 
   const GRect window_bounds = s_phone_ui_data->window.layer.bounds;
+  const int16_t bar_width = PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH, 0);
+  const bool bar_on_right = !s_phone_ui_data->action_bar.on_left;
   GRect offscreen =
-      GRect(window_bounds.size.w, 0, PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH, 0), window_bounds.size.h);
+      GRect(bar_on_right ? window_bounds.size.w : -bar_width, 0, bar_width, window_bounds.size.h);
   Animation *action_bar_animation =
       property_animation_get_animation(property_animation_create_layer_frame(
           &s_phone_ui_data->action_bar.layer, nullptr, &offscreen));
   animation_set_duration(action_bar_animation,
                          ACTION_BAR_DISAPPEAR_ANIMATION_FRAMES * ANIMATION_FRAME_MS);
   animation_set_curve(action_bar_animation, AnimationCurveEaseIn);
-  GPoint overshoot = GPoint(PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH / 2, 0) + BOUNCEBACK_DISTANCE, 0);
+  const int16_t shift =
+      (bar_on_right ? 1 : -1) * (PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH / 2, 0) + BOUNCEBACK_DISTANCE);
+  GPoint overshoot = GPoint(shift, 0);
   Animation *ui_movement = property_animation_get_animation(property_animation_create_bounds_origin(
       &s_phone_ui_data->core_ui_container, nullptr, &overshoot));
   animation_set_curve(ui_movement, AnimationCurveEaseIn);
   animation_set_duration(ui_movement, 3 * ANIMATION_FRAME_MS);
+  const int16_t settle = (bar_on_right ? 1 : -1) * PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH / 2, 0);
   Animation *ui_bounceback =
       property_animation_get_animation(property_animation_create_bounds_origin(
-          &s_phone_ui_data->core_ui_container, &overshoot,
-          &GPoint(PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH / 2, 0), 0)));
+          &s_phone_ui_data->core_ui_container, &overshoot, &GPoint(settle, 0)));
   animation_set_curve(ui_bounceback, AnimationCurveEaseOut);
   animation_set_duration(ui_bounceback, 2 * ANIMATION_FRAME_MS);
   Animation *ui_animation = animation_sequence_create(ui_movement, ui_bounceback, nullptr);
@@ -745,13 +753,20 @@ static void prv_hide_action_bar(void) {
   s_phone_ui_data->action_bar_animation = combined;
   animation_schedule(combined);
 #if PBL_ROUND
-  // Extend the bounds to center the call text when the action bar is removed
-  s_phone_ui_data->caller_id_text_layer.layer.bounds.size.w += TEXT_RIGHTSIDE_PADDING;
-  text_layer_set_text_alignment(&s_phone_ui_data->caller_id_text_layer, GTextAlignmentCenter);
-  s_phone_ui_data->call_status_text_layer.layer.bounds.size.w += TEXT_RIGHTSIDE_PADDING;
-  text_layer_set_text_alignment(&s_phone_ui_data->call_status_text_layer, GTextAlignmentCenter);
-  // Center the kino icon
-  s_phone_ui_data->icon_layer.layer.frame.origin.x = ICON_POSITION_CENTERED_X;
+  // Restore the full-width, centred text when the action bar is removed.
+  const uint16_t text_width = window_bounds.size.w - 2 * TEXT_MARGIN_WIDTH;
+  TextLayer *text_layers[] = {
+    &s_phone_ui_data->caller_id_text_layer,
+    &s_phone_ui_data->call_status_text_layer,
+  };
+  for (unsigned i = 0; i < PBL_ARRAY_SIZE(text_layers); ++i) {
+    TextLayer *text_layer = text_layers[i];
+    text_layer->layer.frame.origin.x = TEXT_MARGIN_WIDTH;
+    text_layer->layer.frame.size.w = text_width;
+    text_layer->layer.bounds.size.w = text_width;
+    text_layer_set_text_alignment(text_layer, GTextAlignmentCenter);
+  }
+  s_phone_ui_data->icon_layer.layer.frame.origin.x = action_bar_layer_centered_origin_x(ICON_WIDTH);
 #endif
 }
 
@@ -1009,7 +1024,9 @@ static void prv_phone_ui_init(void) {
   s_phone_ui_data->bg_color.right = DEFAULT_COLOR;
   s_phone_ui_data->bg_color.boundary = 0;
 
+#if PBL_RECT
   const int16_t width = window->layer.bounds.size.w - (TEXT_MARGIN_WIDTH * 2);
+#endif
 
   // Container layer
   layer_init(&s_phone_ui_data->core_ui_container, &window->layer.bounds);
@@ -1017,46 +1034,69 @@ static void prv_phone_ui_init(void) {
 
   // Status bar
   status_bar_layer_init(&s_phone_ui_data->status_bar);
-  layer_set_frame(&s_phone_ui_data->status_bar.layer,
-                  &GRect(0, 0, window->layer.bounds.size.w - PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH, 0),
-                         STATUS_BAR_LAYER_HEIGHT));
+  GRect status_bar_frame = PBL_IF_RECT_ELSE(
+      action_bar_layer_preferred_inset_bounds(window->layer.bounds), window->layer.bounds);
+  status_bar_frame.size.h = STATUS_BAR_LAYER_HEIGHT;
+  layer_set_frame(&s_phone_ui_data->status_bar.layer, &status_bar_frame);
   status_bar_layer_set_colors(&s_phone_ui_data->status_bar,
                               PBL_IF_COLOR_ELSE(GColorClear, GColorWhite), GColorBlack);
   layer_add_child(&s_phone_ui_data->core_ui_container, &s_phone_ui_data->status_bar.layer);
 
   // Icon
-  kino_layer_init(&s_phone_ui_data->icon_layer,
-                  &(GRect){style->icon_pos, {ICON_WIDTH, ICON_WIDTH}});
+  GPoint icon_pos = style->icon_pos;
+#if PBL_RECT
+  if (!action_bar_layer_is_on_right()) {
+    icon_pos.x += ACTION_BAR_WIDTH;
+  }
+#else
+  icon_pos.x = action_bar_layer_centered_origin_x(ICON_WIDTH);
+#endif
+  kino_layer_init(&s_phone_ui_data->icon_layer, &(GRect){icon_pos, {ICON_WIDTH, ICON_WIDTH}});
   kino_layer_set_alignment(&s_phone_ui_data->icon_layer, GAlignCenter);
   layer_add_child(&s_phone_ui_data->core_ui_container, &s_phone_ui_data->icon_layer.layer);
 
+#if PBL_RECT
+  const bool action_bar_on_right = action_bar_layer_is_on_right();
+  const int16_t content_x = action_bar_layer_get_content_origin_x();
+  const int16_t text_frame_x = TEXT_MARGIN_WIDTH + content_x;
+  const int16_t text_frame_w = width - content_x;
+  const int16_t text_bounds_w =
+      width - content_x - (action_bar_on_right ? TEXT_RIGHTSIDE_PADDING : 0);
+#else
+  // Centre the caller and status text on the round display, clear of the
+  // action bar that overlays its edge.
+  const GRect content_bounds = action_bar_layer_centered_content_bounds(window->layer.bounds);
+  const int16_t text_frame_x = content_bounds.origin.x;
+  const int16_t text_frame_w = content_bounds.size.w;
+  const int16_t text_bounds_w = content_bounds.size.w;
+#endif
+  const GTextAlignment phone_text_alignment = GTextAlignmentCenter;
+
   // Caller ID text
   const GRect caller_id_text_rect =
-      GRect(TEXT_MARGIN_WIDTH, style->caller_id_pos_y, width, style->caller_id_height);
+      GRect(text_frame_x, style->caller_id_pos_y, text_frame_w, style->caller_id_height);
   text_layer_init_with_parameters(&s_phone_ui_data->caller_id_text_layer, &caller_id_text_rect,
                                   nullptr, nullptr, GColorBlack,
-                                  PBL_IF_COLOR_ELSE(GColorClear, GColorWhite),
-                                  PBL_IF_RECT_ELSE(GTextAlignmentCenter, GTextAlignmentRight),
+                                  PBL_IF_COLOR_ELSE(GColorClear, GColorWhite), phone_text_alignment,
                                   GTextOverflowModeTrailingEllipsis);
   layer_add_child(&s_phone_ui_data->core_ui_container,
                   &s_phone_ui_data->caller_id_text_layer.layer);
   // Shrink the bounds but not the frame size to allow for centering when action bar removed
-  s_phone_ui_data->caller_id_text_layer.layer.bounds.size.w = width - TEXT_RIGHTSIDE_PADDING;
+  s_phone_ui_data->caller_id_text_layer.layer.bounds.size.w = text_bounds_w;
 
   // Status text
   const GRect call_status_text_rect =
-      GRect(TEXT_MARGIN_WIDTH, style->status_pos_y, width, style->status_height);
+      GRect(text_frame_x, style->status_pos_y, text_frame_w, style->status_height);
   text_layer_init_with_parameters(&s_phone_ui_data->call_status_text_layer, &call_status_text_rect,
                                   nullptr, s_phone_ui_data->status_font, GColorBlack,
-                                  PBL_IF_COLOR_ELSE(GColorClear, GColorWhite),
-                                  PBL_IF_RECT_ELSE(GTextAlignmentCenter, GTextAlignmentRight),
+                                  PBL_IF_COLOR_ELSE(GColorClear, GColorWhite), phone_text_alignment,
                                   GTextOverflowModeTrailingEllipsis);
   layer_set_hidden(&s_phone_ui_data->call_status_text_layer.layer, true);
   layer_set_clips(&s_phone_ui_data->call_status_text_layer.layer, false);
   layer_add_child(&s_phone_ui_data->core_ui_container,
                   &s_phone_ui_data->call_status_text_layer.layer);
   // Shrink the bounds but not the frame size to allow for centering when action bar removed
-  s_phone_ui_data->call_status_text_layer.layer.bounds.size.w = width - TEXT_RIGHTSIDE_PADDING;
+  s_phone_ui_data->call_status_text_layer.layer.bounds.size.w = text_bounds_w;
 
   // Action bar
   action_bar_layer_init(&s_phone_ui_data->action_bar);

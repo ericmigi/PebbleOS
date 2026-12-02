@@ -16,7 +16,7 @@ int16_t index_layout_stack(IndexItem *items, int count, const IndexMetrics *m) {
     items[i].y = top;
     top += items[i].h + INDEX_GAP;
   }
-  const int16_t shift = MAX(0, m->dock_top - top);
+  const int16_t shift = PBL_MAX(0, m->dock_top - top);
   for (int i = 0; i < count; i++) {
     items[i].y += shift;
   }
@@ -24,11 +24,11 @@ int16_t index_layout_stack(IndexItem *items, int count, const IndexMetrics *m) {
 }
 
 int16_t index_layout_max_offset(int16_t content_height, const IndexMetrics *m) {
-  return MAX(0, content_height - m->dock_top);
+  return PBL_MAX(0, content_height - m->dock_top);
 }
 
 int16_t index_layout_clamp(int16_t offset, int16_t content_height, const IndexMetrics *m) {
-  return CLIP(offset, 0, index_layout_max_offset(content_height, m));
+  return PBL_CLAMP(offset, 0, index_layout_max_offset(content_height, m));
 }
 
 int16_t index_layout_rest_offset(const IndexItem *items, int count, int index,
@@ -42,7 +42,7 @@ int16_t index_layout_rest_offset(const IndexItem *items, int count, int index,
                            ? query->y + query->h - m->line_height - INDEX_BUBBLE_TEXT_GAP
                            : item->y;
   return index_layout_clamp(
-      MIN(item->y + item->h + INDEX_GAP - m->dock_top, peek - m->header_height - 4), content_height,
+      PBL_MIN(item->y + item->h + INDEX_GAP - m->dock_top, peek - m->header_height - 4), content_height,
       m);
 }
 

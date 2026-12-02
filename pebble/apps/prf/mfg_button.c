@@ -57,14 +57,14 @@ static void prv_handle_second_tick(struct pbl_tm *tick_time, TimeUnits units_cha
     mfg_test_result_report(MfgTestId_Buttons, test_passed, 0);
 
     if (test_passed) {
-      sniprintf(data->status_string, sizeof(data->status_string), "PASS!");
+      snprintf(data->status_string, sizeof(data->status_string), "PASS!");
     } else {
-      sniprintf(data->status_string, sizeof(data->status_string), "FAIL!");
+      snprintf(data->status_string, sizeof(data->status_string), "FAIL!");
     }
     data->seconds_remaining = WINDOW_POP_TIME_S;
   } else {
-    sniprintf(data->status_string, sizeof(data->status_string), "TIME REMAINING: %" PRIu32 "s",
-              data->seconds_remaining);
+    snprintf(data->status_string, sizeof(data->status_string), "TIME REMAINING: %" PRIu32 "s",
+             data->seconds_remaining);
     data->seconds_remaining--;
   }
 
@@ -95,7 +95,7 @@ static void init_arrow_layer_for_button(AppData *data, ButtonId id) {
                                        {14, 24}, {14, 17}, {0, 17}};
 
   static const GPathInfo ARROW_PATH_INFO = {
-    .num_points = ARRAY_LENGTH(ARROW_PATH_POINTS),
+    .num_points = PBL_ARRAY_SIZE(ARROW_PATH_POINTS),
     .points = ARROW_PATH_POINTS
   };
 
@@ -130,13 +130,13 @@ static void init_arrow_layer_for_button(AppData *data, ButtonId id) {
   // Down button: bottom-right, 30 deg from horizontal = -30 deg
   const int32_t BUTTON_ANGLES[] = {
     // BACK: left side, pointing left
-    DEG_TO_TRIGANGLE(180),
+    PBL_DEG_TO_TRIGANGLE(180),
     // UP: top-right, 30 deg
-    DEG_TO_TRIGANGLE(30),
+    PBL_DEG_TO_TRIGANGLE(30),
     // SELECT: center right, 0 deg
-    DEG_TO_TRIGANGLE(0),
+    PBL_DEG_TO_TRIGANGLE(0),
     // DOWN: bottom-right, -30 deg
-    DEG_TO_TRIGANGLE(-30),
+    PBL_DEG_TO_TRIGANGLE(-30),
   };
 
   int32_t angle = BUTTON_ANGLES[id];

@@ -14,61 +14,60 @@
 #include <pbl/analytics/analytics.h>
 #include <pbl/console/console.h>
 #include <pbl/cron/cron.h>
-#include <pbl/drivers/battery.h>
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/mcu/fpu.h>
-#include <pbl/pp/transports/qemu.h>
-#include <pbl/services/battery/battery_monitor.h>
-#include <pbl/services/battery/battery_state.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/compositor/compositor.h>
-#include <pbl/services/debounced_connection_service.h>
-#include <pbl/services/ecompass.h>
-#include <pbl/services/event_service.h>
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/firmware_update.h>
-#include <pbl/services/language_pack.h>
-#include <pbl/services/light.h>
-#include <pbl/services/music_internal.h>
-#include <pbl/services/put_bytes/put_bytes.h>
 #include <pbl/task_wdt/task_wdt.h>
 
 #include <applib/app_launch_reason.h>
 #include <applib/graphics/graphics.h>
 #include <applib/ui/ui.h>
-#include <comm/ble/kernel_le_client/kernel_le_client.h>
+#include <debug/qemu/serial.h>
 #include <kernel/input_buttons.h>
 #include <kernel/kernel_applib_state.h>
 #include <kernel/low_power.h>
 #include <kernel/panic.h>
 #include <kernel/ui/modals/modal_manager.h>
 #include <kernel/util/factory_reset.h>
+#include <pebble/services/battery/battery_charger.h>
+#include <pebble/services/battery/battery_monitor.h>
+#include <pebble/services/battery/battery_state.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/compositor/compositor.h>
+#include <pebble/services/debounced_connection_service.h>
+#include <pebble/services/ecompass.h>
+#include <pebble/services/event_service.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/firmware_update.h>
+#include <pebble/services/language_pack.h>
+#include <pebble/services/light.h>
+#include <pebble/services/music_internal.h>
+#include <pebble/services/put_bytes/put_bytes.h>
 #include <process_management/app_install_manager.h>
 #include <process_management/app_manager.h>
 #include <process_management/app_run_state.h>
 #include <process_management/process_manager.h>
 #include <process_management/worker_manager.h>
 #ifdef CONFIG_SERVICE_MIC_STREAM
-#include <pbl/services/mic_stream.h>
+#include <pebble/services/mic_stream.h>
 #endif
 #ifdef CONFIG_TOUCH
-#include <pbl/services/touch/touch.h>
-#include <pbl/services/touch/touch_session.h>
+#include <pebble/services/touch/touch.h>
+#include <pebble/services/touch/touch_session.h>
 #endif
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/alarms/alarm.h>
-#include <pbl/services/app_fetch_endpoint.h>
-#include <pbl/services/notifications/alerts_preferences.h>
-#include <pbl/services/notifications/do_not_disturb.h>
-#include <pbl/services/runlevel.h>
-#include <pbl/services/stationary.h>
-#include <pbl/services/vibe_pattern.h>
-#include <pbl/services/wakeup.h>
 #include <pbl/util/struct.h>
 
+#include <pebble/services/alarms/alarm.h>
+#include <pebble/services/app_fetch_endpoint.h>
+#include <pebble/services/notifications/alerts_preferences.h>
+#include <pebble/services/notifications/do_not_disturb.h>
+#include <pebble/services/runlevel.h>
+#include <pebble/services/stationary.h>
+#include <pebble/services/vibe_pattern.h>
+#include <pebble/services/wakeup.h>
 #include <shell/normal/app_idle_timeout.h>
 #include <shell/normal/watchface.h>
 #include <shell/prefs.h>
@@ -414,7 +413,7 @@ static PBL_NOINLINE void prv_minimal_event_handler(PebbleEvent *e) {
     case PEBBLE_APP_LAUNCH_EVENT:
       if (!app_install_is_app_running(e->launch_app.id)) {
         const LaunchConfigCommon common =
-            NULL_SAFE_FIELD_ACCESS(e->launch_app.data, common, (LaunchConfigCommon){});
+            PBL_NULL_SAFE_FIELD_ACCESS(e->launch_app.data, common, (LaunchConfigCommon){});
         process_manager_launch_process(&(ProcessLaunchConfig){
           .id = e->launch_app.id,
           .common = common,
@@ -438,7 +437,7 @@ static PBL_NOINLINE void prv_minimal_event_handler(PebbleEvent *e) {
       if (!app_install_is_worker_running(e->launch_app.id)) {
         process_manager_launch_process(&(ProcessLaunchConfig){
           .id = e->launch_app.id,
-          .common = NULL_SAFE_FIELD_ACCESS(e->launch_app.data, common, (LaunchConfigCommon){}),
+          .common = PBL_NULL_SAFE_FIELD_ACCESS(e->launch_app.data, common, (LaunchConfigCommon){}),
           .worker = true,
         });
       }
@@ -508,7 +507,7 @@ static PBL_NOINLINE void prv_extended_event_handler(PebbleEvent *e) {
       // the timezone has changed or a 'substantial' time has passed, or DST
       // state has changed.
       if (set_time_info->gmt_offset_delta != 0 || set_time_info->dst_changed ||
-          ABS(set_time_info->utc_time_delta) > 15) {
+          PBL_ABS(set_time_info->utc_time_delta) > 15) {
         alarm_handle_clock_change();
         wakeup_handle_significant_clock_change();
         pbl_cron_handle_clock_change(set_time_info->utc_time_delta, set_time_info->gmt_offset_delta,
@@ -531,11 +530,6 @@ static PBL_NOINLINE void prv_extended_event_handler(PebbleEvent *e) {
 #endif
       return;
     }
-    case PEBBLE_BLE_CONNECTION_EVENT:
-    case PEBBLE_BLE_GATT_CLIENT_EVENT:
-      kernel_le_client_handle_event(e);
-      return;
-
     case PEBBLE_COMM_SESSION_EVENT: {
       PebbleCommSessionEvent *comm_session_event = &e->bluetooth.comm_session_event;
       debounced_connection_service_handle_event(comm_session_event);
@@ -587,16 +581,6 @@ static void PBL_NOINLINE prv_handle_event(PebbleEvent *e) {
   shell_event_loop_handle_event(e);
 }
 
-static void prv_battery_connection_handler(bool is_connected) {
-  PebbleEvent event = {
-    .type = PEBBLE_BATTERY_CONNECTION_EVENT,
-    .battery_connection = {
-      .is_connected = is_connected,
-    },
-  };
-  event_put(&event);
-}
-
 static PBL_NOINLINE void prv_launcher_main_loop_init(void) {
   process_manager_init();
   app_manager_init();
@@ -607,7 +591,7 @@ static PBL_NOINLINE void prv_launcher_main_loop_init(void) {
   // arm it once vibes_init() has run; it must never fire before this point.
   clock_hourly_chime_arm();
 #endif
-  battery_set_connection_handler(prv_battery_connection_handler);
+  battery_charger_init();
   battery_monitor_init();
   evented_timer_init();
 #ifdef CONFIG_MAG
@@ -657,10 +641,10 @@ static PBL_NOINLINE void prv_launcher_main_loop_init(void) {
   }
 #endif
 
-#ifdef CONFIG_PP_TRANSPORT_QEMU
-  pbl_pp_qemu_notify_ready();
+#ifdef CONFIG_QEMU_SERIAL
+  qemu_serial_notify_ready();
 #endif
-#ifdef CONFIG_CONSOLE
+#ifdef CONFIG_CONSOLE_INPUT
   pbl_console_enable_prompt();
 #endif
 }

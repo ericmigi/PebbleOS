@@ -1,11 +1,12 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
+
 #include <pbl/cron/cron.h>
 #include <pbl/drivers/als.h>
 #include <pbl/drivers/backlight.h>
 #include <pbl/kernel/assert.h>
-#include <pbl/services/light.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/units.h>
@@ -13,6 +14,7 @@
 #include <clar.h>
 #include <fake_rtc.h>
 #include <fake_work.h>
+#include <pebble/services/light.h>
 
 // Stubs
 ///////////////////////////////////////////////////////////
@@ -81,9 +83,13 @@ bool backlight_is_motion_enabled(void) {
 }
 
 static uint32_t s_als_raw;
+static int s_als_read_ret;
 static uint32_t s_als_compensation_gain;
 
 int pbl_als_read(const struct pbl_als *als, uint32_t *level) {
+  if (s_als_read_ret != 0) {
+    return s_als_read_ret;
+  }
   *level = s_als_raw;
   return 0;
 }
@@ -143,7 +149,7 @@ uint16_t backlight_get_sunset_minute(void) {
 ///////////////////////////////////////////////////////////
 
 static uint8_t get_expected_brightness() {
-  return DIVIDE_CEIL(
+  return PBL_DIV_ROUND_UP(
       backlight_get_intensity() * (uint16_t)CONFIG_SERVICE_LIGHT_BACKLIGHT_ON_PERCENT, 100U);
 }
 
@@ -165,7 +171,7 @@ static void check_on_timed_and_consume_partial(void) {
 
   const uint8_t fade_brightness = 100 - (100 / LIGHT_FADE_STEPS);
   const uint8_t scaled_fade =
-      DIVIDE_CEIL(fade_brightness * (uint16_t)CONFIG_SERVICE_LIGHT_BACKLIGHT_ON_PERCENT, 100U);
+      PBL_DIV_ROUND_UP(fade_brightness * (uint16_t)CONFIG_SERVICE_LIGHT_BACKLIGHT_ON_PERCENT, 100U);
   cl_assert_equal_i(s_backlight_brightness, scaled_fade);
   cl_assert(fake_work_is_scheduled(s_light_timer));
 }
@@ -212,6 +218,7 @@ void test_light__initialize(void) {
   s_backlight_color = 0;
   s_ambient_sensor_enabled = false;
   s_als_raw = 0;
+  s_als_read_ret = 0;
   s_als_compensation_gain = 1;
   prv_set_schedule(false, 6, 18);
 }
@@ -231,7 +238,7 @@ void test_light__scales_getafix_presets_upward(void) {
     {0, 0}, {10, 3}, {25, 7}, {50, 13}, {100, 25},
   };
 
-  for (size_t i = 0; i < ARRAY_LENGTH(cases); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(cases); i++) {
     s_backlight_intensity = cases[i].intensity;
     light_enable(true);
     cl_assert_equal_i(s_backlight_brightness, cases[i].scaled);
@@ -263,6 +270,23 @@ void test_light__ambient_gate_ignores_screen_compensation(void) {
   cl_assert_equal_i(light_get_ambient_gate_lux(), 100);
   light_enable_interaction();
   check_on_timed_and_consume();
+}
+
+void test_light__ambient_read_error_is_not_cached_while_lit(void) {
+  fake_rtc_set_ticks(1000);
+  light_enable(true);
+
+  // No sample available yet (e.g. the sensor's sampling is suspended)
+  s_als_raw = 500;
+  s_als_read_ret = -ENODATA;
+  cl_assert_equal_i(light_get_ambient_lux(), 0);
+
+  // The next successful read must not be masked by a cached 0
+  s_als_read_ret = 0;
+  cl_assert_equal_i(light_get_ambient_lux(), 500);
+  cl_assert_equal_i(light_get_ambient_gate_lux(), 500);
+
+  light_enable(false);
 }
 
 void test_light__ambient_gate_blocks_bright_room(void) {

@@ -4,14 +4,14 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/sem.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/battery/battery_monitor.h>
-#include <pbl/services/firmware_update.h>
-#include <pbl/services/runlevel.h>
 #include <pbl/util/math.h>
 
 #include <apps/core/progress_ui.h>
 #include <kernel/system_message.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <pebble/services/battery/battery_monitor.h>
+#include <pebble/services/firmware_update.h>
+#include <pebble/services/runlevel.h>
 #include <process_management/app_manager.h>
 
 PBL_LOG_MODULE_DEFINE(service_firmware_update, CONFIG_SERVICE_FIRMWARE_UPDATE_LOG_LEVEL);
@@ -61,10 +61,10 @@ static bool prv_legacy_firmware_update_get_percent_progress(uint32_t *progress) 
 
   LegacyFwUpdateCompletionStatus *status = &s_current_completion_status.legacy_status;
   if (s_is_recovery_fw) {
-    *progress = MIN(100, status->recovery_percent_completion);
+    *progress = PBL_MIN(100, status->recovery_percent_completion);
   } else {
-    *progress =
-        MIN(100, (status->resource_percent_completion + status->firmware_percent_completion) / 2);
+    *progress = PBL_MIN(
+        100, (status->resource_percent_completion + status->firmware_percent_completion) / 2);
   }
 
   return true;

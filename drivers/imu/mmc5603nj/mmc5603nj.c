@@ -8,14 +8,15 @@
 #include <pbl/drivers/i2c.h>
 #include <pbl/drivers/imu/mmc5603nj/mmc5603nj.h>
 #include <pbl/drivers/imu/mmc5603nj/registers.h>
+#include <pbl/drivers/imu/units.h>
 #include <pbl/drivers/mag.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/imu/units.h>
+#include <pbl/util/byteorder.h>
 #include <pbl/util/math.h>
 #include <pbl/util/misc.h>
 
-PBL_LOG_MODULE_DEFINE(driver_mag_mmc5603nj, CONFIG_DRIVER_IMU_LOG_LEVEL);
+PBL_LOG_MODULE_DECLARE(driver_mag, CONFIG_DRIVER_IMU_LOG_LEVEL);
 
 #define MMC5603NJ_RATE_HZ_MAX 255U
 
@@ -80,7 +81,7 @@ static int prv_read_sample(MagData *sample) {
 
   // Unsigned, offset by 2^15
   for (uint8_t i = 0U; i < 3U; i++) {
-    raw[i] = (int16_t)((((uint16_t)data[2U * i] << 8) | data[2U * i + 1U]) - (1U << 15));
+    raw[i] = (int16_t)(pbl_get_be16(&data[2U * i]) - (1U << 15));
   }
 
   sample->x = prv_get_axis(raw, AXIS_X);
@@ -156,7 +157,7 @@ static int prv_set_rate_hw(uint8_t rate_hz) {
 }
 
 static pbl_tick_t prv_poll_period_ticks(uint8_t rate_hz) {
-  return pbl_ms_to_ticks(DIVIDE_CEIL(1000U, rate_hz));
+  return pbl_ms_to_ticks(PBL_DIV_ROUND_UP(1000U, rate_hz));
 }
 
 static void prv_poll_fn(struct pbl_work *work) {
@@ -203,7 +204,7 @@ static int prv_init(const struct pbl_mag *mag) {
   uint8_t whoami;
   int ret;
 
-  s_dev = container_of(mag, const struct pbl_mmc5603nj, mag);
+  s_dev = PBL_CONTAINER_OF(mag, const struct pbl_mmc5603nj, mag);
   pbl_delayed_work_init(&s_dev->state->poll_timer, prv_poll_fn);
 
   ret = prv_read(MMC5603NJ_REG_WHO_AM_I, &whoami, 1);
@@ -238,7 +239,8 @@ static int prv_set_sampling_interval(const struct pbl_mag *mag, uint32_t interva
   int ret;
 
   if (interval_us > 0U) {
-    rate_hz = (uint8_t)CLIP(DIVIDE_CEIL(1000000U, interval_us), 1U, MMC5603NJ_RATE_HZ_MAX);
+    rate_hz =
+        (uint8_t)PBL_CLAMP(PBL_DIV_ROUND_UP(1000000U, interval_us), 1U, MMC5603NJ_RATE_HZ_MAX);
   }
 
   if (rate_hz != state->rate_hz) {

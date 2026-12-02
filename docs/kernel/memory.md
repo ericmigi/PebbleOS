@@ -19,7 +19,7 @@ Without `CONFIG_RAMFUNC` all three are no-ops and the code stays in flash.
 
 The linker scripts document the memory map. `kernel/pebbleos.ld` explains
 the sections, their load and run addresses, and the kernel's data, stack and
-heap; `kernel/linker/memory.ld` how SRAM is divided between the kernel, the
+heap; `kernel/linker/memory.ld` how RAM is divided between the kernel, the
 app and the worker; and, on ARM, `kernel/arch/arm/linker/regions.ld` the
 alignment the MPU imposes on those regions.
 
@@ -30,13 +30,20 @@ says what a range of memory is: who may access it, its memory type and whether
 code can run from it. The kernel picks the slots and encodes the registers, so
 nothing else knows either.
 
+The kernel programs the MPU with `CONFIG_MPU`, which architectures that have
+one (`ARCH_HAS_MPU`, the Cortex-M) offer, on by default. Without it the MPU
+stays off: regions still describe memory to check pointers against, and
+`pbl_mpu_user_ro_write()` is a plain copy, but nothing is enforced.
+`CONFIG_USERSPACE` needs it, and so do the stack guards on cores without stack
+limit registers; a SoC with MPU regions of its own selects it.
+
 Privileged code can access anything no region covers through the default memory
 map, and unprivileged code only what a region grants.
 
 Static regions apply to every thread and last until reset:
 
-- The kernel adds the firmware image, the read-only BSS and the ISR stack guard
-  first thing on boot, before the SoC init.
+- The kernel adds the firmware image, the read-only BSS, the ISR stack guard
+  and the non-cacheable section first thing on boot, before the SoC init.
 - A SoC with `CONFIG_SOC_HAS_MPU_REGIONS` declares `pbl_soc_mpu_regions`, which
   the kernel adds next. Peripherals and memory shared with other cores go here.
 - Anything else calls `pbl_mpu_region_add()` once the kernel runs, which is how
@@ -47,12 +54,31 @@ Static regions cannot overlap. The last four of the
 brings ({doc}`threads`) and its stack and syscall stack guards, which the kernel
 adds.
 
-`KERNEL_READONLY_DATA` places a variable in the read-only BSS, which apps can
+`PBL_KERNEL_READONLY_DATA` places a variable in the read-only BSS, which apps can
 read. ARMv8-M cannot let only privileged code write to a region, so all writes
-go through `KERNEL_READONLY_DATA_SET()` or `pbl_mpu_user_ro_write()`, which lift
+go through `PBL_KERNEL_READONLY_DATA_SET()` or `pbl_mpu_user_ro_write()`, which lift
 the region around the copy with interrupts masked.
 
-`sys mpu` prints the programmed regions, as does a memory fault.
+`pebble sys mpu` prints the programmed regions, as does a memory fault.
+
+## Non-cacheable memory
+
+Cache maintenance keeps memory that another bus master uses coherent only
+when the two take turns, as with a DMA transfer: flush before it reads,
+invalidate after it writes. Memory both sides write at once, in the same
+cache line, cannot be kept coherent that way: cleaning the line to publish the
+CPU's write also writes back its stale copy of the other side's.
+
+Such memory goes in the kernel's non-cacheable section: a variable marked
+`PBL_NOCACHE` (`pbl/kernel/section.h`) lands in `.kernel_nocache`, which comes
+first in RAM, padded so that one static MPU region covers it exactly, as
+non-cacheable normal memory. The section is zeroed at boot, so its variables
+cannot have initializers.
+
+It exists with `CONFIG_KERNEL_NOCACHE`, which only cores with a data cache
+(`CONFIG_CPU_HAS_DCACHE`) have, and which what needs it selects, e.g.
+`select KERNEL_NOCACHE if CPU_HAS_DCACHE`. Without it, `PBL_NOCACHE` places
+nothing specially, and neither the section nor its MPU slot exists.
 
 ## Heaps
 
@@ -60,7 +86,7 @@ the region around the copy with interrupts masked.
 provides. A `struct pbl_heap` can be locked, can report double frees and
 corruption to a handler instead of asserting, and, with
 `CONFIG_MALLOC_INSTRUMENTATION`, records the caller of every block so
-`sys heap` and `pbl heapstats` can attribute it.
+`pebble sys heap` and `pbl heapstats` can attribute it.
 
 The kernel owns one heap, between `_heap_start` and `_heap_end`.
 `pbl/kernel/malloc.h` allocates from it: `pbl_malloc()`, `pbl_zalloc()`,
@@ -77,3 +103,43 @@ code that runs both for a process and for the kernel's own UI uses
 
 An allocation that cannot fail calls `pbl_heap_oom()`, which logs the heap
 usage and calls `pbl_heap_oom_handler()`, implemented by the platform.
+
+## Scratch heap
+
+`pbl_scratch_malloc()` and `pbl_scratch_free()` (`pbl/kernel/scratch.h`) give
+memory for short-lived data, apart from the kernel heap: buffers that only live
+for the length of an operation. Its users do not know what memory backs it,
+only that nothing should be kept there for long: on some boards that memory
+draws power for as long as anything is allocated, so allocations must follow
+what the user does, and be freed as soon as they are no longer needed.
+
+By default the scratch heap is the kernel heap. On boards with RAM outside the
+SoC's own, disabling `CONFIG_SCRATCH_HEAP_SHARED` puts it in that memory, up to
+`CONFIG_SCRATCH_HEAP_SIZE`. In its own memory it is allocated first fit in
+1 KiB units, with its maps in internal RAM: nothing of the heap is kept in the
+memory itself, which it only uses while something is allocated.
+
+### External RAM
+
+A board describes its external RAM in its devicetree and gives it the `extram`
+role. It is a device of the RAM class (`pbl/drivers/ram.h`, `CONFIG_RAM`),
+which only powers it while it has users: the scratch heap takes it with its
+first allocation and gives it back with its last free.
+The first user powers the memory on; once the last one is gone, the next deep
+sleep powers it off, so a burst of allocations does not power it up and down.
+While it has users, deep sleep keeps its contents. It has no MPU region of its
+own: the privileged background map covers it, so third-party code cannot
+reach it.
+
+The HyperRAM driver (`pbl/drivers/ram/hyperram.h`) knows the memory and not
+its controller: it sizes it from its identification register, keeps it in
+deep power-down with its controller gated when off, and in hybrid sleep in
+deep sleep while used. It reaches it through its HyperBus controller
+(`pbl/drivers/hyperbus.h`), the parent of its node.
+
+The QEMU PSRAM driver (`pbl/drivers/ram/qemu.h`) is for the external RAM of
+the emulated Emery and Gabbro machines, which is always mapped and powered:
+it has nothing to power on or off.
+
+`ram info` shows the power state and the scratch heap use, and `ram check`
+writes and checks a buffer.

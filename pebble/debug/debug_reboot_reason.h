@@ -3,6 +3,6 @@
 
 #pragma once
 
-#include <pbl/drivers/mcu_reboot_reason.h>
+#include <pbl/drivers/reset_cause.h>
 
-void debug_reboot_reason_print(McuRebootReason mcu_reboot_reason);
+void debug_reboot_reason_print(pbl_reset_cause_t reset_causes);

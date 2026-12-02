@@ -14,6 +14,9 @@ static uint32_t s_unmasked;
 static int s_configure_ret;
 static int s_enable_calls;
 static int s_disable_calls;
+static uint32_t s_wake;
+static uint32_t s_wake_type;
+static uint32_t s_freed;
 static int s_handler_calls;
 static void *s_handler_arg;
 
@@ -48,7 +51,33 @@ static int prv_disable(const struct pbl_intc *intc, uint32_t hwirq) {
   return 0;
 }
 
+static int prv_set_wake(const struct pbl_intc *intc, uint32_t hwirq, uint32_t type) {
+  cl_assert(s_lock_depth > 0);
+  s_wake_type = type;
+  if (type != 0U) {
+    s_wake |= 1U << hwirq;
+  } else {
+    s_wake &= ~(1U << hwirq);
+  }
+  return 0;
+}
+
+static void prv_free(const struct pbl_intc *intc, uint32_t hwirq) {
+  cl_assert(s_lock_depth > 0);
+  // Released after being masked
+  cl_assert((s_unmasked & (1U << hwirq)) == 0U);
+  s_freed |= 1U << hwirq;
+}
+
 static const struct pbl_intc_ops s_ops = {
+  .configure = prv_configure,
+  .enable = prv_enable,
+  .disable = prv_disable,
+  .set_wake = prv_set_wake,
+  .free = prv_free,
+};
+
+static const struct pbl_intc_ops s_ops_no_wake = {
   .configure = prv_configure,
   .enable = prv_enable,
   .disable = prv_disable,
@@ -57,6 +86,11 @@ static const struct pbl_intc_ops s_ops = {
 PBL_INTC_STATE_DEFINE(s_intc, 4);
 static const struct pbl_intc s_intc = PBL_INTC_INIT(s_intc, "intc", nullptr, nullptr, &s_ops);
 PBL_DEVICE_REGISTER(s_intc, &s_intc.dev);
+
+PBL_INTC_STATE_DEFINE(s_intc_no_wake, 4);
+static const struct pbl_intc s_intc_no_wake =
+    PBL_INTC_INIT(s_intc_no_wake, "intc_no_wake", nullptr, nullptr, &s_ops_no_wake);
+PBL_DEVICE_REGISTER(s_intc_no_wake, &s_intc_no_wake.dev);
 
 static const struct pbl_irq_spec s_line1 = PBL_IRQ_SPEC(&s_intc, 1, PBL_IRQ_TYPE_EDGE_FALLING);
 static const struct pbl_irq_spec s_line3 = PBL_IRQ_SPEC(&s_intc, 3, PBL_IRQ_TYPE_LEVEL_LOW);
@@ -74,9 +108,13 @@ void test_intc__initialize(void) {
   s_configure_ret = 0;
   s_enable_calls = 0;
   s_disable_calls = 0;
+  s_wake = 0U;
+  s_wake_type = 0U;
+  s_freed = 0U;
   s_handler_calls = 0;
   s_handler_arg = nullptr;
   memset(s_intc_intc_lines, 0, sizeof(s_intc_intc_lines));
+  memset(s_intc_intc_enabled, 0, sizeof(s_intc_intc_enabled));
   cl_assert_equal_i(pbl_device_init(&s_intc.dev), 0);
 }
 
@@ -90,7 +128,7 @@ void test_intc__request(void) {
   cl_assert_equal_i(pbl_intc_request(&s_line1, prv_handler, &arg), 0);
   cl_assert_equal_i(s_types[1], PBL_IRQ_TYPE_EDGE_FALLING);
   cl_assert_equal_i(s_unmasked, 0x0);
-  cl_assert(!s_intc.lines[1].enabled);
+  cl_assert((s_intc.enabled[0] & (1U << 1)) == 0U);
 
   pbl_intc_dispatch(&s_intc, 1);
   cl_assert_equal_i(s_handler_calls, 1);
@@ -159,10 +197,11 @@ void test_intc__free(void) {
 
   cl_assert_equal_i(pbl_intc_free(&s_line1), 0);
   cl_assert_equal_i(s_unmasked, 0x0);
+  cl_assert_equal_i(s_freed, 1U << 1);
   cl_assert(s_intc.lines[1].handler == nullptr);
 
   cl_assert_equal_i(pbl_intc_request(&s_line1, prv_handler, nullptr), 0);
-  cl_assert(!s_intc.lines[1].enabled);
+  cl_assert((s_intc.enabled[0] & (1U << 1)) == 0U);
   cl_assert_equal_i(s_lock_depth, 0);
 }
 
@@ -183,4 +222,56 @@ void test_intc__spec_connected(void) {
 
   cl_assert(pbl_irq_spec_is_connected(&s_line1));
   cl_assert(!pbl_irq_spec_is_connected(&none));
+}
+
+void test_intc__set_wake(void) {
+  cl_assert_equal_i(pbl_intc_request(&s_line1, prv_handler, nullptr), 0);
+
+  cl_assert_equal_i(pbl_intc_set_wake(&s_line1, PBL_IRQ_TYPE_LEVEL_LOW), 0);
+  cl_assert_equal_i(s_wake, 1U << 1);
+  cl_assert_equal_i(s_wake_type, PBL_IRQ_TYPE_LEVEL_LOW);
+  cl_assert_equal_i(pbl_intc_set_wake(&s_line1, PBL_IRQ_TYPE_LEVEL_HIGH), 0);
+  cl_assert_equal_i(s_wake_type, PBL_IRQ_TYPE_LEVEL_HIGH);
+  cl_assert_equal_i(pbl_intc_set_wake(&s_line1, PBL_IRQ_TYPE_EDGE_BOTH), 0);
+  cl_assert_equal_i(s_wake_type, PBL_IRQ_TYPE_EDGE_BOTH);
+  cl_assert_equal_i(pbl_intc_set_wake(&s_line1, 0U), 0);
+  cl_assert_equal_i(s_wake, 0U);
+  cl_assert_equal_i(s_lock_depth, 0);
+}
+
+void test_intc__set_wake_invalid_type(void) {
+  cl_assert_equal_i(pbl_intc_request(&s_line1, prv_handler, nullptr), 0);
+
+  cl_assert_equal_i(pbl_intc_set_wake(&s_line1, PBL_IRQ_TYPE_EDGE_RISING), -EINVAL);
+  cl_assert_equal_i(pbl_intc_set_wake(&s_line1, PBL_IRQ_TYPE_EDGE_FALLING), -EINVAL);
+  cl_assert_equal_i(pbl_intc_set_wake(&s_line1, PBL_IRQ_TYPE_LEVEL_HIGH | PBL_IRQ_TYPE_LEVEL_LOW),
+                    -EINVAL);
+  cl_assert_equal_i(s_wake, 0U);
+  cl_assert_equal_i(s_lock_depth, 0);
+}
+
+void test_intc__set_wake_not_requested(void) {
+  cl_assert_equal_i(pbl_intc_set_wake(&s_line3, PBL_IRQ_TYPE_LEVEL_LOW), -EINVAL);
+  cl_assert_equal_i(s_wake, 0U);
+  cl_assert_equal_i(s_lock_depth, 0);
+}
+
+void test_intc__set_wake_unsupported(void) {
+  const struct pbl_irq_spec line = PBL_IRQ_SPEC(&s_intc_no_wake, 1, PBL_IRQ_TYPE_EDGE_BOTH);
+
+  cl_assert_equal_i(pbl_device_init(&s_intc_no_wake.dev), 0);
+  cl_assert_equal_i(pbl_intc_request(&line, prv_handler, nullptr), 0);
+  cl_assert_equal_i(pbl_intc_set_wake(&line, PBL_IRQ_TYPE_EDGE_BOTH), -ENOTSUP);
+}
+
+void test_intc__free_without_driver_release(void) {
+  const struct pbl_irq_spec line = PBL_IRQ_SPEC(&s_intc_no_wake, 1, PBL_IRQ_TYPE_EDGE_FALLING);
+
+  memset(s_intc_no_wake_intc_lines, 0, sizeof(s_intc_no_wake_intc_lines));
+  cl_assert_equal_i(pbl_device_init(&s_intc_no_wake.dev), 0);
+  cl_assert_equal_i(pbl_intc_request(&line, prv_handler, nullptr), 0);
+
+  cl_assert_equal_i(pbl_intc_free(&line), 0);
+  cl_assert_equal_i(s_freed, 0U);
+  cl_assert(s_intc_no_wake.lines[1].handler == nullptr);
 }

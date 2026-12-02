@@ -5,7 +5,6 @@
 
 #include <pbl/drivers/accel.h>
 #include <pbl/kernel/compiler.h>
-#include <pbl/services/event_service.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
@@ -14,6 +13,7 @@
 #include <fake_pbl_malloc.h>
 #include <fake_pebble_tasks.h>
 #include <fake_sys_work.h>
+#include <pebble/services/event_service.h>
 
 // helpers from accel manager
 extern void test_accel_manager_get_subsample_info(AccelManagerState *state, uint16_t *num,
@@ -77,7 +77,7 @@ static uint32_t prv_get_max_num_samples(const struct pbl_accel *accel) {
   return 32;
 }
 
-static int prv_peek(const struct pbl_accel *accel, AccelDriverSample *sample) {
+static int prv_peek(const struct pbl_accel *accel, struct pbl_accel_sample *sample) {
   return 0;
 }
 
@@ -209,9 +209,9 @@ void test_accel_manager__subscription_sampling_rates(void) {
   int sample_rates[] = {
     ACCEL_SAMPLING_10HZ, ACCEL_SAMPLING_25HZ, ACCEL_SAMPLING_50HZ, ACCEL_SAMPLING_100HZ
   };
-  prv_validate_sample_rates(sample_rates, ARRAY_LENGTH(sample_rates));
+  prv_validate_sample_rates(sample_rates, PBL_ARRAY_SIZE(sample_rates));
 
-  int poss_rates = ARRAY_LENGTH(sample_rates);
+  int poss_rates = PBL_ARRAY_SIZE(sample_rates);
   int max_permutations = 0x1 << poss_rates;
 
   for (int mask = 0; mask < max_permutations; mask++) {
@@ -249,7 +249,7 @@ void test_accel_manager__jitterfree(void) {
   AccelManagerState *state = sys_accel_manager_data_subscribe(
       ACCEL_SAMPLING_25HZ, prv_noop_sample_handler, nullptr, PebbleTask_KernelMain);
   uint32_t resulting_mhz = accel_manager_set_jitterfree_sampling_rate(state, 12500);
-  sys_accel_manager_set_sample_buffer(state, fake_buf, ARRAY_LENGTH(fake_buf));
+  sys_accel_manager_set_sample_buffer(state, fake_buf, PBL_ARRAY_SIZE(fake_buf));
 
   cl_assert_equal_i(resulting_mhz, 12500);
 
@@ -258,7 +258,7 @@ void test_accel_manager__jitterfree(void) {
 
   cl_assert_equal_i(num, 1);
   cl_assert_equal_i(den, 10);
-  cl_assert_equal_i(samples_per_update, ARRAY_LENGTH(fake_buf));
+  cl_assert_equal_i(samples_per_update, PBL_ARRAY_SIZE(fake_buf));
 }
 
 void test_accel_manager__batched_samples(void) {
@@ -289,7 +289,7 @@ static uint64_t s_now_us;
 // Feeds samples in from the driver, one sampling interval apart
 static void prv_feed(int count) {
   for (int i = 0; i < count; i++) {
-    AccelDriverSample sample = {.x = i, .timestamp_us = s_now_us};
+    struct pbl_accel_sample sample = {.x = i, .timestamp_us = s_now_us};
     s_now_us += 1000000 / ACCEL_SAMPLING_25HZ;
     pbl_accel_lock(ACCEL);
     pbl_accel_report_sample(ACCEL, &sample);

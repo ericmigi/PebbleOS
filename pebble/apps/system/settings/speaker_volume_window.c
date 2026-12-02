@@ -11,14 +11,15 @@
 #include <stdio.h>
 
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/notifications/alerts_preferences.h>
-#include <pbl/services/speaker/speaker_service.h>
 
 #include <applib/app_malloc.h>
 #include <applib/fonts/fonts.h>
+#include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/ui.h>
 #include <kernel/pebble_tasks.h>
 #include <kernel/ui/system_icons.h>
+#include <pebble/services/notifications/alerts_preferences.h>
+#include <pebble/services/speaker/speaker_service.h>
 #include <shell/system_theme.h>
 
 #define VOLUME_STEP               5
@@ -47,8 +48,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_text_color(ctx, system_theme_get_fg_color());
 
   const int16_t x_margin = 5;
-  const GRect content =
-      grect_inset(layer->bounds, GEdgeInsets(0, ACTION_BAR_WIDTH + x_margin, 0, x_margin));
+  const GRect content = grect_inset(layer->bounds, action_bar_layer_content_insets(x_margin));
 
   GRect title_frame = content;
   title_frame.origin.y = PBL_IF_ROUND_ELSE(24, 16);

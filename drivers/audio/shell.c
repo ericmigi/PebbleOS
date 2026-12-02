@@ -5,7 +5,7 @@
 #include <inttypes.h>
 
 #include <pbl/drivers/audio.h>
-#include <pbl/drivers/battery.h>
+#include <pbl/drivers/charger.h>
 #include <pbl/kernel/sem.h>
 #include <pbl/shell/shell.h>
 #include <pbl/util/math.h>
@@ -24,6 +24,7 @@
 
 struct prv_session {
   struct pbl_sem done;
+  uint8_t dir;
   uint32_t rate;
   uint8_t channels;
   size_t period_frames;
@@ -38,23 +39,23 @@ struct prv_session {
 
 //! The speaker draws more than the default battery discharge limit allows
 static void prv_high_load(bool on) {
-#ifdef CONFIG_BATTERY_HIGH_LOAD
+#ifdef CONFIG_CHARGER_HIGH_LOAD
   if (on) {
-    (void)battery_high_load_request();
+    (void)pbl_charger_high_load_request(CHARGER);
   } else {
-    (void)battery_high_load_release();
+    (void)pbl_charger_high_load_release(CHARGER);
   }
 #endif
 }
 
-static const char *prv_dir_name(const struct pbl_audio *audio) {
-  return pbl_audio_dir(audio) == PBL_AUDIO_PLAYBACK ? "playback" : "capture";
+static const char *prv_dir_name(enum pbl_audio_dir dir) {
+  return dir == PBL_AUDIO_PLAYBACK ? "playback" : "capture";
 }
 
 static uint32_t prv_pick_rate(const struct pbl_audio_caps *caps) {
   static const uint32_t preferred[] = {16000U, 48000U, 8000U};
 
-  for (size_t i = 0U; i < ARRAY_LENGTH(preferred); i++) {
+  for (size_t i = 0U; i < PBL_ARRAY_SIZE(preferred); i++) {
     if ((pbl_audio_rate_bit(preferred[i]) & caps->rates) != 0U) {
       return preferred[i];
     }
@@ -67,16 +68,16 @@ static const struct pbl_audio *prv_find(const struct pbl_shell *sh, const char *
                                         enum pbl_audio_dir dir) {
   const struct pbl_device *dev = pbl_device_find(&pbl_audio_class, name);
   const struct pbl_audio *audio;
+  struct pbl_audio_caps caps;
 
   if (dev == nullptr) {
     pbl_shell_error(sh, "unknown device '%s'", name);
     return nullptr;
   }
 
-  audio = container_of(dev, const struct pbl_audio, dev);
-  if (pbl_audio_dir(audio) != dir) {
-    pbl_shell_error(sh, "%s is not a %s device", name,
-                    dir == PBL_AUDIO_PLAYBACK ? "playback" : "capture");
+  audio = PBL_CONTAINER_OF(dev, const struct pbl_audio, dev);
+  if (pbl_audio_get_caps(audio, dir, &caps) == -ENOTSUP) {
+    pbl_shell_error(sh, "%s does not do %s", name, prv_dir_name(dir));
     return nullptr;
   }
 
@@ -87,36 +88,44 @@ static int prv_cmd_list(const struct pbl_shell *sh, size_t argc, char **argv) {
   const struct pbl_device *dev;
 
   PBL_DEVICE_CLASS_FOREACH(&pbl_audio_class, dev) {
-    const struct pbl_audio *audio = container_of(dev, const struct pbl_audio, dev);
-    struct pbl_audio_caps caps;
+    const struct pbl_audio *audio = PBL_CONTAINER_OF(dev, const struct pbl_audio, dev);
 
-    if (pbl_audio_get_caps(audio, &caps) != 0) {
-      pbl_shell_print(sh, "%s: %s (not ready)", dev->name, prv_dir_name(audio));
-      continue;
+    for (uint8_t dir = 0U; dir < PBL_AUDIO_DIRS; dir++) {
+      struct pbl_audio_caps caps;
+      int ret = pbl_audio_get_caps(audio, dir, &caps);
+
+      if (ret == -ENOTSUP) {
+        continue;
+      }
+
+      if (ret != 0) {
+        pbl_shell_print(sh, "%s: not ready", pbl_device_name(dev));
+        break;
+      }
+
+      pbl_shell_print(sh,
+                      "%s: %s rates 0x%" PRIx32 " channels %u-%u gain %" PRId32 "..%" PRId32
+                      " mdB step %" PRId32 "%s",
+                      pbl_device_name(dev), prv_dir_name(dir), caps.rates, caps.min_channels,
+                      caps.max_channels, caps.gain_min_mdb, caps.gain_max_mdb, caps.gain_step_mdb,
+                      pbl_audio_is_running(audio, dir) ? " (running)" : "");
     }
-
-    pbl_shell_print(sh,
-                    "%s: %s rates 0x%" PRIx32 " channels %u-%u gain %" PRId32 "..%" PRId32
-                    " mdB step %" PRId32 "%s",
-                    dev->name, prv_dir_name(audio), caps.rates, caps.min_channels,
-                    caps.max_channels, caps.gain_min_mdb, caps.gain_max_mdb, caps.gain_step_mdb,
-                    pbl_audio_is_running(audio) ? " (running)" : "");
   }
 
   return 0;
 }
 
-static void prv_record_done(const struct pbl_audio *audio, void *period,
+static void prv_record_done(const struct pbl_audio *audio, enum pbl_audio_dir dir, void *period,
                             const struct pbl_audio_pos *pos, void *arg) {
   struct prv_session *s = arg;
   const int16_t *samples = period;
-  size_t frames = MIN(s->period_frames, s->frames_left);
+  size_t frames = PBL_MIN(s->period_frames, s->frames_left);
 
   for (size_t i = 0U; i < frames; i++) {
     for (uint8_t ch = 0U; ch < s->channels; ch++) {
       int32_t v = samples[i * s->channels + ch];
 
-      s->peak[ch] = MAX(s->peak[ch], (int16_t)MIN(ABS(v), INT16_MAX));
+      s->peak[ch] = PBL_MAX(s->peak[ch], (int16_t)PBL_MIN(PBL_ABS(v), INT16_MAX));
       s->sum_sq[ch] += (uint64_t)(v * v);
     }
   }
@@ -124,7 +133,7 @@ static void prv_record_done(const struct pbl_audio *audio, void *period,
   s->xruns += pos->xrun ? 1U : 0U;
   s->frames += frames;
   s->frames_left -= frames;
-  (void)pbl_audio_period_ready(audio, period);
+  (void)pbl_audio_period_ready(audio, dir, period);
 
   if (s->frames_left == 0U && frames > 0U) {
     pbl_sem_give(&s->done);
@@ -132,7 +141,7 @@ static void prv_record_done(const struct pbl_audio *audio, void *period,
 }
 
 static void prv_tone_fill(struct prv_session *s, int16_t *samples) {
-  size_t frames = MIN(s->period_frames, s->frames_left);
+  size_t frames = PBL_MIN(s->period_frames, s->frames_left);
 
   for (size_t i = 0U; i < frames; i++) {
     int16_t v = (int16_t)(sin_lookup((int32_t)(s->phase >> 16)) * TONE_AMPLITUDE / TRIG_MAX_RATIO);
@@ -149,13 +158,13 @@ static void prv_tone_fill(struct prv_session *s, int16_t *samples) {
   }
 }
 
-static void prv_tone_done(const struct pbl_audio *audio, void *period,
+static void prv_tone_done(const struct pbl_audio *audio, enum pbl_audio_dir dir, void *period,
                           const struct pbl_audio_pos *pos, void *arg) {
   struct prv_session *s = arg;
 
   prv_tone_fill(s, period);
   s->xruns += pos->xrun ? 1U : 0U;
-  (void)pbl_audio_period_ready(audio, period);
+  (void)pbl_audio_period_ready(audio, dir, period);
 
   // Done once the ring has played out the last tone samples
   if (s->frames == PERIODS) {
@@ -181,7 +190,7 @@ static int prv_run(const struct pbl_shell *sh, const struct pbl_audio *audio, st
     return -ENOMEM;
   }
 
-  if (pbl_audio_dir(audio) == PBL_AUDIO_PLAYBACK) {
+  if (s->dir == PBL_AUDIO_PLAYBACK) {
     for (uint8_t i = 0U; i < PERIODS; i++) {
       prv_tone_fill(s, (int16_t *)stream.buf + i * s->period_frames * s->channels);
     }
@@ -189,7 +198,7 @@ static int prv_run(const struct pbl_shell *sh, const struct pbl_audio *audio, st
 
   pbl_sem_init(&s->done, 0, 1);
 
-  ret = pbl_audio_start(audio, &stream);
+  ret = pbl_audio_start(audio, s->dir, &stream);
   if (ret != 0) {
     pbl_shell_error(sh, "start failed (%d)", ret);
   } else {
@@ -197,7 +206,7 @@ static int prv_run(const struct pbl_shell *sh, const struct pbl_audio *audio, st
       pbl_shell_error(sh, "timed out");
       ret = -ETIMEDOUT;
     }
-    (void)pbl_audio_stop(audio);
+    (void)pbl_audio_stop(audio, s->dir);
   }
 
   pbl_sem_deinit(&s->done);
@@ -207,19 +216,20 @@ static int prv_run(const struct pbl_shell *sh, const struct pbl_audio *audio, st
 }
 
 static int prv_setup(const struct pbl_shell *sh, const struct pbl_audio *audio,
-                     struct prv_session *s, uint8_t channels) {
+                     enum pbl_audio_dir dir, struct prv_session *s, uint8_t channels) {
   struct pbl_audio_caps caps;
   int ret;
 
-  ret = pbl_audio_get_caps(audio, &caps);
+  ret = pbl_audio_get_caps(audio, dir, &caps);
   if (ret != 0) {
     pbl_shell_error(sh, "device not ready");
     return ret;
   }
 
   *s = (struct prv_session){
+    .dir = dir,
     .rate = prv_pick_rate(&caps),
-    .channels = channels != 0U ? channels : MIN(caps.max_channels, MAX_CHANNELS),
+    .channels = channels != 0U ? channels : PBL_MIN(caps.max_channels, MAX_CHANNELS),
   };
   s->period_frames = s->rate * PERIOD_MS / MS_PER_S;
 
@@ -254,7 +264,7 @@ static int prv_cmd_rec(const struct pbl_shell *sh, size_t argc, char **argv) {
     return -EINVAL;
   }
 
-  ret = prv_setup(sh, audio, &s, (uint8_t)channels);
+  ret = prv_setup(sh, audio, PBL_AUDIO_CAPTURE, &s, (uint8_t)channels);
   if (ret != 0) {
     return ret;
   }
@@ -270,7 +280,7 @@ static int prv_cmd_rec(const struct pbl_shell *sh, size_t argc, char **argv) {
                   s.xruns);
   for (uint8_t ch = 0U; ch < s.channels; ch++) {
     pbl_shell_print(sh, "ch%u: peak %d rms %" PRId32, ch, s.peak[ch],
-                    integer_sqrt((int64_t)(s.sum_sq[ch] / MAX(s.frames, 1U))));
+                    integer_sqrt((int64_t)(s.sum_sq[ch] / PBL_MAX(s.frames, 1U))));
   }
 
   return 0;
@@ -303,14 +313,14 @@ static int prv_cmd_tone(const struct pbl_shell *sh, size_t argc, char **argv) {
     return -EINVAL;
   }
 
-  ret = prv_setup(sh, audio, &s, 0U);
+  ret = prv_setup(sh, audio, PBL_AUDIO_PLAYBACK, &s, 0U);
   if (ret != 0) {
     return ret;
   }
 
-  ret = pbl_audio_set_gain(audio, (int32_t)mdb);
+  ret = pbl_audio_set_gain(audio, PBL_AUDIO_PLAYBACK, (int32_t)mdb);
   if (ret == 0) {
-    ret = pbl_audio_set_mute(audio, false);
+    ret = pbl_audio_set_mute(audio, PBL_AUDIO_PLAYBACK, false);
   }
   if (ret != 0) {
     pbl_shell_error(sh, "gain failed (%d)", ret);

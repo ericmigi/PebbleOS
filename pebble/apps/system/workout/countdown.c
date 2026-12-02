@@ -14,10 +14,10 @@
 #include <applib/touch_service.h>
 #endif
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/light.h>
 #include <pbl/util/size.h>
 
 #include <applib/app_malloc.h>
+#include <pebble/services/light.h>
 #include <resource/resource_ids.auto.h>
 
 #define ICON_EXIT_MS      200
@@ -62,7 +62,7 @@ static int prv_heartbeat_offset(AnimationProgress progress) {
   const int times[] = {0, 70, 150, 220, HEARTBEAT_MS};
   const int offsets[] = {0, 6, 0, 3, 0};
   const int elapsed = progress * HEARTBEAT_MS / ANIMATION_NORMALIZED_MAX;
-  for (size_t i = 1; i < ARRAY_LENGTH(times); i++) {
+  for (size_t i = 1; i < PBL_ARRAY_SIZE(times); i++) {
     if (elapsed <= times[i]) {
       return offsets[i - 1] +
              (offsets[i] - offsets[i - 1]) * (elapsed - times[i - 1]) / (times[i] - times[i - 1]);
@@ -212,7 +212,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
     window->touch_active = false;
     const int dx = event->x - window->touch_start.x;
     const int dy = event->y - window->touch_start.y;
-    if (dx > 30 && dx > ABS(dy)) {
+    if (dx > 30 && dx > PBL_ABS(dy)) {
       window_stack_remove(&window->window, false);
     }
   }

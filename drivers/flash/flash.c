@@ -13,9 +13,12 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/kernel/delay.h>
+#include <pbl/kernel/idle.h>
 #include <pbl/kernel/reboot.h>
 #include <pbl/logging/logging.h>
+#ifdef CONFIG_TASK_WDT
 #include <pbl/task_wdt/task_wdt.h>
+#endif
 #include <pbl/util/math.h>
 #include <pbl/util/misc.h>
 
@@ -55,7 +58,7 @@ static bool prv_is_blank(const struct pbl_flash *flash, uint32_t addr, size_t le
   uint8_t buf[BLANK_CHECK_CHUNK];
 
   while (len > 0U) {
-    size_t chunk = MIN(sizeof(buf), len);
+    size_t chunk = PBL_MIN(sizeof(buf), len);
     int ret;
 
     ret = flash->ops->read(flash, addr, buf, chunk);
@@ -85,7 +88,9 @@ static void prv_erase_pause(const struct pbl_flash *flash) {
 
   // Without a minimum slice back-to-back accesses would starve the erase
   pbl_sleep_ms(ERASE_MIN_SLICE_MS);
+#ifdef CONFIG_TASK_WDT
   pbl_task_wdt_feed_thread(st->erase.thread);
+#endif
 
   ret = flash->ops->erase_suspend(flash);
   PBL_ASSERT(ret >= 0, "Erase suspend failed: %d", ret);
@@ -116,7 +121,7 @@ static void prv_resume(const struct pbl_flash *flash) {
 }
 
 static void prv_resume_timer_fn(struct pbl_work *work) {
-  prv_resume(container_of(work, struct pbl_flash_state, resume_timer.work)->flash);
+  prv_resume(PBL_CONTAINER_OF(work, struct pbl_flash_state, resume_timer.work)->flash);
 }
 
 static void prv_schedule_resume(const struct pbl_flash *flash, uint32_t delay_ms) {
@@ -157,7 +162,7 @@ static int prv_erase_step_locked(const struct pbl_flash *flash, uint32_t *wait_m
   if (st->erase.in_progress) {
     ret = flash->ops->erase_status(flash);
     if (ret == -EBUSY || ret == -EAGAIN) {
-      *wait_ms = MAX(1U, st->erase.expected_ms / 8U);
+      *wait_ms = PBL_MAX(1U, st->erase.expected_ms / 8U);
       return -EINPROGRESS;
     }
 
@@ -209,7 +214,7 @@ static int prv_erase_step_locked(const struct pbl_flash *flash, uint32_t *wait_m
   st->erase.expected_ms = (unit == flash->geometry->sector_size)
                               ? flash->geometry->sector_erase_ms
                               : flash->geometry->subsector_erase_ms;
-  *wait_ms = MAX(1U, (st->erase.expected_ms * 7U) / 8U);
+  *wait_ms = PBL_MAX(1U, (st->erase.expected_ms * 7U) / 8U);
 
   return -EINPROGRESS;
 }
@@ -251,7 +256,7 @@ static void prv_poll(const struct pbl_flash *flash) {
 }
 
 static void prv_poll_timer_fn(struct pbl_work *work) {
-  prv_poll(container_of(work, struct pbl_flash_state, poll_timer.work)->flash);
+  prv_poll(PBL_CONTAINER_OF(work, struct pbl_flash_state, poll_timer.work)->flash);
 }
 
 static int prv_erase_check(const struct pbl_flash *flash, uint32_t addr, size_t *len) {
@@ -265,7 +270,7 @@ static int prv_erase_check(const struct pbl_flash *flash, uint32_t addr, size_t 
     return -EINVAL;
   }
 
-  *len = ((*len + subsector_size - 1U) / subsector_size) * subsector_size;
+  *len = PBL_DIV_ROUND_UP(*len, subsector_size) * subsector_size;
   if (!prv_in_range(flash, addr, *len)) {
     return -EINVAL;
   }
@@ -313,7 +318,9 @@ static int prv_erase_coredump(const struct pbl_flash *flash, uint32_t addr, size
       return -EACCES;
     }
 
-    watchdog_feed();
+#ifdef CONFIG_WATCHDOG
+    (void)pbl_watchdog_feed(WATCHDOG);
+#endif
 
     ret = flash->ops->erase(flash, addr, unit);
     if (ret < 0) {
@@ -332,7 +339,9 @@ static int prv_erase_coredump(const struct pbl_flash *flash, uint32_t addr, size
     addr += unit;
   }
 
-  watchdog_feed();
+#ifdef CONFIG_WATCHDOG
+  (void)pbl_watchdog_feed(WATCHDOG);
+#endif
 
   return 0;
 }
@@ -341,12 +350,43 @@ static void prv_blocking_erase_cb(int status, void *arg) {
   *(int *)arg = status;
 }
 
+#ifdef CONFIG_FLASH_IDLE_PM
+static bool s_idle_suspended;
+
+static void prv_idle_enter(pbl_idle_state_id_t state, void *arg) {
+  s_idle_suspended = pbl_flash_pm_suspend(FLASH) == 0;
+}
+
+static void prv_idle_exit(pbl_idle_state_id_t state, void *arg) {
+  if (s_idle_suspended) {
+    pbl_flash_pm_resume(FLASH);
+  }
+}
+
+PBL_IDLE_HOOK_DEFINE(flash, prv_idle_enter, prv_idle_exit, nullptr);
+
+// Worth it for an idle at least as long as the part takes to power down and back up
+static void prv_idle_pm_init(const struct pbl_flash *flash) {
+  uint32_t enter_us;
+  uint32_t exit_us;
+
+  if (flash != FLASH || flash->ops->pm_times == nullptr) {
+    return;
+  }
+
+  flash->ops->pm_times(flash, &enter_us, &exit_us);
+  pbl_idle_hook_set_times(PBL_IDLE_HOOK(flash), enter_us + exit_us, exit_us);
+}
+#endif // CONFIG_FLASH_IDLE_PM
+
 int pbl_flash_dev_init(const struct pbl_device *dev) {
-  const struct pbl_flash *flash = container_of(dev, const struct pbl_flash, dev);
+  const struct pbl_flash *flash = PBL_CONTAINER_OF(dev, const struct pbl_flash, dev);
   struct pbl_flash_state *st = flash->state;
   int ret;
 
   st->flash = flash;
+  pbl_mutex_init(&st->lock);
+  pbl_sem_init(&st->erase_sem, 1U, 1U);
   pbl_delayed_work_init(&st->poll_timer, prv_poll_timer_fn);
   pbl_delayed_work_init(&st->resume_timer, prv_resume_timer_fn);
 
@@ -357,6 +397,12 @@ int pbl_flash_dev_init(const struct pbl_device *dev) {
   pbl_mutex_lock(&st->lock, PBL_FOREVER);
   ret = flash->ops->init(flash);
   pbl_mutex_unlock(&st->lock);
+
+#ifdef CONFIG_FLASH_IDLE_PM
+  if (ret == 0) {
+    prv_idle_pm_init(flash);
+  }
+#endif
 
   return ret;
 }
@@ -401,7 +447,7 @@ static void prv_sys_off_prepare(enum pbl_sys_off_mode mode, void *user_data) {
   const struct pbl_device *dev;
 
   PBL_DEVICE_CLASS_FOREACH(&pbl_flash_class, dev) {
-    pbl_flash_stop(container_of(dev, const struct pbl_flash, dev));
+    pbl_flash_stop(PBL_CONTAINER_OF(dev, const struct pbl_flash, dev));
   }
 }
 
@@ -570,8 +616,10 @@ int pbl_flash_erase(const struct pbl_flash *flash, uint32_t addr, size_t len) {
   struct pbl_flash_state *st = flash->state;
   int status = 0;
   uint32_t wait_ms;
+#ifdef CONFIG_TASK_WDT
   uint32_t unit_waited_ms = 0U;
   uint32_t last_next = addr;
+#endif
   uint32_t steps = 0U;
   int ret;
 
@@ -606,6 +654,7 @@ int pbl_flash_erase(const struct pbl_flash *flash, uint32_t addr, size_t len) {
       prv_resume(flash);
     }
 
+#ifdef CONFIG_TASK_WDT
     if (st->erase.next != last_next) {
       last_next = st->erase.next;
       unit_waited_ms = 0U;
@@ -617,6 +666,7 @@ int pbl_flash_erase(const struct pbl_flash *flash, uint32_t addr, size_t len) {
     if (unit_waited_ms < ERASE_UNIT_WDT_MAX_MS) {
       pbl_task_wdt_feed_self();
     }
+#endif
   }
 
   PBL_ASSERT(status == 0 || status == -EACCES || status == -ENODEV, "Flash erase failed: %d",
@@ -724,4 +774,20 @@ void pbl_flash_power_down(const struct pbl_flash *flash, pbl_flash_pm_fn_t fn, v
   }
 
   flash->ops->power_down(flash, fn, arg);
+}
+
+int pbl_flash_pm_suspend(const struct pbl_flash *flash) {
+  if (flash->ops->pm_suspend == nullptr) {
+    return -ENOTSUP;
+  }
+
+  if (!prv_can_power_down(flash)) {
+    return -EBUSY;
+  }
+
+  return flash->ops->pm_suspend(flash);
+}
+
+void pbl_flash_pm_resume(const struct pbl_flash *flash) {
+  flash->ops->pm_resume(flash);
 }

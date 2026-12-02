@@ -9,7 +9,7 @@
 
 #include <pbl/board/partitions.h>
 #include <pbl/drivers/flash.h>
-#include <pbl/system/status_codes.h>
+#include <pbl/util/math.h>
 
 #include <clar_asserts.h>
 #include <sys/stat.h>
@@ -67,19 +67,6 @@ void fake_flash_assert_untouched_outside(uint32_t begin, uint32_t end) {
     }
     cl_assert(s_state.storage[addr - s_state.offset] == 0xff);
   }
-}
-
-int32_t fake_spi_flash_find_next_write(int32_t offset) {
-  if (offset < s_state.offset || offset >= s_state.offset + s_state.length) {
-    return E_RANGE;
-  }
-  do {
-    if (s_state.storage[offset] != 0xff) {
-      return offset;
-    }
-    offset++;
-  } while (offset < s_state.offset + s_state.length);
-  return E_DOES_NOT_EXIST;
 }
 
 void fake_spi_flash_populate_from_file(char *path, uint32_t offset) {
@@ -151,7 +138,7 @@ static void prv_erase_block(uint32_t addr, uint32_t size) {
 
 int pbl_flash_erase(const struct pbl_flash *flash, uint32_t addr, size_t len) {
   cl_assert((addr % SUBSECTOR_SIZE_BYTES) == 0);
-  len = ((len + SUBSECTOR_SIZE_BYTES - 1) / SUBSECTOR_SIZE_BYTES) * SUBSECTOR_SIZE_BYTES;
+  len = PBL_DIV_ROUND_UP(len, SUBSECTOR_SIZE_BYTES) * SUBSECTOR_SIZE_BYTES;
 
   while (len > 0) {
     uint32_t unit = SUBSECTOR_SIZE_BYTES;

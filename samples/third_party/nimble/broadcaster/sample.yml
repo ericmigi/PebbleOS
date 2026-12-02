@@ -1,0 +1,11 @@
+description: Non-connectable advertising, with manufacturer data updated every second
+expect:
+  - 'broadcaster: address ([0-9a-f]{2}:){5}[0-9a-f]{2} \((public|random)\)'
+  - 'broadcaster: advertising'
+  - 'broadcaster: counter 5'
+  - 'Sample done'
+integration:
+  - qemu_emery
+  - asterix
+  - obelix@pvt
+  - sf32lb57_dpi_hdk

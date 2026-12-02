@@ -8,19 +8,19 @@
   outputs =
     { self, nixpkgs }:
     let
-      sdkVersion = "0.1.12";
+      sdkVersion = "0.1.18";
       sdkBundles = {
         aarch64-darwin = {
           osArch = "darwin-aarch64";
-          sha256 = "cac377430b2e5b9eef4db1c356f64dd7288a2070ec12ce208161b7feea1807e2";
+          sha256 = "4318f8a81ed7720d3884104ea7c920bc15d52c34fca9140da5b6ceeb9a7d40d1";
         };
         aarch64-linux = {
           osArch = "linux-aarch64";
-          sha256 = "e3f49bed33492b3db4cd431769a25cbf3e83c68c66cff5aedb0ffff0bc4e4b8f";
+          sha256 = "92c9a6bb9524a69f88a812359fc294c7a13c68eec3d7ec628ef6a9384b377b78";
         };
         x86_64-linux = {
           osArch = "linux-x86_64";
-          sha256 = "6e5e2f1bf9bec86f49868cd4eb8a900dc3fa230ac41388b8acbe06785bdb4501";
+          sha256 = "3505ac221543ae372c7b8c8277deda82f1bc458cd39d537bff14ae3e9d87fd12";
         };
       };
       forSupportedSystems = nixpkgs.lib.genAttrs (builtins.attrNames sdkBundles);
@@ -51,9 +51,8 @@
               pkgs.autoPatchelfHook
             ];
             buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux (with pkgs; [
-              # arm-none-eabi host binaries (matches nixpkgs gcc-arm-embedded)
+              # toolchain host binaries
               ncurses6
-              ncurses5 # aarch64-linux toolchain gdb links ABI-5 ncurses/tinfo
               libxcrypt-legacy
               xz
               zstd
@@ -77,12 +76,9 @@
             installPhase = ''
               runHook preInstall
               bash install.sh --prefix "$out" --defaults --force
-              # gdb-py variants need a Python 3.8 not packaged in nixpkgs.
-              rm -f "$out"/arm-none-eabi/bin/arm-none-eabi-gdb-py \
-                    "$out"/arm-none-eabi/bin/arm-none-eabi-gdb-add-index-py
               # Surface every SDK binary under $out/bin so PATH inclusion picks them up.
               mkdir -p "$out/bin"
-              for d in arm-none-eabi/bin qemu/bin sftool; do
+              for d in arm-pebbleos-eabi/bin riscv64-pebbleos-elf/bin qemu/bin sftool; do
                 [ -d "$out/$d" ] || continue
                 for f in "$out/$d"/*; do
                   [ -f "$f" ] && [ -x "$f" ] && ln -sf "$f" "$out/bin/$(basename "$f")"
@@ -112,6 +108,9 @@
               meson
               ninja
               pkg-config
+              # Applications in Rust; rustup installs rust-toolchain.toml.
+              rust-bindgen
+              rustup
               uv
               # Host compiler for Moddable and tests; x86 Linux tests need multilib.
               (if stdenv.isLinux && stdenv.hostPlatform.isx86_64 then clang_multi else clang)

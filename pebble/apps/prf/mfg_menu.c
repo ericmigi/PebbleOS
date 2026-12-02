@@ -5,7 +5,6 @@
 #include <string.h>
 
 #include <pbl/kernel/reboot.h>
-#include <pbl/services/bluetooth/pairability.h>
 #include <pbl/util/size.h>
 
 #include <applib/app.h>
@@ -20,9 +19,9 @@
 #include <apps/prf/mfg_test_menu.h>
 #include <apps/prf/mfg_utilities.h>
 #include <kernel/event_loop.h>
-#include <kernel/util/standby.h>
 #include <mfg/mfg_info.h>
 #include <mfg/mfg_serials.h>
+#include <pebble/services/bluetooth/pairability.h>
 #include <process_management/app_manager.h>
 #include <process_state/app_state/app_state.h>
 #include <system/bootbits.h>
@@ -76,7 +75,7 @@ static void prv_select_utilities(int index, void *context) {
 }
 
 static void prv_select_shutdown(int index, void *context) {
-  enter_standby(RebootReasonCode_ShutdownMenuItem);
+  (void)pbl_power_cut();
 }
 
 #ifdef CONFIG_MFG
@@ -118,8 +117,8 @@ static void prv_select_load_prf(int index, void *context) {
 static void prv_update_device_info_subtitle(MfgMenuAppData *data, uint8_t charge_percent) {
   char serial[MFG_SERIAL_NUMBER_SIZE + 1];
   mfg_info_get_serialnumber(serial, sizeof(serial));
-  sniprintf(data->device_info_subtitle, sizeof(data->device_info_subtitle), "%s - %" PRIu8 "%%",
-            serial, charge_percent);
+  snprintf(data->device_info_subtitle, sizeof(data->device_info_subtitle), "%s - %" PRIu8 "%%",
+           serial, charge_percent);
 }
 
 static void prv_battery_state_handler(BatteryChargeState charge) {
@@ -149,7 +148,7 @@ static size_t prv_create_menu_items(SimpleMenuItem **out_menu_items) {
   *out_menu_items = app_malloc(sizeof(s_menu_items));
   memcpy(*out_menu_items, s_menu_items, sizeof(s_menu_items));
 
-  size_t num_items = ARRAY_LENGTH(s_menu_items);
+  size_t num_items = PBL_ARRAY_SIZE(s_menu_items);
 
   return num_items;
 }

@@ -3,15 +3,9 @@
 
 #pragma once
 
-#include <pbl/bluetooth/types.h>
 #include <pbl/drivers/mag.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/activity/activity.h>
-#include <pbl/services/app_glances/app_glance_service.h>
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/time.h>
-#include <pbl/services/wakeup.h>
 #include <pbl/util/time.h>
 
 #include <applib/app_comm.h>
@@ -30,6 +24,11 @@
 #include <applib/ui/window_stack_animation.h>
 #include <kernel/events.h>
 #include <logging/logging_private.h>
+#include <pebble/services/activity/activity.h>
+#include <pebble/services/app_glances/app_glance_service.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/time.h>
+#include <pebble/services/wakeup.h>
 #include <process_management/pebble_process_info.h>
 
 //! @internal
@@ -84,8 +83,8 @@ bool sys_vibe_history_was_vibrating(uint64_t time_search);
 int32_t sys_vibe_get_vibe_strength(void);
 
 // Speaker syscalls
-#include <pbl/services/speaker/note_sequence.h>
-#include <pbl/services/speaker/track.h>
+#include <pebble/services/speaker/note_sequence.h>
+#include <pebble/services/speaker/track.h>
 bool sys_speaker_play_note_seq(const SpeakerNote *notes, uint32_t num_notes, uint8_t priority,
                                uint8_t volume);
 bool sys_speaker_play_tone(uint16_t freq_hz, uint16_t duration_ms, uint8_t waveform,
@@ -148,6 +147,9 @@ size_t sys_strftime(char *s, size_t maxsize, const char *format, const struct pb
                     char *locale);
 
 BatteryChargeState sys_battery_get_charge_state(void);
+uint16_t sys_notification_service_get_count(void);
+
+int sys_pressure_read(uint32_t *pa);
 
 bool sys_activity_get_metric(ActivityMetric metric, uint32_t history_len, int32_t *history);
 bool sys_activity_get_minute_history(HealthMinuteData *minute_data, uint32_t *num_records,
@@ -160,7 +162,8 @@ bool sys_activity_prefs_heart_rate_is_enabled(void);
 // Expose whether Activity is initialized to user/applib code.
 bool sys_activity_is_initialized(void);
 
-void sys_app_comm_set_responsiveness(SniffInterval interval);
+//! Whether the current process may read health data.
+bool sys_activity_health_allowed(void);
 
 bool sys_light_is_on(void);
 void sys_light_enable_interaction(void);
@@ -250,6 +253,9 @@ void sys_process_get_wakeup_info(WakeupInfo *info);
 
 //! Get the meta-data for the current process
 const PebbleProcessMd *sys_process_manager_get_current_process_md(void);
+
+//! Get the SDK type for the current process
+ProcessAppSDKType sys_process_manager_get_current_process_sdk_type(void);
 
 //! Copy UUID for the current process.
 //! @return True if the UUID was successfully copied.

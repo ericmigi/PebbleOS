@@ -11,6 +11,7 @@
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/init.h>
 #include <pbl/kernel/mmio.h>
+#include <pbl/kernel/time.h>
 #include <pbl/util/bits.h>
 
 #include <devicetree/regs.h>
@@ -38,8 +39,6 @@
 
 #define PIN_FUNC_MSK \
   (PBL_PINCTRL_SF32LB52_FSEL_MSK | PBL_PINCTRL_SF32LB52_PULL_UP | PBL_PINCTRL_SF32LB52_INPUT)
-
-uint32_t SystemCoreClock = SYSCLK_HZ;
 
 static uint32_t prv_hclk_hz(void) {
   uint32_t csr = pbl_readl(HPSYS_RCC(CSR));
@@ -101,7 +100,7 @@ static void prv_wdt_takeover(void) {
 
 void pbl_soc_early_init(void) {
   // Busy waits count cycles, and the bootloader may have left any clock running
-  SystemCoreClock = prv_hclk_hz();
+  pbl_cycles_per_sec_set(prv_hclk_hz());
 
   soc_sf32lb52_boot_flash_delays();
 
@@ -115,14 +114,14 @@ void pbl_soc_early_init(void) {
     pbl_modifyl(HPSYS_RCC_CSR_SEL_SYS_MASK,
                 PBL_FIELD_PREP(HPSYS_RCC_CSR_SEL_SYS_MASK, HPSYS_RCC_CSR_SEL_SYS_HXT48),
                 HPSYS_RCC(CSR));
-    SystemCoreClock = prv_hclk_hz();
+    pbl_cycles_per_sec_set(prv_hclk_hz());
   }
 
   pbl_modifyl(0U, HPSYS_RCC_CSR_SEL_PERI, HPSYS_RCC(CSR));
 
   // Halt LCPU first to avoid LCPU in running state
-  soc_sf32lb52_lpsys_wake();
-  soc_sf32lb52_lpsys_halt(true);
+  soc_sf32lb_lpsys_wake();
+  soc_sf32lb_lpsys_halt(true);
 
   soc_sf32lb52_syscfg_init();
 
@@ -132,17 +131,19 @@ void pbl_soc_early_init(void) {
   prv_wdt_takeover();
 #endif
 
-  soc_sf32lb52_lpsys_release();
+  // Until a program runs on the LCPU, if any
+  soc_sf32lb_lpsys_sleep();
+  soc_sf32lb_lpsys_release();
 
   soc_sf32lb52_pmu_init();
 
   pbl_modifyl(HPSYS_CFG_SCR_FKEY_MODE, 0U, PBL_DT_REG_HPSYS_CFG + SF32LB52_HPSYS_CFG_SCR_OFFSET);
 
+  // Waking up from hibernate leaves it requested
+  pbl_modifyl(PMUC_CR_HIBER_EN, 0U, PMUC(CR));
+
   // Long power key presses always take the PMIC cold reboot
   pbl_writel(PWRKEY_RESET_CNT, PMUC(PWRKEY_CNT));
-
-  // Disable 1V8 LDO (feeds PSRAM, we use VDD_SiP to power it)
-  pbl_modifyl(PMUC_PERI_LDO_EN_LDO18, PMUC_PERI_LDO_LDO18_PD, PMUC(PERI_LDO));
 
   pbl_modifyl(0U,
               HPSYS_AON_WER_LP2HP_REQ | HPSYS_AON_WER_LP2HP_IRQ | HPSYS_AON_WER_LPTIM1 |

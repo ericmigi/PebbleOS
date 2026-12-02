@@ -8,7 +8,6 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/sem.h>
 #include <pbl/profiler/profiler.h>
-#include <pbl/services/compositor/compositor_transitions.h>
 
 #include <applib/touch_service.h>
 #include <applib/touch_service_private.h>
@@ -24,6 +23,7 @@
 #include <applib/ui/window_stack_private.h>
 #include <kernel/event_loop.h>
 #include <kernel/events.h>
+#include <pebble/services/compositor/compositor_transitions.h>
 #include <process_state/app_state/app_state.h>
 #include <shell/normal/app_idle_timeout.h>
 #include <shell/normal/watchface.h>
@@ -33,11 +33,11 @@
 #endif
 
 #ifdef CONFIG_SERVICE_MIC_STREAM
-#include <pbl/services/mic_stream.h>
+#include <pebble/services/mic_stream.h>
 #endif
 
 #ifdef CONFIG_SERVICE_MIC_CAPTURE
-#include <pbl/services/mic_capture.h>
+#include <pebble/services/mic_capture.h>
 #endif
 
 PBL_PROFILER_NODE_DEFINE(render_modal);
@@ -294,7 +294,8 @@ Window *modal_manager_get_top_window(void) {
 static void prv_pop_stacks_in_range(ModalPriority low, ModalPriority high) {
   // Discreet modals are transparent and unfocusable, they are not meant to be popped when
   // requesting opaque focusable modals to pop.
-  for (ModalPriority priority = MAX(low, ModalPriorityDiscreet + 1); priority <= high; priority++) {
+  for (ModalPriority priority = PBL_MAX(low, ModalPriorityDiscreet + 1); priority <= high;
+       priority++) {
     ModalContext *m_context = &s_modal_window_stacks[priority];
     window_stack_pop_all(&m_context->window_stack, true /* animated */);
   }

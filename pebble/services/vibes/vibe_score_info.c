@@ -3,9 +3,9 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/fatal.h>
-#include <pbl/services/vibes/vibe_score_info.h>
 #include <pbl/util/size.h>
 
+#include <pebble/services/vibes/vibe_score_info.h>
 #include <resource/resource_ids.auto.h>
 
 typedef enum AlertType {
@@ -16,7 +16,7 @@ typedef enum AlertType {
   AlertType_Hourly = 1 << 4,
   AlertType_OnDisconnect = 1 << 5,
   AlertType_All = AlertType_Notifications | AlertType_Calls | AlertType_Alarms | AlertType_Hourly |
-                  AlertType_OnDisconnect,
+      AlertType_OnDisconnect,
 } AlertType;
 
 typedef struct {
@@ -34,7 +34,7 @@ static const VibeScoreInfo S_VIBE_MAP[] = {
 };
 #undef VIBE_DEF
 
-#define VIBE_MAP_SIZE ARRAY_LENGTH(S_VIBE_MAP)
+#define VIBE_MAP_SIZE PBL_ARRAY_SIZE(S_VIBE_MAP)
 
 static const VibeScoreInfo *prv_vibe_score_find_info(VibeScoreId id) {
   for (unsigned int x = 0; x < VIBE_MAP_SIZE; x++) {

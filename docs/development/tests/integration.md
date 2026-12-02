@@ -63,7 +63,7 @@ the build first (with `pbl run --resources`, or `--flash-command`):
 
 ```shell
 pbl -b build-obelix itest --device-serial /dev/tty.usbserial-1 \
-    --ppk2 auto --flash-before
+    --ppk2 auto --voltage 3800 --flash-before
 ```
 
 The device type follows the board (`qemu` for emulated boards, `hardware`
@@ -89,7 +89,7 @@ what plays the phone. The same tests run on any of:
 
 | Watch | Phone | How |
 |---|---|---|
-| Emulator or native | Bumble, software controllers | a `CONFIG_BT_HCI_UART` build, by default |
+| Emulator or native | Bumble, software controllers | a `CONFIG_NIMBLE_HCI_UART` build, by default |
 | Emulator or native | Bumble, on a dongle | `--bt-hci lab`: the lab's first dongle for the watch, its second for the phone |
 | Watch, serial console | Bumble, on a dongle | the lab's watch, and its first dongle for the phone |
 | Watch, serial console | CoreApp | `--phone coreapp` (not supported yet) |
@@ -98,7 +98,10 @@ The setup comes from the {doc}`lab file <../../pbl/lab>`, which describes
 the hardware wired to this host and the rest of `pbl` uses too: the watch
 running the build's board (`--watch` picks another), its supply, and a dongle for the phone. Options on the
 command line override it. A session on a watch holds the locks on all of
-those ports while it runs.
+those ports while it runs, its supply's only when no `pbl power` session
+holds it (see [](#current-measurement)). Tests that use neither the supply
+nor a phone, such as the USB tests, hold only the device's serial port and
+debug probe, `--flash-before` included.
 
 ```shell
 pbl -b build-getafix itest --lab ~/pebble-lab.yaml --flash-before
@@ -124,7 +127,6 @@ may be repeated:
 | `serial:TTY[@BAUD]`         | yes    | yes      | yes (in frames) |
 | `ble:WATCH[@CONTROLLER]`    | no     | no       | yes             |
 | `devconn:HOST[:PORT]`       | no     | app only | yes             |
-| `qemu:HOST:PORT`            | no     | no       | yes             |
 
 For example, a watch over Bluetooth through the phone app's developer
 connection, with logs and the prompt over serial:
@@ -167,27 +169,33 @@ opens the link with and declines the watch's requests to change them:
 those updates stall the watch's sending for seconds, and some fail and
 drop the link.
 
-An emulator or a native build with `CONFIG_BT_HCI_UART` needs a controller
+An emulator or a native build with `CONFIG_NIMBLE_HCI_UART` needs a controller
 of its own (QEMU's fourth serial port, the native program's `-b`).
 By default it gets Bumble's software controllers (`virtual`), two linked
 in memory, one for the watch and one for the harness: they cover the host
 stacks and the protocols above them, not a radio, and are what CI uses: it
 runs the normal tests on a normal build and the PRF tests on a PRF build,
-both with `CONFIG_BT_HCI_UART`, so that tests needing a phone run too.
+both with `CONFIG_NIMBLE_HCI_UART`, so that tests needing a phone run too.
 With real ones it takes two dongles, one for the watch and one for the
 harness: the lab's (`--bt-hci lab`), or given on the command line:
 
 ```shell
-pbl configure --board qemu_emery -DCONFIG_BT_HCI_UART=y
+pbl configure --board qemu_emery -DCONFIG_NIMBLE_HCI_UART=y
 pbl itest --bt-hci /dev/cu.usbmodem1101 --ble-controller /dev/cu.usbmodem1201
 ```
+
+The watch's software controller has a fixed public address, so the watch
+keeps its identity across resets. A dongle may have none, and the watch then
+takes a random address on every boot: `--bt-addr ADDRESS` gives it a random
+static one (its two top bits set) for the whole run, e.g.
+`--bt-addr C0:00:00:00:00:01`.
 
 Tests that need a phone take the `phones` fixture: `phones()` makes the
 setup's phone, and `connect()` pairs and opens the Pebble protocol session
 (`phone.pebble`), confirming the pairing on the watch. `pair()` connects
 too, but leaves the pairing to the test: `number()` is the code the phone
 shows, `answer()` the phone's answer and `result()` whether it paired,
-while `harness.helpers.pairing` reads the watch's prompt (`bt pairing`)
+while `harness.helpers.pairing` reads the watch's prompt (`pebble bt pairing`)
 and answers it. A Bumble phone can also be another phone to the watch,
 `phones(address=...)`, with a bond of its own, and host the PPoGATT
 service itself, `phones(ppogatt="forward")`, instead of using the one the
@@ -279,13 +287,20 @@ for tests that do not depend on the board, or that take too long for every
 pull request.
 
 The lab's watches run the suite nightly, normal and recovery firmware. A
-maintainer can run it on a pull request by adding the `ci:hw-itest` label;
-each time the label is added, the pull request runs once more. The run
+maintainer can also run it on a branch, tag or commit of the repository with
+`gh workflow run hw-itest.yml -f ref=<ref>`, or on a pull request by adding
+the `ci:hw-itest` label. Always dispatch from `main` (the default): the lab
+runners only accept the workflow from `main`. Each time the
+label is added, the pull request runs once more. The run
 executes the pull request's own code on the lab machine, so review all of
 it first, including tooling and Python requirements. On someone else's
 pull request, approve the head commit before adding the label: a label
 from anyone other than the author is refused unless they approved the
 commit that would run.
+
+Each run first switches the watch's supply off with `pbl power off`, ending
+any `pbl power` session left on the watch, so that the tests power it
+themselves.
 
 The markers are in `harness/plugin.py`; they are strict, so a new one must
 be added there.
@@ -293,7 +308,7 @@ be added there.
 ## Writing a test
 
 Tests are grouped by area in subdirectories of `tests/integration`
-(`system`, `ui`, `notifications`, `voice`, `power`). A test asks for the fixtures it
+(`system`, `ui`, `notifications`, `voice`, `power`, `usb`). A test asks for the fixtures it
 needs:
 
 ```python
@@ -329,7 +344,7 @@ The fixtures:
 
 `harness.helpers.notifications` inserts notifications as the phone app
 would, and `harness.helpers.voice.VoicePhone` answers dictation sessions
-(`voice start` on the shell) as the phone app would, recording the audio
+(`pebble voice start` on the shell) as the phone app would, recording the audio
 frames it receives.
 
 The launched device is shared by the whole session by default; for a fresh
@@ -366,18 +381,26 @@ pixels.
 Power tests use a Nordic Power Profiler Kit II as a source meter: it
 replaces the battery and supplies VBAT, so the harness can also power the
 watch on and off. Connect the PPK2's VOUT and GND to the battery terminals,
-and pass its port and the voltage to supply. A PPK2 shows up as two serial
-ports of which only one answers; `auto` finds it:
+and give it as the device's supply in the lab, or pass its port with
+`--ppk2`. A PPK2 shows up as two serial ports of which only one answers;
+`auto` finds it:
 
 ```shell
 pbl -b build-obelix itest --device-serial /dev/tty.usbserial-1 \
-    --ppk2 auto --ppk2-voltage 3800 power
+    --ppk2 auto --voltage 3800 power
 ```
+
+The supply supplies `--voltage`, else the device's `voltage` in the lab;
+with neither, the session fails rather than pick one. When a `pbl power`
+session (see {doc}`/pbl/power`) already holds the supply, the harness
+drives it through that session rather than waiting for it, provided it
+supplies that voltage; at another voltage the session fails before it
+starts, and the supply is left as it is.
 
 With a PPK2 the harness powers the watch on before the session, and
 `dut.reset()` power-cycles it. `power.measure_idle(name)` measures the watch
 as if it were unplugged: the console stops listening
-(`sys rx_disable`), which lets the firmware sleep as a release build
+(`console rx_disable`), which lets the firmware sleep as a release build
 would, and the harness drops its connections for the duration. The watch
 is left to settle, then measured for 60 s, then the harness reconnects:
 
@@ -401,7 +424,8 @@ figure.
 
 The power tests measure TicToc idling in airplane mode. They wipe the watch
 first (`dut.wipe()`), so run them on a test watch. Each passes within 10% of
-the board's nominal figure in `power/test_idle.py`, measured at 3.8 V, and
+the board's nominal figure in `power/test_idle.py`, measured at 3.8 V (15% on
+asterix, whose units differ more), and
 one out of range is rerun once; update the nominals when a change moves them
 on purpose. Boards without nominals record their figures with a warning.
 Advertising current is not measured: scans from phones and computers nearby
@@ -429,7 +453,7 @@ Installing the firmware takes a normal build of the same board, bundled:
 ```shell
 pbl -b build-main configure --board qemu_emery
 pbl -b build-main build bundle
-pbl -b build-prf configure --board qemu_emery --variant prf -DCONFIG_BT_HCI_UART=y
+pbl -b build-prf configure --board qemu_emery --variant prf -DCONFIG_NIMBLE_HCI_UART=y
 pbl -b build-prf build qemu_image_micro qemu_image_spi
 pbl -b build-prf itest --no-build --bt-hci virtual --main-build "$PWD/build-main"
 ```
@@ -437,12 +461,40 @@ pbl -b build-prf itest --no-build --bt-hci virtual --main-build "$PWD/build-main
 The emulator has no bootloader, so it only checks the transfer. A watch
 installs it, boots it, and goes back to PRF when the phone asks; it has to
 be running PRF to start with, as set up for a release check (the
-bootloader and PRF alone on the flash). The idle shutdown tests take about
-12 minutes each, so CI does not run them.
+bootloader and PRF alone on the flash). `--flash-before` sets that up: on a
+watch whose bootloader boots firmware slots, it erases their headers, so
+PRF runs as the fallback; on asterix, `pbl run --provision` writes PRF to
+its partition and erases the firmware, so the bootloader copies PRF in. The idle shutdown
+tests take about 12 minutes each, so CI does not run them.
 
 Left for a person: the Back+Up+Select hold that reboots into PRF,
 charging a watch, the MFG menu's tests (checked in the factory), and the
 phone apps themselves.
+
+## USB
+
+The tests in `usb/` check the USB device stack and the board's controller
+through the USB test function (see {doc}`/subsystems/usb`), from the host's
+own USB stack with [pyusb](https://pyusb.github.io/pyusb/) and libusb. They run on a build of the `samples/subsys/usb/test`
+sample, not the firmware, on the lab's board for it, its USB device port
+connected to the host; builds without `CONFIG_USB_TEST` deselect them:
+
+```shell
+pbl -b build-usb configure --board sf32lb57_dpi_hdk samples/subsys/usb/test
+pbl -b build-usb build
+pbl -b build-usb itest --flash-before usb
+```
+
+They cover the descriptors, control transfers of every length around the
+packet size of endpoint 0, short ones and zero-length data stages, requests
+that stall and the next one after them, bulk loopback around packet
+boundaries and zero-length packets, the source's and the sink's patterns
+and throughput (recorded as `source_kbps` and `sink_kbps`), the interrupt
+endpoint, halting and clearing bulk endpoints without losing data, setting
+the configuration to 0 and back, and bus resets. The `usb_target` fixture
+finds the device on the bus by the build's vendor and product IDs, and
+`usb_function` gives each test the function configured, its counters
+cleared (`harness.helpers.usb`).
 
 ## Extending the harness
 

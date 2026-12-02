@@ -9,13 +9,13 @@
 #include "ui.h"
 
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/clock.h>
 #include <pbl/util/size.h>
 #include <pbl/util/units.h>
 
 #include <applib/pbl_std/pbl_std.h>
 #include <applib/platform.h>
 #include <applib/ui/kino/kino_reel.h>
+#include <pebble/services/clock.h>
 #include <resource/resource_ids.auto.h>
 
 // Compile-time display offset calculations
@@ -53,7 +53,7 @@ static void prv_render_progress_bar(GContext *ctx, Layer *base_layer) {
   health_progress_bar_fill(ctx, &data->progress_bar, PROGRESS_BACKGROUND_COLOR, 0,
                            HEALTH_PROGRESS_BAR_MAX_VALUE);
 
-  const int32_t progress_max = MAX(data->current_steps, data->daily_average_steps);
+  const int32_t progress_max = PBL_MAX(data->current_steps, data->daily_average_steps);
   if (!progress_max) {
     health_progress_bar_outline(ctx, &data->progress_bar, PROGRESS_OUTLINE_COLOR);
     return;
@@ -186,7 +186,7 @@ Layer *health_activity_summary_card_create(HealthData *health_data) {
     .health_data = health_data,
     .icon = kino_reel_create_with_resource(RESOURCE_ID_HEALTH_APP_ACTIVITY),
     .progress_bar = {
-      .num_segments = ARRAY_LENGTH(s_activity_summary_progress_segments),
+      .num_segments = PBL_ARRAY_SIZE(s_activity_summary_progress_segments),
       .segments = s_activity_summary_progress_segments,
     },
   };

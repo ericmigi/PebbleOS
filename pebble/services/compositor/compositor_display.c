@@ -10,14 +10,14 @@
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/compositor/compositor.h>
-#include <pbl/services/compositor/compositor_private.h>
 #include <pbl/util/math.h>
 
 #include <applib/graphics/framebuffer.h>
 #include <applib/graphics/gcolor_definitions.h>
 #include <applib/graphics/gtypes.h>
 #include <kernel/events.h>
+#include <pebble/services/compositor/compositor.h>
+#include <pebble/services/compositor/compositor_private.h>
 
 static void (*s_update_complete_handler)(bool success);
 
@@ -143,17 +143,18 @@ void compositor_display_init(void) {
 #else
   const enum pbl_display_format format = PBL_DISPLAY_FORMAT_ARGB2222;
 #endif
+  const struct pbl_display_props *props = pbl_display_get_props(DISPLAY);
 
-  PBL_ASSERTN((DISPLAY->width == PBL_DISPLAY_WIDTH) && (DISPLAY->height == PBL_DISPLAY_HEIGHT) &&
-              (DISPLAY->format == format));
+  PBL_ASSERTN((props->width == PBL_DISPLAY_WIDTH) && (props->height == PBL_DISPLAY_HEIGHT) &&
+              (props->format == format));
 #if PBL_ROUND
-  PBL_ASSERTN(DISPLAY->round_mask != nullptr);
+  PBL_ASSERTN(props->round_mask != nullptr);
 #endif
 
 #ifdef CONFIG_BOARD_DISPLAY_CORNERS
   uint8_t max_width = 0;
   for (uint8_t i = 0; i < BOARD_DISPLAY_NUM_CORNERS; i++) {
-    max_width = MAX(max_width, BOARD_DISPLAY_CORNERS[i]);
+    max_width = PBL_MAX(max_width, BOARD_DISPLAY_CORNERS[i]);
   }
 
   if (max_width > 0) {

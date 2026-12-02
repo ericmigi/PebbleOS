@@ -2,25 +2,24 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/fs/fs.h>
-#include <pbl/services/blob_db/pin_db.h>
-#include <pbl/services/timeline/timeline.h>
 #include <pbl/util/size.h>
 #include <pbl/util/uuid.h>
 
 #include <apps/system/timeline/model.h>
 #include <clar.h>
+#include <pebble/services/blob_db/pin_db.h>
+#include <pebble/services/timeline/timeline.h>
 
 // Fixture
 ////////////////////////////////////////////////////////////////
 
 // Fakes
 ////////////////////////////////////////////////////////////////
-#include <pbl/services/time.h>
-
 #include <fake_pbl_malloc.h>
 #include <fake_pfs.h>
 #include <fake_rtc.h>
 #include <fake_spi_flash.h>
+#include <pebble/services/time.h>
 
 static TimezoneInfo tz = {
   .tm_gmtoff = -8 * 60 * 60, // PST
@@ -37,8 +36,8 @@ bool ancs_notifications_is_bulk_action_mode_enabled(void) {
   return false;
 }
 
-status_t reminder_db_delete_with_parent(const TimelineItemId *id) {
-  return S_SUCCESS;
+int reminder_db_delete_with_parent(const TimelineItemId *id) {
+  return 0;
 }
 
 void timeline_action_endpoint_invoke_action(const Uuid *id, uint8_t action_id,
@@ -253,7 +252,7 @@ void test_timeline_model__initialize(void) {
   pin_db_init();
   time_util_update_timezone(&tz, 0, 0);
   fake_pbl_malloc_clear_tracking();
-  for (unsigned int i = 0; i < ARRAY_LENGTH(s_items); ++i) {
+  for (unsigned int i = 0; i < PBL_ARRAY_SIZE(s_items); ++i) {
     cl_assert_equal_i(pin_db_insert_item(&s_items[i]), 0);
   }
   cl_assert_equal_i(fake_pbl_malloc_num_net_allocs(), 0);
@@ -467,7 +466,7 @@ void test_timeline_model__graceful_delete_all(void) {
   // Note: 1421178000 = Tue Jan 13 11:40:00 PST 2015
   timeline_model_init(first_time, &model);
 
-  for (int i = 0; i < ARRAY_LENGTH(s_items); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(s_items); i++) {
     timeline_model_remove(&s_items[i].header.id);
   }
   cl_assert_equal_i(timeline_model_get_num_items(), 0);
@@ -484,7 +483,7 @@ void test_timeline_model__is_empty(void) {
 
   cl_assert(!timeline_model_is_empty());
 
-  for (int i = 0; i < ARRAY_LENGTH(s_items); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(s_items); i++) {
     timeline_model_remove(&s_items[i].header.id);
   }
 
@@ -496,7 +495,7 @@ void test_timeline_model__is_empty_immediate(void) {
   model.direction = TimelineIterDirectionFuture;
   time_t first_time = 1421178000;
   // Note: 1421178000 = Tue Jan 13 11:40:00 PST 2015
-  for (int i = 0; i < ARRAY_LENGTH(s_items); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(s_items); i++) {
     pin_db_delete((uint8_t *)&s_items[i].header.id, sizeof(TimelineItemId));
   }
 

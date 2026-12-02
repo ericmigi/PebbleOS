@@ -3,15 +3,15 @@
 
 #include <stdint.h>
 
+#include <pbl/kernel/reboot.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/battery/battery_monitor.h>
-#include <pbl/services/firmware_update.h>
 #include <pbl/util/ratio.h>
 #include <pbl/util/testing.h>
 
 #include <kernel/low_power.h>
-#include <kernel/util/standby.h>
+#include <pebble/services/battery/battery_monitor.h>
+#include <pebble/services/firmware_update.h>
 
 PBL_LOG_MODULE_DEFINE(service_battery, CONFIG_SERVICE_BATTERY_LOG_LEVEL);
 
@@ -126,7 +126,7 @@ static void sys_work_handle_battery_critical(void *data) {
   if (low_power_is_active()) {
     low_power_standby();
   } else {
-    enter_standby(RebootReasonCode_LowBattery);
+    pbl_power_off();
   }
 }
 
@@ -243,5 +243,5 @@ struct pbl_delayed_work *battery_monitor_get_standby_timer(void) {
 #include <pbl/shell/shell.h>
 
 PBL_SHELL_SUBCMD_SET_CREATE(sub_battery);
-PBL_SHELL_CMD_REGISTER(battery, sub_battery, "Battery", nullptr);
+PBL_SHELL_SUBCMD_ADD(sub_pebble, battery, sub_battery, "Battery", nullptr, 0, 0);
 #endif

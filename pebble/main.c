@@ -6,11 +6,10 @@
 #include <pbl/analytics/analytics.h>
 #include <pbl/bluetooth/init.h>
 #include <pbl/board/partitions.h>
-#include <pbl/drivers/battery.h>
 #include <pbl/drivers/flash.h>
 #include <pbl/drivers/hrm.h>
+#include <pbl/drivers/reset_cause.h>
 #include <pbl/drivers/vibe.h>
-#include <pbl/drivers/watchdog.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/mpu.h>
 #include <pbl/kernel/thread.h>
@@ -18,11 +17,6 @@
 #include <pbl/logging/backend.h>
 #include <pbl/logging/backend_flash.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/boot_splash.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/compositor/compositor.h>
-#include <pbl/services/prf_update.h>
-#include <pbl/services/services.h>
 #include <pbl/task_wdt/task_wdt.h>
 
 #include <debug/debug.h>
@@ -34,33 +28,43 @@
 #include <kernel/ui/kernel_ui.h>
 #include <kernel/util/task_init.h>
 #include <mfg/mfg_info.h>
+#include <nimble/nimble_port_pebble.h>
+#include <pebble/services/boot_splash.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/compositor/compositor.h>
+#include <pebble/services/prf_update.h>
+#include <pebble/services/services.h>
 #include <process_management/app_throttle.h>
 #include <process_management/process_regions.h>
 #include <resource/resource.h>
 #include <resource/system_resource.h>
 #include <system/bootbits.h>
 #include <system/firmware_storage.h>
+#include <system/task_wdt.h>
 #include <system/version.h>
 #ifdef CONFIG_QEMU_SERIAL
-#include <comm/qemu/serial.h>
+#include <debug/qemu/serial.h>
+#endif
+
+#if defined(CONFIG_MFG)
+#define MODE ", manufacturing mode"
+#elifdef CONFIG_RECOVERY_FW
+#define MODE ", recovery mode"
+#else
+#define MODE ""
 #endif
 
 static void print_splash_screen(void) {
-#if defined(CONFIG_MFG)
-  PBL_LOG_ALWAYS("Manufacturing mode");
-#elifdef CONFIG_RECOVERY_FW
-  PBL_LOG_ALWAYS("Recovery mode");
-#endif
+  const char *slot = "";
+
   if (TINTIN_METADATA.is_dual_slot && !TINTIN_METADATA.is_recovery_firmware) {
-    PBL_LOG_ALWAYS("Slot %d", TINTIN_METADATA.is_slot_0 ? 0 : 1);
+    slot = TINTIN_METADATA.is_slot_0 ? ", slot 0" : ", slot 1";
   }
-  PBL_LOG_ALWAYS("(c) 2013-2026 The PebbleOS contributors");
-  PBL_LOG_ALWAYS(" ");
+
+  PBL_LOG_ALWAYS("PebbleOS %s" MODE "%s", TINTIN_METADATA.version_tag, slot);
 }
 
 static void init_drivers(void) {
-  battery_init();
-
   (void)pbl_flash_partition_protect(PART_SAFE_FIRMWARE);
 
   uint8_t vibe_cali = mfg_info_get_vibe_cali();
@@ -84,22 +88,8 @@ static void uptime_callback(struct pbl_work *work) {
 static PBL_DELAYED_WORK_DEFINE(s_uptime_timer, uptime_callback);
 #endif
 
-#ifdef CONFIG_SOC_SF32LB52
-// The linker script places the image from Kconfig, which can't see the partitions
-#ifdef CONFIG_FIRMWARE_AREA_RECOVERY
-static_assert(CONFIG_FLASH_OFFSET == PART_SAFE_FIRMWARE_OFFSET);
-static_assert(CONFIG_FW_FLASH_SIZE == PART_SAFE_FIRMWARE_SIZE);
-#elif CONFIG_FIRMWARE_SLOT == 1
-static_assert(CONFIG_FLASH_OFFSET == PART_FIRMWARE_SLOT_1_OFFSET);
-static_assert(CONFIG_FW_FLASH_SIZE == PART_FIRMWARE_SLOT_1_SIZE);
-#else
-static_assert(CONFIG_FLASH_OFFSET == PART_FIRMWARE_SLOT_0_OFFSET);
-static_assert(CONFIG_FW_FLASH_SIZE == PART_FIRMWARE_SLOT_0_SIZE);
-#endif
-#endif
-
 static void prv_resource_banks_region_add(void) {
-#ifdef CONFIG_MMAP_RESOURCES
+#if defined(CONFIG_MMAP_RESOURCES) && defined(CONFIG_MPU)
   static_assert(PART_SYSTEM_RESOURCES_BANK_0_OFFSET + PART_SYSTEM_RESOURCES_BANK_0_SIZE ==
                     PART_SYSTEM_RESOURCES_BANK_1_OFFSET,
                 "resource banks must be contiguous");
@@ -143,8 +133,15 @@ int main(void) {
   boot_bit_clear(BOOT_BIT_RECOVERY_START_IN_PROGRESS);
 #endif
 
-  static McuRebootReason s_mcu_reboot_reason;
-  s_mcu_reboot_reason = watchdog_clear_reset_flag();
+  static pbl_reset_cause_t s_reset_causes;
+#ifdef CONFIG_RESET_CAUSE
+  if (pbl_reset_cause_get(RESET_CAUSE, &s_reset_causes) == 0) {
+    (void)pbl_reset_cause_clear(RESET_CAUSE);
+  }
+#endif
+#ifdef CONFIG_WATCHDOG_CALLBACK
+  task_wdt_watch_hw_expiry();
+#endif
 
   task_init();
 
@@ -162,10 +159,6 @@ int main(void) {
   // Suspend the task watchdog while the rest of the system comes up.
   pbl_task_wdt_suspend(30 * 1000);
 
-#ifdef CONFIG_ANALYTICS
-  pbl_analytics_init();
-#endif
-
   init_drivers();
 
   clock_init();
@@ -178,7 +171,7 @@ int main(void) {
   pbl_log_flash_init();
 #endif
 
-  debug_init(s_mcu_reboot_reason);
+  debug_init(s_reset_causes);
 
   services_early_init();
 
@@ -213,8 +206,20 @@ int main(void) {
   qemu_serial_init();
 #endif
   pbl_bt_init();
+  pebble_task_register(PebbleTask_BTHost, nimble_port_pebble_host_thread());
+#if NIMBLE_CFG_CONTROLLER
+  pebble_task_register(PebbleTask_BTController, nimble_port_pebble_ll_thread());
+#endif
+#if defined(CONFIG_NIMBLE_HCI_SF32LB) || defined(CONFIG_NIMBLE_HCI_UART)
+  pebble_task_register(PebbleTask_BTHCI, nimble_port_pebble_hci_thread());
+#endif
 
   services_init();
+
+#ifdef CONFIG_ANALYTICS
+  // After the services its storages use
+  pbl_analytics_init();
+#endif
 
   clear_reset_loop_detection_bits();
 

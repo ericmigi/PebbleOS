@@ -259,7 +259,7 @@ static LauncherAppGlance *prv_load_glance_for_node(const AppMenuNode *node,
   LauncherAppGlance *glance = nullptr;
 
   // Check if the UUID matches a known system glance
-  for (unsigned int i = 0; i < ARRAY_LENGTH(s_system_glance_factories); i++) {
+  for (unsigned int i = 0; i < PBL_ARRAY_SIZE(s_system_glance_factories); i++) {
     const SystemAppGlanceFactory *factory = &s_system_glance_factories[i];
     if (uuid_equal(&factory->uuid, &node->uuid)) {
       glance = factory->constructor(node);
@@ -289,7 +289,7 @@ static LauncherAppGlanceCacheEntry *prv_find_glance_entry_in_cache(
 
 static LauncherAppGlance *prv_find_glance_in_cache(LauncherAppGlanceService *service, Uuid *uuid) {
   const LauncherAppGlanceCacheEntry *entry = prv_find_glance_entry_in_cache(service, uuid);
-  return NULL_SAFE_FIELD_ACCESS(entry, glance, nullptr);
+  return PBL_NULL_SAFE_FIELD_ACCESS(entry, glance, nullptr);
 }
 
 //! Request a glance for an icon ID from an "MRU linked list" (list sorted by accesses so that

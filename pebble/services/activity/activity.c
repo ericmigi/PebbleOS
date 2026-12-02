@@ -2,7 +2,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/cron/cron.h>
-#include <pbl/drivers/battery.h>
 #include <pbl/drivers/vibe.h>
 #include <pbl/fs/fs.h>
 #include <pbl/kernel/assert.h>
@@ -13,18 +12,6 @@
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/activity/activity.h>
-#include <pbl/services/activity/activity_algorithm.h>
-#include <pbl/services/activity/activity_calculators.h>
-#include <pbl/services/activity/activity_insights.h>
-#include <pbl/services/activity/activity_private.h>
-#include <pbl/services/alarms/alarm.h>
-#include <pbl/services/blob_db/health_db.h>
-#include <pbl/services/hrm/hrm_manager_private.h>
-#include <pbl/services/protobuf_log/protobuf_log.h>
-#include <pbl/services/protobuf_log/protobuf_log_hr.h>
-#include <pbl/services/time.h>
-#include <pbl/services/vibe_pattern.h>
 #include <pbl/util/base64.h>
 #include <pbl/util/math.h>
 #include <pbl/util/testing.h>
@@ -35,8 +22,21 @@
 #include <applib/health_service.h>
 #include <kernel/events.h>
 #include <kernel/pebble_tasks.h>
+#include <pebble/services/activity/activity.h>
+#include <pebble/services/activity/activity_algorithm.h>
+#include <pebble/services/activity/activity_calculators.h>
+#include <pebble/services/activity/activity_insights.h>
+#include <pebble/services/activity/activity_private.h>
+#include <pebble/services/activity/health_permission.h>
+#include <pebble/services/alarms/alarm.h>
+#include <pebble/services/battery/battery_charger.h>
+#include <pebble/services/blob_db/health_db.h>
+#include <pebble/services/hrm/hrm_manager_private.h>
+#include <pebble/services/protobuf_log/protobuf_log.h>
+#include <pebble/services/protobuf_log/protobuf_log_hr.h>
+#include <pebble/services/time.h>
+#include <pebble/services/vibe_pattern.h>
 #include <syscall/syscall.h>
-#include <system/status_errno.h>
 
 PBL_LOG_MODULE_DEFINE(service_activity, CONFIG_SERVICE_ACTIVITY_LOG_LEVEL);
 
@@ -196,7 +196,9 @@ PBL_T_STATIC void prv_hrm_subscription_cb(PebbleHRMEvent *hrm_event, void *conte
     // signal (PPG off-wrist detection is far more reliable than the accel-only heuristics).
     activity_metrics_prv_set_hrm_worn_status(now_utc, hrm_event->bpm.off_wrist);
 
-    if (valid_hr_reading) {
+    if (hrm_event->bpm.off_wrist) {
+      activity_metrics_prv_set_raw_hr_offwrist(now_utc);
+    } else if (valid_hr_reading) {
       // Update the heart rate metrics
       activity_metrics_prv_add_median_hr_sample(hrm_event, now_utc, now_uptime_ts);
 
@@ -552,7 +554,7 @@ static void prv_settings_rewrite_cb(struct pbl_settings_file *old_file,
 // Migrate settings from an earlier version now if necessary
 static struct pbl_settings_file *prv_settings_migrate(struct pbl_settings_file *file,
                                                       uint16_t *written_version) {
-  status_t result = E_ERROR;
+  int result;
 
   ActivitySettingsKey key = ActivitySettingsKeyStepCountHistory;
   if (!pbl_settings_exists(file, &key, sizeof(key))) {
@@ -562,9 +564,8 @@ static struct pbl_settings_file *prv_settings_migrate(struct pbl_settings_file *
 
   // See which version we are on
   key = ActivitySettingsKeyVersion;
-  result = status_from_errno(
-      pbl_settings_get(file, &key, sizeof(key), written_version, sizeof(*written_version)));
-  if (result != S_SUCCESS) {
+  result = pbl_settings_get(file, &key, sizeof(key), written_version, sizeof(*written_version));
+  if (result < 0) {
     // Version 1 had no settings key in it.
     *written_version = 1;
   }
@@ -581,16 +582,16 @@ static struct pbl_settings_file *prv_settings_migrate(struct pbl_settings_file *
   if ((version == 1) || (version == 2)) {
     // Both older versions store metric values as uint16_t, so re-create the file (at the new,
     // bigger size in the version 1 case) while widening metric records to uint32_t.
-    result = status_from_errno(pbl_settings_rewrite(file, prv_settings_rewrite_cb, nullptr));
-    if (result != S_SUCCESS) {
-      PBL_LOG_ERR("Failure %" PRIi32 " while re-writing setting file", (int32_t)result);
+    result = pbl_settings_rewrite(file, prv_settings_rewrite_cb, nullptr);
+    if (result < 0) {
+      PBL_LOG_ERR("Failure %d while re-writing setting file", result);
     }
   } else {
     // If the version is totally unexpected, remove the file and create a new one
     PBL_LOG_ERR("Unknown settings file version %" PRIu16 "", version);
   }
 
-  if (result != S_SUCCESS) {
+  if (result < 0) {
     // Delete the old file and create a new one if migration failed
     activity_private_settings_close(file);
     pbl_fs_unlink(ACTIVITY_SETTINGS_FILE_NAME);
@@ -1342,7 +1343,7 @@ bool activity_get_sessions(uint32_t *session_entries, ActivitySession *sessions)
   pbl_mutex_lock(&s_activity_state.mutex, PBL_FOREVER);
   {
     uint32_t num_sessions_to_return =
-        MIN(*session_entries, s_activity_state.activity_sessions_count);
+        PBL_MIN(*session_entries, s_activity_state.activity_sessions_count);
 
     memcpy(sessions, s_activity_state.activity_sessions,
            num_sessions_to_return * sizeof(ActivitySession));
@@ -1355,6 +1356,9 @@ bool activity_get_sessions(uint32_t *session_entries, ActivitySession *sessions)
 // ------------------------------------------------------------------------------------------------
 PBL_SYSCALL(bool, sys_activity_get_sessions, (INOUT_OPT, uint32_t *, session_entries),
             (VAL, ActivitySession *, sessions)) {
+  if (from_user && !health_permission_allowed(pebble_task_get_current())) {
+    return false;
+  }
   if (from_user) {
     if (!session_entries) {
       // The implementation dereferences session_entries unconditionally.
@@ -1418,7 +1422,7 @@ bool activity_get_minute_history(HealthMinuteData *minute_data, uint32_t *num_re
 
   // Fetch in bounded chunks into kernel memory, padding gaps between chunks with invalid records
   while (written < requested) {
-    const uint32_t chunk = MIN(requested - written, ACTIVITY_MINUTE_HISTORY_CHUNK_RECORDS);
+    const uint32_t chunk = PBL_MIN(requested - written, ACTIVITY_MINUTE_HISTORY_CHUNK_RECORDS);
     ActivityMinuteHistoryRequest *req = pbl_zalloc(sizeof(*req) + chunk * sizeof(HealthMinuteData));
     if (!req) {
       success = (written > 0);
@@ -1448,7 +1452,7 @@ bool activity_get_minute_history(HealthMinuteData *minute_data, uint32_t *num_re
       } else {
         memset(&minute_data[written], 0xFF, gap * sizeof(HealthMinuteData));
         written += gap;
-        const uint32_t n = MIN(req->num_records, requested - written);
+        const uint32_t n = PBL_MIN(req->num_records, requested - written);
         memcpy(&minute_data[written], req->minute_data, n * sizeof(HealthMinuteData));
         written += n;
         next_utc = first_utc + (time_t)written * PBL_SEC_PER_MIN;
@@ -1513,6 +1517,9 @@ bool activity_get_minute_heart_rate(uint8_t *heart_rate_bpm, uint32_t num_minute
 // ------------------------------------------------------------------------------------------------
 PBL_SYSCALL(bool, sys_activity_get_minute_history, (VAL, HealthMinuteData *, minute_data),
             (INOUT, uint32_t *, num_records), (INOUT, time_t *, utc_start)) {
+  if (from_user && !health_permission_allowed(pebble_task_get_current())) {
+    return false;
+  }
   if (from_user) {
     // num_records is a kernel copy here, so an app racing the SysWorkq callback
     // can't swap it after it is validated (TOCTOU). An overflowing size would
@@ -1540,6 +1547,9 @@ bool activity_get_step_averages(enum pbl_weekday day_of_week, ActivityMetricAver
 // ------------------------------------------------------------------------------------------------
 PBL_SYSCALL(bool, sys_activity_get_step_averages, (VAL, enum pbl_weekday, day_of_week),
             (OUT_BUF, ActivityMetricAverages *, averages, sizeof(*averages))) {
+  if (from_user && !health_permission_allowed(pebble_task_get_current())) {
+    return false;
+  }
   if (from_user && (unsigned int)day_of_week > PBL_SATURDAY) {
     pbl_syscall_fail();
   }
@@ -1650,7 +1660,7 @@ bool activity_test_feed_samples(AccelRawData *data, uint32_t num_samples) {
       sys_psleep(1); // Wait for kernelBG to process prior data
     }
 
-    uint32_t chunk_size = MIN(CONFIG_SERVICE_ACTIVITY_BATCH_SAMPLES, num_samples);
+    uint32_t chunk_size = PBL_MIN(CONFIG_SERVICE_ACTIVITY_BATCH_SAMPLES, num_samples);
 
     // Allocate space for the samples
     uint16_t req_size = sizeof(ActivityFeedSamples) + chunk_size * sizeof(AccelRawData);

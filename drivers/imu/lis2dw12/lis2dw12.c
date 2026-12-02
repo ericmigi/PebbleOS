@@ -10,17 +10,17 @@
 #include <pbl/drivers/gpio.h>
 #include <pbl/drivers/i2c.h>
 #include <pbl/drivers/imu/lis2dw12/lis2dw12.h>
+#include <pbl/drivers/imu/units.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/imu/units.h>
 #include <pbl/util/bits.h>
 #include <pbl/util/math.h>
 #include <pbl/util/misc.h>
 #include <pbl/util/size.h>
 
-PBL_LOG_MODULE_DEFINE(driver_accel_lis2dw12, CONFIG_DRIVER_IMU_LOG_LEVEL);
+PBL_LOG_MODULE_DECLARE(driver_accel, CONFIG_DRIVER_IMU_LOG_LEVEL);
 
 // The single instance, for interrupt and timer contexts
 static const struct pbl_lis2dw12 *s_dev;
@@ -182,7 +182,7 @@ static bool prv_lis2dw12_read_fifo(uint8_t samples) {
      .flags = PBL_I2C_MSG_READ | PBL_I2C_MSG_DMA_SAFE},
   };
 
-  return pbl_i2c_transfer(&s_dev->i2c, msgs, ARRAY_LENGTH(msgs)) == 0;
+  return pbl_i2c_transfer(&s_dev->i2c, msgs, PBL_ARRAY_SIZE(msgs)) == 0;
 }
 
 static int16_t prv_raw_to_s12(const uint8_t *raw) {
@@ -213,7 +213,7 @@ static int16_t prv_axis_raw_mg(IMUCoordinateAxis axis, const uint8_t *raw) {
   return val;
 }
 
-static void prv_raw_to_mg(const uint8_t *raw, AccelDriverSample *sample) {
+static void prv_raw_to_mg(const uint8_t *raw, struct pbl_accel_sample *sample) {
   sample->x = prv_axis_raw_mg(AXIS_X, raw);
   sample->y = prv_axis_raw_mg(AXIS_Y, raw);
   sample->z = prv_axis_raw_mg(AXIS_Z, raw);
@@ -293,7 +293,7 @@ static void prv_lis2dw12_drain_fifo(void) {
     return;
   }
 
-  samples = MIN(PBL_FIELD_GET(LIS2DW12_FIFO_SAMPLES_DIFF_MASK, val), LIS2DW12_FIFO_SIZE);
+  samples = PBL_MIN(PBL_FIELD_GET(LIS2DW12_FIFO_SAMPLES_DIFF_MASK, val), LIS2DW12_FIFO_SIZE);
   if (samples == 0U) {
     return;
   }
@@ -308,7 +308,7 @@ static void prv_lis2dw12_drain_fifo(void) {
 }
 
 static void prv_lis2dw12_dispatch_shake(uint8_t wake_up_src) {
-  AccelDriverSample sample = {};
+  struct pbl_accel_sample sample = {};
   IMUCoordinateAxis axis = AXIS_Z;
   int16_t val = 0;
   bool found = false;
@@ -334,7 +334,7 @@ static void prv_lis2dw12_dispatch_shake(uint8_t wake_up_src) {
       continue;
     }
 
-    if (!found || ABS(vals[a]) > ABS(val)) {
+    if (!found || PBL_ABS(vals[a]) > PBL_ABS(val)) {
       axis = a;
       val = vals[a];
       found = true;
@@ -625,7 +625,7 @@ static uint32_t prv_ms_since_last_fifo_read(void) {
 }
 
 static uint32_t prv_stall_threshold_ms(void) {
-  return MAX(LIS2DW12_STALL_MARGIN * s_dev->state->int1_period_ms, LIS2DW12_STALL_MIN_MS);
+  return PBL_MAX(LIS2DW12_STALL_MARGIN * s_dev->state->int1_period_ms, LIS2DW12_STALL_MIN_MS);
 }
 
 //! Arm/disarm the INT1 stall watchdog to match the active INT1 sources.
@@ -639,7 +639,7 @@ static void prv_update_int1_watchdog(void) {
     s_dev->state->int1_period_ms =
         (s_dev->state->sampling_interval_us * s_dev->state->num_samples) / 1000;
     pbl_wallclock_work_start(&pbl_sys_workq_high, &s_dev->state->int1_wdt_timer, 1,
-                             MAX(DIVIDE_CEIL(s_dev->state->int1_period_ms, 1000UL), 1U));
+                             PBL_MAX(PBL_DIV_ROUND_UP(s_dev->state->int1_period_ms, 1000UL), 1U));
   } else if (s_dev->state->shake_detection_enabled) {
     pbl_wallclock_work_start(&pbl_sys_workq_high, &s_dev->state->int1_wdt_timer, 1,
                              LIS2DW12_SHAKE_WDT_PERIOD_S);
@@ -697,7 +697,7 @@ static int prv_init(const struct pbl_accel *accel) {
   int err;
   uint8_t val;
 
-  s_dev = container_of(accel, const struct pbl_lis2dw12, accel);
+  s_dev = PBL_CONTAINER_OF(accel, const struct pbl_lis2dw12, accel);
 
   // Check device ID
   ret = prv_lis2dw12_read(LIS2DW12_WHO_AM_I, &val, 1);
@@ -925,7 +925,7 @@ static bool prv_data_ready(bool *read_ok) {
   return !*read_ok || (status & LIS2DW12_STATUS_DRDY) != 0U;
 }
 
-static int prv_peek(const struct pbl_accel *accel, AccelDriverSample *data) {
+static int prv_peek(const struct pbl_accel *accel, struct pbl_accel_sample *data) {
   int err = 0;
   bool ret;
   uint8_t ctrl1;

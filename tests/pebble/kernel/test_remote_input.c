@@ -5,7 +5,6 @@
 
 #include <pbl/input/input.h>
 #include <pbl/pp/send.h>
-#include <pbl/services/touch/touch.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
@@ -16,6 +15,7 @@
 #include <kernel/events.h>
 #include <kernel/input_buttons.h>
 #include <kernel/remote_input.h>
+#include <pebble/services/touch/touch.h>
 
 // Stubs
 ///////////////////////////////////////////////////////////////////////////////
@@ -463,7 +463,7 @@ void test_remote_input__swipe_stays_on_screen(void) {
     RemoteInputSwipeDirection_Left,
     RemoteInputSwipeDirection_Right,
   };
-  for (unsigned d = 0; d < ARRAY_LENGTH(directions); d++) {
+  for (unsigned d = 0; d < PBL_ARRAY_SIZE(directions); d++) {
     s_touch_count = 0;
     cl_assert_equal_i(RemoteInputResult_Ok, remote_input_swipe(directions[d], 150));
     prv_run_sequence();

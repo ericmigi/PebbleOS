@@ -310,10 +310,10 @@ static bool prv_load_glyph_bitmap(Codepoint codepoint, const FontResource *font_
   // bits and then dividing by the width. glyph.height_px must be updated!
   if (HAS_FEATURE(font_res->md.version, VERSION_FIELD_FEATURE_RLE4)) {
     // Two RLE4 units per byte. Round up to the next whole byte
-    glyph_size_bytes = (g->header.height_px + (RLE4_UNITS_PER_BYTE - 1)) / RLE4_UNITS_PER_BYTE;
+    glyph_size_bytes = PBL_DIV_ROUND_UP(g->header.height_px, RLE4_UNITS_PER_BYTE);
   } else {
     // Number of bytes, make sure we round up to the next whole byte
-    glyph_size_bytes = ((g->header.width_px * g->header.height_px) + (8 - 1)) / 8;
+    glyph_size_bytes = PBL_DIV_ROUND_UP(g->header.width_px * g->header.height_px, 8);
   }
 
   PBL_ASSERT(glyph_size_bytes <= CACHE_GLYPH_SIZE,
@@ -597,7 +597,8 @@ bool text_resources_init_font(ResAppNum app_num, uint32_t font_resource, uint32_
                                             true /* is_extended */);
   }
 
-  font_info->max_height = MAX(font_info->extension.md.max_height, font_info->base.md.max_height);
+  font_info->max_height =
+      PBL_MAX(font_info->extension.md.max_height, font_info->base.md.max_height);
   font_info->loaded = true;
   return true;
 }
@@ -646,7 +647,7 @@ static int16_t prv_baseline_adjust(const FontInfo *font_info, const FontInfo *ow
   if (owner == nullptr || owner == font_info) {
     return 0;
   }
-  return MAX(0, (int16_t)font_info->base.md.max_height - (int16_t)owner->base.md.max_height);
+  return PBL_MAX(0, (int16_t)font_info->base.md.max_height - (int16_t)owner->base.md.max_height);
 }
 
 // The returned glyph always lives in glyph_buffer, whose resource_offset locates it
@@ -708,7 +709,7 @@ static Codepoint prv_plain_latin_codepoint(Codepoint codepoint) {
   if (codepoint >= 0xff01 && codepoint <= 0xff5e) {
     return codepoint - 0xff01 + '!';
   }
-  if (codepoint >= 0x2100 && codepoint < 0x2100 + ARRAY_LENGTH(s_letterlike_latin) &&
+  if (codepoint >= 0x2100 && codepoint < 0x2100 + PBL_ARRAY_SIZE(s_letterlike_latin) &&
       s_letterlike_latin[codepoint - 0x2100] != 0) {
     return s_letterlike_latin[codepoint - 0x2100];
   }
@@ -810,7 +811,7 @@ static const GlyphData *prv_get_glyph(FontCache *font_cache, Codepoint codepoint
   const FontInfo *owner = nullptr;
   const FontResource *font_res = nullptr;
   const Codepoint substitutes[] = {font_info->base.md.wildcard_codepoint, ' '};
-  for (unsigned int i = 0; i < ARRAY_LENGTH(substitutes); i++) {
+  for (unsigned int i = 0; i < PBL_ARRAY_SIZE(substitutes); i++) {
     data = prv_get_glyph_in_font(font_cache, substitutes[i], font_info, need_bitmap, &owner,
                                  &font_res);
     if (data) {

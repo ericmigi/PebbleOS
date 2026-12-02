@@ -5,10 +5,6 @@
 
 #include <stdint.h>
 
-#include <pbl/services/battery/battery_curve.h>
-#include <pbl/services/notifications/do_not_disturb.h>
-#include <pbl/services/vibe_pattern.h>
-#include <pbl/services/vibes/vibe_intensity.h>
 #include <pbl/util/ratio.h>
 #include <pbl/util/size.h>
 
@@ -16,7 +12,10 @@
 #include <apps/system_app_ids.h>
 #include <kernel/low_power.h>
 #include <kernel/ui/modals/modal_manager.h>
-#include <kernel/util/standby.h>
+#include <pebble/services/battery/battery_curve.h>
+#include <pebble/services/notifications/do_not_disturb.h>
+#include <pebble/services/vibe_pattern.h>
+#include <pebble/services/vibes/vibe_intensity.h>
 #include <process_management/app_manager.h>
 #include <shell/normal/watchface.h>
 
@@ -113,7 +112,7 @@ static void prv_display_warning(void *data) {
   const uint8_t percent =
       pbl_ratio32_to_percent(((PreciseBatteryChargeState *)data)->charge_percent);
   bool new_warning = false;
-  const BatteryUIWarningLevel num_points = ARRAY_LENGTH(s_warning_points) - 1;
+  const BatteryUIWarningLevel num_points = PBL_ARRAY_SIZE(s_warning_points) - 1;
 
   while (s_warning_points_index < num_points &&
          percent <= prv_get_warning_percent(s_warning_points_index + 1)) {
@@ -222,7 +221,7 @@ static void prv_transition(BatteryUIStateID next_state, void *data) {
 }
 
 static bool prv_is_valid_transition(BatteryUIStateID next_state) {
-  const uint8_t count = ARRAY_LENGTH(ui_states[s_state].next_state);
+  const uint8_t count = PBL_ARRAY_SIZE(ui_states[s_state].next_state);
   for (int i = 0; i < count; i++) {
     if (ui_states[s_state].next_state[i] == next_state) {
       return true;
@@ -260,10 +259,6 @@ void battery_ui_handle_state_change_event(PreciseBatteryChargeState charge_state
   } else if (next_state == BatteryCharging && s_state == BatteryCharging) {
     battery_ui_update_charge_level(charge_state.pct);
   }
-}
-
-int battery_ui_handle_shut_down(void) {
-  return enter_standby(RebootReasonCode_ShutdownMenuItem);
 }
 
 void battery_ui_reset_fsm_for_tests(void) {

@@ -13,8 +13,6 @@
 #include <pbl/kernel/fatal.h>
 #include <pbl/kernel/syscall.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/event_service.h>
-#include <pbl/services/voice/voice.h>
 #include <pbl/util/size.h>
 
 #include <applib/app_timer.h>
@@ -43,6 +41,8 @@
 #include <applib/ui/window_stack.h>
 #include <kernel/ui/kernel_ui.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <pebble/services/event_service.h>
+#include <pebble/services/voice/voice.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
 #include <syscall/syscall.h>
@@ -475,10 +475,10 @@ static VoiceUiState prv_get_simple_state(VoiceUiState state) {
     StateFinished,
     StateExiting,
   };
-  static_assert(StateExiting < ARRAY_LENGTH(state_map),
+  static_assert(StateExiting < PBL_ARRAY_SIZE(state_map),
                 "The number of states has grown, but state"
                 "the simple state mapping has not been updated");
-  PBL_ASSERTN(state < ARRAY_LENGTH(state_map));
+  PBL_ASSERTN(state < PBL_ARRAY_SIZE(state_map));
 
   return state_map[state];
 }

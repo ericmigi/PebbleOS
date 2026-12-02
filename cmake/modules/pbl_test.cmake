@@ -45,6 +45,7 @@ set(PBL_TEST_INCLUDES_TAIL
   include
   kernel/arch/posix/include
   subsys
+  pebble/include
   pebble
   third_party/uzlib/uzlib/src
   third_party/upng
@@ -86,7 +87,8 @@ function(_pbl_test_platform_defines platform out_defines out_bitdepth)
     endif()
     set_property(GLOBAL PROPERTY PBL_TEST_PLATFORM_${platform} "${defines}")
     set_property(DIRECTORY ${CMAKE_SOURCE_DIR} APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-      ${PBL_BASE}/Kconfig.platform ${PBL_BASE}/tools/cmake/platform_config.py
+      ${PBL_BASE}/pebble/Kconfig.platform ${PBL_BASE}/pebble/platforms/Kconfig.${platform}
+      ${PBL_BASE}/tools/cmake/platform_config.py
       ${PBL_BASE}/tools/pebble_sdk_platform.py)
   endif()
 
@@ -393,7 +395,7 @@ function(_pbl_test_add id)
   # DUMA catches memory corruption; a handful of tests trip over it. It
   # has to come before any system library: it overrides malloc, and once
   # the linker has bound that to libc it stops looking.
-  set(libs ${LIBS} ${stubs} libutil libbtutil libcrc)
+  set(libs ${LIBS} ${stubs} libutil libcrc)
   if(NOT "DUMA_DISABLED" IN_LIST defines)
     list(APPEND libs duma pthread)
   endif()

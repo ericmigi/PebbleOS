@@ -6,9 +6,9 @@
 
 #include <pbl/kernel/syscall.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/index_ring.h>
-#include <pbl/services/mic_capture.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/index_ring.h>
+#include <pebble/services/mic_capture.h>
 #include <pbl/util/uuid.h>
 
 #include <applib/index_ring_service.h>

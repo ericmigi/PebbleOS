@@ -8,7 +8,8 @@ binary interface through which they call it.
 The SDK is generated from the firmware, by the same build:
 
 - `pebble.h` and `pebble_worker.h` declare the API: the functions, types
-  and constants of `pebble/applib/` that are exported, per platform.
+  and constants of `pebble/applib/` that are exported. One header serves
+  every platform of an ABI.
 - `libpebble.a` is what apps link against. It holds no implementation,
   only one small trampoline per exported function, which jumps into the
   firmware.
@@ -32,6 +33,8 @@ functions only some platforms have.
 | Emery | 200 × 228, color | Pebble Time 2 |
 | Gabbro | 260 × 260 round, color | Pebble Round 2 |
 
+{doc}`platforms` describes what a platform is made of and how one is added.
+
 ## Versions and compatibility
 
 Every app records the SDK version it was built with, a major and a minor
@@ -49,6 +52,8 @@ an app's calls reach the firmware.
 :hidden:
 
 app_build.md
+flexible_apps.md
+platforms.md
 how_it_works.md
 exporting.md
 building.md

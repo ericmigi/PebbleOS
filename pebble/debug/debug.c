@@ -7,16 +7,16 @@
 
 #include <pbl/kernel/compiler.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/process_management/app_storage.h>
 #include <pbl/util/build_id.h>
 
 #include <kernel/pebble_tasks.h>
 #include <mfg/mfg_serials.h>
+#include <pebble/services/process_management/app_storage.h>
 #include <process_management/app_manager.h>
 #include <system/reboot_reason.h>
 #include <system/version.h>
 
-void debug_init(McuRebootReason mcu_reboot_reason) {
+void debug_init(pbl_reset_cause_t reset_causes) {
   PBL_LOG_ALWAYS("Platform: %u, hw: %s, sn: %s", TINTIN_METADATA.hw_platform, mfg_get_hw_version(),
                  mfg_get_serial_number());
 
@@ -25,7 +25,7 @@ void debug_init(McuRebootReason mcu_reboot_reason) {
   version_copy_current_build_id_hex_string(build_id_string, 64);
   PBL_LOG_ALWAYS("BUILD ID: %s", build_id_string);
 
-  debug_reboot_reason_print(mcu_reboot_reason);
+  debug_reboot_reason_print(reset_causes);
 }
 
 void debug_print_last_launched_app(void) {
@@ -39,8 +39,9 @@ void debug_print_last_launched_app(void) {
   } else if ((last_launched_app_slot != (uint32_t)INVALID_BANK_ID)) {
     PebbleProcessInfo last_launched_app;
     uint8_t build_id[BUILD_ID_EXPECTED_LEN];
-    AppStorageGetAppInfoResult result = app_storage_get_process_info(
-        &last_launched_app, build_id, (AppInstallId)last_launched_app_slot, PebbleTask_App);
+    AppStorageGetAppInfoResult result =
+        app_storage_get_process_info(&last_launched_app, build_id, nullptr,
+                                     (AppInstallId)last_launched_app_slot, PebbleTask_App);
 
     if (result == GET_APP_INFO_SUCCESS) {
       PBL_LOG_INFO("Last launched app: %s", last_launched_app.name);

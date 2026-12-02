@@ -2,16 +2,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/analytics/analytics.h>
-#include <pbl/drivers/battery.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/firmware_update.h>
-#include <pbl/services/notifications/alerts.h>
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/notifications/alerts_private.h>
-#include <pbl/services/notifications/do_not_disturb.h>
 
 #include <kernel/low_power.h>
+#include <pebble/services/battery/battery_charger.h>
+#include <pebble/services/firmware_update.h>
+#include <pebble/services/notifications/alerts.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/notifications/alerts_private.h>
+#include <pebble/services/notifications/do_not_disturb.h>
 
 PBL_LOG_MODULE_DEFINE(service_alerts, CONFIG_SERVICE_ALERTS_LOG_LEVEL);
 

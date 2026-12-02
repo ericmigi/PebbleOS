@@ -34,6 +34,7 @@ sudo apt install \
     libncurses-dev \
     librsvg2-bin \
     libsdl2-dev \
+    libusb-1.0-0 \
     make \
     nodejs \
     openocd \
@@ -207,3 +208,5 @@ pbl run -r phone --via adb|cloud|ip [--address $IP]
 - {doc}`../development/tests/index` covers the unit and integration test
   suites.
 - {doc}`../architecture/index` explains how the firmware is put together.
+- {doc}`../development/build_system/rust` covers applications in Rust, and
+  what they need installed.

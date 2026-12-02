@@ -6,11 +6,11 @@
 
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/mutex.h>
-#include <pbl/services/blob_db/app_db.h>
-#include <pbl/services/mic_capture.h>
-#include <pbl/services/mic_manager.h>
 
 #include <kernel/events.h>
+#include <pebble/services/blob_db/app_db.h>
+#include <pebble/services/mic_capture.h>
+#include <pebble/services/mic_manager.h>
 #include <process_management/app_install_manager.h>
 #include <process_management/app_manager.h>
 #include <process_management/pebble_process_md.h>
@@ -61,8 +61,6 @@ static void prv_post(uint8_t type, uint32_t session, MicCaptureStopReason reason
   event_put(&event);
 }
 
-//! @return whether a capture was stopped. `buffers` is set for prv_release(), or to nullptr
-//! while a start still owns them.
 // Built-in apps have no app_db record; they may always use the mic. Judged by the running
 // app's install id: a phone-installed app may share a built-in app's UUID.
 static bool prv_running_granted(const PebbleProcessMd *md) {
@@ -76,6 +74,8 @@ static bool prv_uuid_granted(const Uuid *uuid) {
          app_db_microphone_granted(uuid);
 }
 
+//! @return whether a capture was stopped. `buffers` is set for prv_release(), or to nullptr
+//! while a start still owns them.
 static bool prv_stop_locked(MicCaptureBuffers **buffers) {
   *buffers = nullptr;
   if (!s_state.active)

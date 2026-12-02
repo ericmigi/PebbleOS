@@ -9,23 +9,16 @@
 #include "option_menu.h"
 #include "window.h"
 
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
+#include <pbl/bluetooth/addr.h>
 #include <pbl/drivers/als.h>
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/fatal.h>
+#include <pbl/kernel/reboot.h>
 #include <pbl/kernel/work.h>
-#include <pbl/services/blob_db/api.h>
-#include <pbl/services/bluetooth/local_id.h>
-#ifdef CONFIG_SERVICE_INDEX_RING
-#include <pbl/services/index_ring.h>
-#endif
-#include <pbl/services/light.h>
-#include <pbl/services/stationary.h>
-#include <pbl/services/time.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/time.h>
@@ -37,13 +30,21 @@
 #include <applib/ui/dialogs/confirmation_dialog.h>
 #include <applib/ui/dialogs/dialog.h>
 #include <applib/ui/dialogs/expandable_dialog.h>
-#include <applib/ui/dialogs/simple_dialog.h>
 #include <applib/ui/option_menu_window.h>
 #include <applib/ui/ui.h>
 #include <kernel/event_loop.h>
 #include <kernel/ui/modals/modal_manager.h>
 #include <mfg/mfg_info.h>
 #include <mfg/mfg_serials.h>
+#include <pebble/services/activity/activity.h>
+#include <pebble/services/blob_db/api.h>
+#include <pebble/services/bluetooth/local_id.h>
+#ifdef CONFIG_SERVICE_INDEX_RING
+#include <pebble/services/index_ring.h>
+#endif
+#include <pebble/services/light.h>
+#include <pebble/services/stationary.h>
+#include <pebble/services/time.h>
 #include <process_management/app_manager.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/normal/battery_ui.h>
@@ -76,6 +77,7 @@ enum {
 #endif
   DebuggingItemAccelShakeLogInfo,
   DebuggingItemVibeLogInfo,
+  DebuggingItemSleepAlgorithm,
   DebuggingItemCompactSettingsDbs,
 #if defined(CONFIG_HRM) && defined(CONFIG_DEMO_APP_SPO2_TEST)
   DebuggingItemSpO2Test,
@@ -233,8 +235,8 @@ static void prv_populate_uptime_string(SystemInformationData *data) {
   uint32_t days, hours, minutes, seconds;
   pbl_time_split_seconds(seconds_since_reboot, &days, &hours, &minutes, &seconds);
 
-  sniprintf(data->uptime_string, sizeof(data->uptime_string),
-            "%" PRIu32 "d %" PRIu32 "h %" PRIu32 "m %" PRIu32 "s", days, hours, minutes, seconds);
+  snprintf(data->uptime_string, sizeof(data->uptime_string),
+           "%" PRIu32 "d %" PRIu32 "h %" PRIu32 "m %" PRIu32 "s", days, hours, minutes, seconds);
 }
 
 static void prv_information_draw_row_callback(GContext *ctx, const Layer *cell_layer,
@@ -303,22 +305,22 @@ static void prv_information_window_push(SettingsSystemData *data) {
   *info = (SystemInformationData){};
 
   bool success = version_copy_recovery_fw_version(info->recovery_version_string,
-                                                  ARRAY_LENGTH(info->recovery_version_string));
+                                                  PBL_ARRAY_SIZE(info->recovery_version_string));
   if (success == false) {
     info->recovery_version_string[0] = '\0';
   }
 
-  sniprintf(info->boot_version_string, sizeof(info->boot_version_string), "0x%08" PRIx32,
-            boot_version_read());
-  bt_local_id_copy_address_mac_string(info->bt_mac_addr);
+  snprintf(info->boot_version_string, sizeof(info->boot_version_string), "0x%08" PRIx32,
+           boot_version_read());
+  bt_local_id_copy_address_string(info->bt_mac_addr);
 
   // Ensure OTP strings are null-terminated
   mfg_info_get_serialnumber(info->serial_string, MFG_SERIAL_NUMBER_SIZE + 1);
   mfg_info_get_hw_version(info->hw_version_string, MFG_HW_VERSION_SIZE + 1);
   prv_populate_uptime_string(info);
 
-  sniprintf(info->language_string, sizeof(info->language_string), "%s, v%u", pbl_i18n_get_locale(),
-            pbl_i18n_get_version());
+  snprintf(info->language_string, sizeof(info->language_string), "%s, v%u", pbl_i18n_get_locale(),
+           pbl_i18n_get_version());
 
   info->subtitle_text[SystemInformationItemBtAddress] = info->bt_mac_addr;
   info->subtitle_text[SystemInformationItemFirmware] =
@@ -458,12 +460,12 @@ static int prv_motion_sensitivity_get_selection_index() {
   const uint8_t sensitivity = shell_prefs_get_motion_sensitivity();
 
   // Find closest match
-  for (int i = 0; i < (int)ARRAY_LENGTH(s_motion_sensitivity_values); i++) {
+  for (int i = 0; i < (int)PBL_ARRAY_SIZE(s_motion_sensitivity_values); i++) {
     if (sensitivity <= s_motion_sensitivity_values[i]) {
       return i;
     }
   }
-  return ARRAY_LENGTH(s_motion_sensitivity_values) - 1;
+  return PBL_ARRAY_SIZE(s_motion_sensitivity_values) - 1;
 }
 
 static void prv_motion_sensitivity_menu_select(OptionMenu *option_menu, int selection,
@@ -479,10 +481,38 @@ static void prv_motion_sensitivity_menu_push(SettingsSystemData *data) {
   };
   const char *title = pbl_i18n_noop("Motion Sensitivity");
   settings_option_menu_push(title, OptionMenuContentType_SingleLine, index, &callbacks,
-                            ARRAY_LENGTH(s_motion_sensitivity_labels), true /* icons_enabled */,
+                            PBL_ARRAY_SIZE(s_motion_sensitivity_labels), true /* icons_enabled */,
                             s_motion_sensitivity_labels, data);
 }
 #endif
+
+// Sleep algorithm
+///////////////////
+
+// Indexed by ActivitySleepAlgorithm
+static const char *s_sleep_algorithm_labels[] = {
+  pbl_i18n_noop("Kraepelin"),
+  pbl_i18n_noop("van Hees"),
+};
+static_assert(PBL_ARRAY_SIZE(s_sleep_algorithm_labels) == ActivitySleepAlgorithmCount);
+
+static void prv_sleep_algorithm_menu_select(OptionMenu *option_menu, int selection, void *context) {
+  if (selection >= 0 && selection < ActivitySleepAlgorithmCount) {
+    activity_prefs_set_sleep_algorithm((ActivitySleepAlgorithm)selection);
+  }
+  app_window_stack_remove(&option_menu->window, true /* animated */);
+}
+
+static void prv_sleep_algorithm_menu_push(SettingsSystemData *data) {
+  const OptionMenuCallbacks callbacks = {
+    .select = prv_sleep_algorithm_menu_select,
+  };
+  const char *title = pbl_i18n_noop("Sleep Algorithm");
+  settings_option_menu_push(title, OptionMenuContentType_SingleLine,
+                            activity_prefs_get_sleep_algorithm(), &callbacks,
+                            PBL_ARRAY_SIZE(s_sleep_algorithm_labels), true /* icons_enabled */,
+                            s_sleep_algorithm_labels, data);
+}
 
 // Compact growable settings DBs
 ////////////////////////////////
@@ -507,6 +537,7 @@ static const char *s_debugging_titles[DebuggingItem_Count] = {
 #endif
   [DebuggingItemAccelShakeLogInfo] = pbl_i18n_noop("Shake Log Info"),
   [DebuggingItemVibeLogInfo] = pbl_i18n_noop("Vibe Log Info"),
+  [DebuggingItemSleepAlgorithm] = pbl_i18n_noop("Sleep Algorithm"),
   [DebuggingItemCompactSettingsDbs] = pbl_i18n_noop("Compact Settings DBs"),
 #if defined(CONFIG_HRM) && defined(CONFIG_DEMO_APP_SPO2_TEST)
   [DebuggingItemSpO2Test] = pbl_i18n_noop("SpO2 Test"),
@@ -551,6 +582,9 @@ static void prv_debugging_draw_row_callback(GContext *ctx, const Layer *cell_lay
   } else if (cell_index->row == DebuggingItemVibeLogInfo) {
     subtitle_text = shell_prefs_get_vibe_log_info_enabled() ? pbl_i18n_get("Enabled", data)
                                                             : pbl_i18n_get("Disabled", data);
+  } else if (cell_index->row == DebuggingItemSleepAlgorithm) {
+    subtitle_text =
+        pbl_i18n_get(s_sleep_algorithm_labels[activity_prefs_get_sleep_algorithm()], data);
   }
   menu_cell_basic_draw(ctx, cell_layer, title, subtitle_text, nullptr);
 }
@@ -592,6 +626,9 @@ static void prv_debugging_select_callback(MenuLayer *menu_layer, MenuIndex *cell
       break;
     case DebuggingItemVibeLogInfo:
       shell_prefs_set_vibe_log_info_enabled(!shell_prefs_get_vibe_log_info_enabled());
+      break;
+    case DebuggingItemSleepAlgorithm:
+      prv_sleep_algorithm_menu_push(data);
       break;
     case DebuggingItemCompactSettingsDbs:
       prv_compact_settings_dbs();
@@ -858,7 +895,7 @@ static void prv_draw_regulatory_marks_cell(GContext *ctx, const Layer *cell_laye
   GSize overall_size = GSize(MARK_PADDING * (num_marks + 1), 0);
   for (uint32_t i = 0; i < num_marks; i++) {
     const GSize mark_size = cd->regulatory_marks[start_idx + i]->bounds.size;
-    overall_size.h = MAX(overall_size.h, mark_size.h);
+    overall_size.h = PBL_MAX(overall_size.h, mark_size.h);
     overall_size.w += mark_size.w;
   }
   GRect regulatory_marks_rect = (GRect){.size = overall_size};
@@ -1260,24 +1297,22 @@ static void prv_push_kcc_window(SystemCertificationData *data) {
 // Callbacks for the main settings filter list menu.
 ////////////////////////////////////////////////////
 
-static void prv_push_unplug_to_shut_down_dialog(void) {
-  SimpleDialog *simple_dialog = simple_dialog_create("Shutdown Unplug");
-  Dialog *dialog = simple_dialog_get_dialog(simple_dialog);
+// Select pressed in the shutdown dialog, so its release confirms.
+static bool s_shutdown_pressed;
 
-  dialog_set_text(dialog, pbl_i18n_get("Disconnect the charger to shut down.", simple_dialog));
-  dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_LARGE);
-  dialog_set_timeout(dialog, DIALOG_TIMEOUT_INFINITE);
-
-  pbl_i18n_free_all(simple_dialog);
-
-  simple_dialog_push(simple_dialog, modal_manager_get_window_stack(ModalPriorityGeneric));
+static void prv_shutdown_press_cb(ClickRecognizerRef recognizer, void *context) {
+  s_shutdown_pressed = true;
 }
 
+// On release, as a key that wakes the system would wake it again if still held at power-off.
+// A release whose press came before the dialog is not a confirmation.
 static void prv_shutdown_confirm_cb(ClickRecognizerRef recognizer, void *context) {
-  actionable_dialog_pop((ActionableDialog *)context);
-  if (battery_ui_handle_shut_down() == -EBUSY) {
-    prv_push_unplug_to_shut_down_dialog();
+  if (!s_shutdown_pressed) {
+    return;
   }
+
+  actionable_dialog_pop((ActionableDialog *)context);
+  pbl_power_off();
 }
 
 static void prv_shutdown_back_cb(ClickRecognizerRef recognizer, void *context) {
@@ -1285,11 +1320,14 @@ static void prv_shutdown_back_cb(ClickRecognizerRef recognizer, void *context) {
 }
 
 static void prv_shutdown_click_provider(void *context) {
-  window_single_click_subscribe(BUTTON_ID_SELECT, prv_shutdown_confirm_cb);
+  window_raw_click_subscribe(BUTTON_ID_SELECT, prv_shutdown_press_cb, prv_shutdown_confirm_cb,
+                             nullptr);
   window_single_click_subscribe(BUTTON_ID_BACK, prv_shutdown_back_cb);
 }
 
 static void prv_shutdown_cb(void *data) {
+  s_shutdown_pressed = false;
+
   ActionableDialog *a_dialog = actionable_dialog_create("Shutdown");
   Dialog *dialog = actionable_dialog_get_dialog(a_dialog);
 

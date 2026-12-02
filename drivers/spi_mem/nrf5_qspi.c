@@ -7,14 +7,12 @@
 #include <string.h>
 
 #include <pbl/devicetree.h>
-#include <pbl/drivers/gpio/nrf5.h>
 #include <pbl/drivers/spi_mem/nrf5_qspi.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
 #include <pbl/logging/logging.h>
-#include <pbl/soc/nrf/sleep.h>
 #include <pbl/util/bits.h>
 #include <pbl/util/byteorder.h>
 #include <pbl/util/math.h>
@@ -57,6 +55,13 @@ PBL_LOG_MODULE_DECLARE(driver_spi_mem, CONFIG_DRIVER_SPI_MEM_LOG_LEVEL);
 #define OP_PP4IO     0x38U
 #define OP_ERASE_4K  0x20U
 #define OP_ERASE_64K 0xD8U
+
+// Deep power-down commands the peripheral issues itself
+#define OP_DP  0xB9U
+#define OP_DPE 0xABU
+
+// DPMDUR counts in units of 256 periods of 16 MHz
+#define DPMDUR_UNIT_US 16U
 
 static const struct {
   uint8_t opcode;
@@ -117,11 +122,11 @@ static void prv_psel_set(const struct pbl_spi_mem_nrf5_qspi *qspi, const uint32_
 
 static PBL_ALWAYS_INLINE const struct pbl_spi_mem_nrf5_qspi *prv_qspi(
     const struct pbl_spi_mem *mem) {
-  return container_of(mem, const struct pbl_spi_mem_nrf5_qspi, mem);
+  return PBL_CONTAINER_OF(mem, const struct pbl_spi_mem_nrf5_qspi, mem);
 }
 
 static int prv_read_idx(uint8_t opcode) {
-  for (size_t i = 0U; i < ARRAY_LENGTH(s_reads); i++) {
+  for (size_t i = 0U; i < PBL_ARRAY_SIZE(s_reads); i++) {
     if (s_reads[i].opcode == opcode) {
       return (int)i;
     }
@@ -131,7 +136,7 @@ static int prv_read_idx(uint8_t opcode) {
 }
 
 static int prv_write_idx(uint8_t opcode) {
-  for (size_t i = 0U; i < ARRAY_LENGTH(s_writes); i++) {
+  for (size_t i = 0U; i < PBL_ARRAY_SIZE(s_writes); i++) {
     if (s_writes[i].opcode == opcode) {
       return (int)i;
     }
@@ -141,7 +146,7 @@ static int prv_write_idx(uint8_t opcode) {
 }
 
 static int prv_erase_idx(uint8_t opcode) {
-  for (size_t i = 0U; i < ARRAY_LENGTH(s_erases); i++) {
+  for (size_t i = 0U; i < PBL_ARRAY_SIZE(s_erases); i++) {
     if (s_erases[i].opcode == opcode) {
       return (int)i;
     }
@@ -227,7 +232,7 @@ static PBL_ALWAYS_INLINE void prv_set_ifconfig0(const struct pbl_spi_mem_nrf5_qs
   prv_putreg(qspi, NRF52_QSPI_IFCONFIG0_OFFSET,
              PBL_FIELD_PREP(QSPI_IFCONFIG0_READOC_MASK, readoc) |
                  PBL_FIELD_PREP(QSPI_IFCONFIG0_WRITEOC_MASK, writeoc) |
-                 (addr32 ? QSPI_IFCONFIG0_ADDRMODE_32BIT : 0U));
+                 (addr32 ? QSPI_IFCONFIG0_ADDRMODE_32BIT : 0U) | QSPI_IFCONFIG0_DPMENABLE);
 
   data->readoc = readoc;
   data->writeoc = writeoc;
@@ -243,7 +248,7 @@ static PBL_ALWAYS_INLINE void prv_xfer(const struct pbl_spi_mem *mem, uint32_t t
 
   if (irq) {
     prv_putreg(qspi, NRF52_QSPI_INTENSET_OFFSET, QSPI_INT_READY);
-    soc_nrf_sleep_full_block();
+    atomic_store(&qspi->data->busy, true);
   } else if (polling) {
     prv_putreg(qspi, NRF52_QSPI_INTENCLR_OFFSET, QSPI_INT_READY);
   }
@@ -253,7 +258,7 @@ static PBL_ALWAYS_INLINE void prv_xfer(const struct pbl_spi_mem *mem, uint32_t t
   if (irq) {
     pbl_sem_take(&qspi->data->done, PBL_FOREVER);
     prv_putreg(qspi, NRF52_QSPI_INTENCLR_OFFSET, QSPI_INT_READY);
-    soc_nrf_sleep_full_release();
+    atomic_store(&qspi->data->busy, false);
   } else {
     prv_wait_ready(qspi);
   }
@@ -343,7 +348,7 @@ static void prv_exec_program(const struct pbl_spi_mem *mem, const struct pbl_spi
     memset(s_bounce_buf, 0xFF, sizeof(s_bounce_buf));
     memcpy(s_bounce_buf, src, len);
     src = s_bounce_buf;
-    len = ((len + WORD_SIZE - 1U) / WORD_SIZE) * WORD_SIZE;
+    len = PBL_DIV_ROUND_UP(len, WORD_SIZE) * WORD_SIZE;
   }
 
   prv_putreg(qspi, NRF52_QSPI_WRITE_DST_OFFSET, op->addr.val);
@@ -387,10 +392,10 @@ static PBL_ALWAYS_INLINE size_t prv_adjust_len(const void *buf, size_t len, size
 
   // Up to the next word boundary of the buffer, or what the bounce buffer holds
   if (IS_IN_RAM(buf) && misalign != 0U) {
-    return MIN(len, WORD_SIZE - misalign);
+    return PBL_MIN(len, WORD_SIZE - misalign);
   }
 
-  return MIN(len, bounce_size);
+  return PBL_MIN(len, bounce_size);
 }
 
 static int prv_adjust_op_size(const struct pbl_spi_mem *mem, struct pbl_spi_mem_op *op) {
@@ -399,7 +404,8 @@ static int prv_adjust_op_size(const struct pbl_spi_mem *mem, struct pbl_spi_mem_
   } else if (prv_is_program(op)) {
     op->data.nbytes = prv_adjust_len(op->data.buf.out, op->data.nbytes, sizeof(s_bounce_buf));
   } else if (prv_is_cinstr_shape(op)) {
-    op->data.nbytes = MIN(op->data.nbytes, CINSTR_MAX_DATA - op->addr.nbytes - op->dummy.nbytes);
+    op->data.nbytes =
+        PBL_MIN(op->data.nbytes, CINSTR_MAX_DATA - op->addr.nbytes - op->dummy.nbytes);
   }
 
   return 0;
@@ -449,29 +455,66 @@ static int prv_dirmap_read(const struct pbl_spi_mem *mem, const struct pbl_spi_m
   return 0;
 }
 
-static void prv_power_down(const struct pbl_spi_mem *mem, const struct pbl_spi_mem_pm *pm,
-                           pbl_spi_mem_pm_fn_t fn, void *arg) {
+// nRF52 anomaly 122: the QSPI keeps drawing current once disabled, unless it is deactivated
+// again and an undocumented register is written
+#define ANOMALY_122_OFFSET 0x054U
+
+static void prv_anomaly_122_workaround(const struct pbl_spi_mem_nrf5_qspi *qspi) {
+  prv_putreg(qspi, NRF52_QSPI_TASKS_DEACTIVATE_OFFSET, 1U);
+  prv_putreg(qspi, ANOMALY_122_OFFSET, 1U);
+}
+
+static void prv_set_dpm(const struct pbl_spi_mem_nrf5_qspi *qspi, bool enter) {
+  uint32_t ifconfig1 = prv_getreg(qspi, NRF52_QSPI_IFCONFIG1_OFFSET) & ~QSPI_IFCONFIG1_DPMEN;
+
+  prv_putreg(qspi, NRF52_QSPI_IFCONFIG1_OFFSET, ifconfig1 | (enter ? QSPI_IFCONFIG1_DPMEN : 0U));
+}
+
+// The peripheral puts the memory in deep power-down, and takes it out on activation, waiting for
+// it. Activating while the memory sleeps instead waits on a status register it does not answer,
+// for up to milliseconds. Nothing tells when the memory is in, so its time is waited.
+static void prv_enter_dpm(const struct pbl_spi_mem_nrf5_qspi *qspi,
+                          const struct pbl_spi_mem_pm *pm) {
+  prv_putreg(
+      qspi, NRF52_QSPI_DPMDUR_OFFSET,
+      PBL_FIELD_PREP(QSPI_DPMDUR_ENTER_MASK, PBL_DIV_ROUND_UP(pm->enter_us, DPMDUR_UNIT_US)) |
+          PBL_FIELD_PREP(QSPI_DPMDUR_EXIT_MASK, PBL_DIV_ROUND_UP(pm->exit_us, DPMDUR_UNIT_US)));
+  prv_set_dpm(qspi, true);
+  pbl_busy_wait_us(pm->enter_us);
+}
+
+// An interrupt driven transfer waits for the controller while the CPU idles
+static int prv_pm_suspend(const struct pbl_spi_mem *mem, const struct pbl_spi_mem_pm *pm) {
   const struct pbl_spi_mem_nrf5_qspi *qspi = prv_qspi(mem);
 
+  if (pm != nullptr && (pm->enter.cmd.opcode != OP_DP || pm->exit.cmd.opcode != OP_DPE)) {
+    return -ENOTSUP;
+  }
+
+  if (atomic_load(&qspi->data->busy)) {
+    return -EBUSY;
+  }
+
   if (pm != nullptr) {
-    prv_exec_cinstr(qspi, &pm->enter);
-    pbl_busy_wait_us(pm->enter_us);
+    prv_enter_dpm(qspi, pm);
   }
 
   prv_putreg(qspi, NRF52_QSPI_INTENCLR_OFFSET, QSPI_INT_READY);
   prv_putreg(qspi, NRF52_QSPI_TASKS_DEACTIVATE_OFFSET, 1U);
   prv_event_clear(qspi);
   prv_putreg(qspi, NRF52_QSPI_ENABLE_OFFSET, QSPI_ENABLE_DISABLED);
+  prv_anomaly_122_workaround(qspi);
 
-  fn(arg);
+  return 0;
+}
 
+static void prv_pm_resume(const struct pbl_spi_mem *mem, const struct pbl_spi_mem_pm *pm) {
+  const struct pbl_spi_mem_nrf5_qspi *qspi = prv_qspi(mem);
+
+  // Activation takes the memory out of deep power-down first
+  prv_set_dpm(qspi, false);
   prv_putreg(qspi, NRF52_QSPI_ENABLE_OFFSET, QSPI_ENABLE_ENABLED);
   prv_activate(qspi);
-
-  if (pm != nullptr) {
-    prv_exec_cinstr(qspi, &pm->exit);
-    pbl_busy_wait_us(pm->exit_us);
-  }
 }
 
 static int prv_init(const struct pbl_spi_mem *mem) {
@@ -486,21 +529,24 @@ static int prv_init(const struct pbl_spi_mem *mem) {
     PBL_LOG_WRN("QSPI at %" PRIu32 " Hz is exposed to anomaly 244", qspi->freq_hz);
   }
 
-  data->psel[0] = pbl_gpio_nrf5_pin(&qspi->sck);
-  data->psel[1] = pbl_gpio_nrf5_pin(&qspi->csn);
-  for (size_t i = 0U; i < ARRAY_LENGTH(qspi->io); i++) {
-    data->psel[2U + i] = pbl_gpio_nrf5_pin(&qspi->io[i]);
+  data->psel[0] = qspi->sck_psel;
+  data->psel[1] = qspi->csn_psel;
+  for (size_t i = 0U; i < PBL_ARRAY_SIZE(qspi->io_psel); i++) {
+    data->psel[2U + i] = qspi->io_psel[i];
   }
   prv_psel_set(qspi, data->psel);
 
   data->readoc = QSPI_IFCONFIG0_READOC_FAST;
   data->writeoc = QSPI_IFCONFIG0_WRITEOC_PP;
   data->addr32 = false;
+  // No deep power-down durations until a memory asks for it
+  prv_putreg(qspi, NRF52_QSPI_DPMDUR_OFFSET, 0U);
   prv_putreg(qspi, NRF52_QSPI_IFCONFIG0_OFFSET,
              PBL_FIELD_PREP(QSPI_IFCONFIG0_READOC_MASK, data->readoc) |
-                 PBL_FIELD_PREP(QSPI_IFCONFIG0_WRITEOC_MASK, data->writeoc));
+                 PBL_FIELD_PREP(QSPI_IFCONFIG0_WRITEOC_MASK, data->writeoc) |
+                 QSPI_IFCONFIG0_DPMENABLE);
 
-  // SPI mode 0, no deep power-down by the peripheral itself
+  // SPI mode 0, memory out of deep power-down
   prv_putreg(qspi, NRF52_QSPI_IFCONFIG1_OFFSET,
              (prv_getreg(qspi, NRF52_QSPI_IFCONFIG1_OFFSET) & QSPI_IFCONFIG1_RESERVED_MASK) |
                  PBL_FIELD_PREP(QSPI_IFCONFIG1_SCKDELAY_MASK, QSPI_SCK_DELAY) |
@@ -521,7 +567,8 @@ const struct pbl_spi_mem_ops pbl_spi_mem_nrf5_qspi_ops = {
   .exec_op = prv_exec_op,
   .dirmap_create = prv_dirmap_create,
   .dirmap_read = prv_dirmap_read,
-  .power_down = prv_power_down,
+  .pm_suspend = prv_pm_suspend,
+  .pm_resume = prv_pm_resume,
 };
 
 #include PBL_DT_INSTANCES(nordic_nrf52840_qspi)

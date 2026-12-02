@@ -3,41 +3,31 @@
 
 menuconfig FLASH
     bool "Flash"
-    select CRC
-    select TASK_WDT
+    select KERNEL_SYS_WORKQ_HIGH
     help
-      Flash Drivers
+      Flash class (pbl/drivers/flash.h) and its drivers: the flash that
+      holds the file system, resources and firmware images.
 
 if FLASH
 
-config FLASH_OTP
+config FLASH_IDLE_PM
     bool
+    depends on CPU_IDLE
     help
-      Selected by drivers with a user one-time programmable area, see
-      pbl_flash_otp_*().
+      Selected by SoCs that do not execute from the flash, to power it
+      down from an idle hook, see pbl_flash_pm_suspend().
 
-config FLASH_SPI_NOR
-    bool "SPI NOR"
-    default DT_HAS_JEDEC_SPI_NOR_ENABLED
-    select SPI_MEM
-    select FLASH_OTP
+config FLASH_CRC
+    bool "CRC of a range"
+    select CRC
     help
-      Support for a JEDEC NOR flash on a SPI memory controller, found by
-      its JEDEC ID among the supported parts and described by its SFDP
-      tables and the part description.
+      pbl_flash_crc32() and pbl_flash_crc32_legacy().
 
-config FLASH_QEMU
-    bool "QEMU External Flash"
-    default DT_HAS_QEMU_PEBBLE_EXTFLASH_ENABLED
-    depends on SOC_QEMU_PEBBLE
-    help
-      Support for the QEMU external flash peripheral.
-
-config FLASH_POSIX
-    bool "POSIX External Flash"
-    default y if SOC_POSIX
-    help
-      External flash backed by a file on the host.
+rsource "Kconfig.otp"
+rsource "Kconfig.spi_nor"
+rsource "Kconfig.qemu"
+rsource "Kconfig.nrf_rramc"
+rsource "Kconfig.posix"
 
 config FLASH_SHELL
     bool "Shell commands"
@@ -50,16 +40,8 @@ config FLASH_SHELL_TEST
     bool "Test commands"
     depends on FLASH_SHELL
     help
-      The flash read, fill, validate and erased_sectors commands, to dump
-      and verify the flash from a host.
-
-config FLASH_SHELL_STRESS
-    bool "Stress and benchmark commands"
-    default y
-    depends on FLASH_SHELL
-    help
-      The flash stress and benchmark commands. The stress test writes the
-      firmware update area.
+      The flash read, fill and erased_sectors commands, to dump and verify
+      the flash from a host.
 
 module = DRIVER_FLASH
 module-str = Flash

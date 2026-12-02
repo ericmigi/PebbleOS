@@ -8,14 +8,13 @@
 #include <pbl/logging/logging.h>
 #include <pbl/pp/endpoint.h>
 #include <pbl/pp/send.h>
-#include <pbl/services/notifications/notification_storage.h>
-#include <pbl/services/notifications/notifications.h>
-#include <pbl/services/timeline/actions_endpoint.h>
-#include <pbl/services/timeline/attributes_actions.h>
-#include <pbl/services/timeline/timeline_actions.h>
 #include <pbl/util/testing.h>
 
-#include <comm/ble/kernel_le_client/ancs/ancs_types.h>
+#include <pebble/services/notifications/notification_storage.h>
+#include <pebble/services/notifications/notifications.h>
+#include <pebble/services/timeline/actions_endpoint.h>
+#include <pebble/services/timeline/attributes_actions.h>
+#include <pebble/services/timeline/timeline_actions.h>
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
 
@@ -105,7 +104,7 @@ static PebbleSysNotificationActionResult *prv_action_result_create_from_serial_d
     ResponseHeader *header, uint8_t num_attributes, uint8_t num_actions, const uint8_t *data,
     size_t size) {
   size_t string_alloc_size;
-  uint8_t attributes_per_action[MAX(num_actions, 1)];
+  uint8_t attributes_per_action[PBL_MAX(num_actions, 1)];
   bool r = attributes_actions_parse_serial_data(num_attributes, num_actions, data, size,
                                                 &string_alloc_size, attributes_per_action);
   if (!r) {
@@ -238,5 +237,5 @@ void timeline_action_endpoint_protocol_msg_callback(struct pbl_pp_session *sessi
   }
 }
 
-PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_TIMELINE_ACTION, PBL_PP_ACCESS_PRIVATE,
+PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_TIMELINE_ACTION,
                        timeline_action_endpoint_protocol_msg_callback);

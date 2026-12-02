@@ -12,17 +12,17 @@
 #include <pbl/kernel/compiler.h>
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
-#include <pbl/services/activity/activity.h>
-#include <pbl/services/alarms/alarm.h>
-#include <pbl/services/alarms/alarm_pin.h>
-#include <pbl/services/blob_db/pin_db.h>
-#include <pbl/services/timeline/item.h>
-#include <pbl/services/timeline/timeline.h>
 #include <pbl/settings/settings.h>
 #include <pbl/util/size.h>
 
 #include <applib/event_service_client.h>
 #include <clar.h>
+#include <pebble/services/activity/activity.h>
+#include <pebble/services/alarms/alarm.h>
+#include <pebble/services/alarms/alarm_pin.h>
+#include <pebble/services/blob_db/pin_db.h>
+#include <pebble/services/timeline/item.h>
+#include <pebble/services/timeline/timeline.h>
 #include <resource/timeline_resource_ids.auto.h>
 
 extern struct pbl_delayed_work s_snooze_timer;
@@ -37,8 +37,8 @@ extern struct pbl_delayed_work s_snooze_timer;
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 //! Stubs
 
-status_t reminder_db_delete_with_parent(const TimelineItemId *id) {
-  return S_SUCCESS;
+int reminder_db_delete_with_parent(const TimelineItemId *id) {
+  return 0;
 }
 
 const PebbleProcessMd *alarms_app_get_info() {
@@ -114,7 +114,7 @@ static FakePinRecord s_fake_pin_records[4];
 
 static inline void prv_fake_pin_record_add(Uuid id, Uuid parent, time_t timestamp,
                                            LayoutId layout) {
-  for (size_t i = 0; i < ARRAY_LENGTH(s_fake_pin_records); ++i) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_fake_pin_records); ++i) {
     if (!s_fake_pin_records[i].exists) {
       s_fake_pin_records[i] = (FakePinRecord){
         .id = id,
@@ -172,28 +172,28 @@ const char *timeline_get_private_data_source(Uuid *parent_id) {
   return nullptr;
 }
 
-status_t pin_db_insert_item_without_event(TimelineItem *item) {
+int pin_db_insert_item_without_event(TimelineItem *item) {
   s_num_timeline_adds++;
   timeline_item_destroy(s_last_timeline_item_added);
   s_last_timeline_item_added = timeline_item_copy(item);
-  return S_SUCCESS;
+  return 0;
 }
 
-status_t pin_db_delete(const uint8_t *key, int key_len) {
+int pin_db_delete(const uint8_t *key, int key_len) {
   s_num_timeline_removes++;
   s_last_timeline_item_removed_uuid = *(Uuid *)key;
-  for (size_t i = 0; i < ARRAY_LENGTH(s_fake_pin_records); ++i) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_fake_pin_records); ++i) {
     if (s_fake_pin_records[i].exists && uuid_equal(&s_fake_pin_records[i].id, (Uuid *)key)) {
       s_fake_pin_records[i].exists = false;
     }
   }
-  return S_SUCCESS;
+  return 0;
 }
 
-status_t pin_db_each(TimelineItemStorageEachCallback each, void *data) {
+int pin_db_each(TimelineItemStorageEachCallback each, void *data) {
   struct pbl_settings_file file;
   cl_must_pass(pbl_settings_open(&file, "/fakepins", 4096));
-  for (size_t i = 0; i < ARRAY_LENGTH(s_fake_pin_records); ++i) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_fake_pin_records); ++i) {
     if (s_fake_pin_records[i].exists) {
       cl_must_pass(pbl_settings_set(&file, &s_fake_pin_records[i].id, UUID_SIZE,
                                     &s_fake_pin_records[i].header,
@@ -203,7 +203,7 @@ status_t pin_db_each(TimelineItemStorageEachCallback each, void *data) {
   pbl_settings_each(&file, each, data);
   pbl_settings_close(&file);
   cl_must_pass(pbl_fs_unlink("/fakepins"));
-  return S_SUCCESS;
+  return 0;
 }
 
 void event_put(PebbleEvent *event) {

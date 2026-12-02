@@ -11,6 +11,8 @@
 
 PBL_LOG_MODULE_DEFINE(driver_als, CONFIG_DRIVER_ALS_LOG_LEVEL);
 
+PBL_DEVICE_CLASS_DEFINE(pbl_als_class, "als");
+
 static void prv_lock(const struct pbl_als *als) {
   pbl_mutex_lock(&als->state->lock, PBL_FOREVER);
 }
@@ -36,7 +38,7 @@ static void prv_apply_state_locked(const struct pbl_als *als) {
 }
 
 int pbl_als_dev_init(const struct pbl_device *dev) {
-  const struct pbl_als *als = container_of(dev, const struct pbl_als, dev);
+  const struct pbl_als *als = PBL_CONTAINER_OF(dev, const struct pbl_als, dev);
   int ret;
 
   prv_lock(als);

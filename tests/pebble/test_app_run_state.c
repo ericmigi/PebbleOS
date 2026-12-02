@@ -89,7 +89,7 @@ bool pbl_sys_work_call(void (*cb)(void *data), void *data) {
   return true;
 }
 
-status_t app_cache_app_launched(AppInstallId id) {
+int app_cache_app_launched(AppInstallId id) {
   return 0;
 }
 
@@ -116,14 +116,6 @@ int pbl_pp_send(struct pbl_pp_session *session, uint16_t endpoint_id, const uint
   s_app_run_state_messages++;
   cl_assert(state->state == s_app_state);
   return 0;
-}
-
-void bt_lock(void) {
-  return;
-}
-
-void bt_unlock(void) {
-  return;
 }
 
 // Tests

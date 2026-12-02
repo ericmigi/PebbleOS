@@ -29,7 +29,7 @@
  *                          SF32LB52_PA32_I2C2_SCL | PBL_PINCTRL_SF32LB52_INPUT,
  *                          SF32LB52_PA33_I2C2_SDA | PBL_PINCTRL_SF32LB52_INPUT);
  * static const struct pbl_dma_chan s_i2c2_dma =
- *     PBL_DMA_CHAN(&dt_dmac1, 5, SF32LB52_DMA_REQ_I2C2, SF32LB52_DMA_PL_HIGH);
+ *     PBL_DMA_CHAN(&dt_dmac1, 5, SF32LB52_DMA_REQ_I2C2, SF32LB_DMA_PL_HIGH);
  * PBL_I2C_SF32LB_DEFINE(s_i2c2, "i2c2", 0x5009d000, PBL_SOC_IRQN_I2C2,
  *                       PBL_CLK(SF32LB_HPSYS_RCC, SF32LB52_HPSYS_CLK_I2C2), 400000,
  *                       &s_i2c2_default, &s_i2c2_dma);
@@ -97,7 +97,7 @@ extern const struct pbl_i2c_bus_ops pbl_i2c_sf32lb_ops;
   PBL_I2C_BUS_STATE_DEFINE(sym);                                                        \
   static struct pbl_i2c_sf32lb_state sym##_sf32lb_state;                                \
   PBL_DEVICE_INSTANCE(sym, struct pbl_i2c_sf32lb, struct pbl_i2c_bus, bus){             \
-    .bus = PBL_I2C_BUS_INIT(sym, _name, &pbl_i2c_sf32lb_ops, nullptr),                  \
+    .bus = PBL_I2C_BUS_INIT(sym, _name, nullptr, &pbl_i2c_sf32lb_ops),                  \
     .state = &sym##_sf32lb_state,                                                       \
     .pinctrl = PBL_PINCTRL(_pinctrl, nullptr, 0),                                       \
     .dma = (_dma),                                                                      \

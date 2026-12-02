@@ -9,14 +9,14 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/activity/activity_algorithm.h>
-#include <pbl/services/activity/activity_private.h>
 #include <pbl/util/size.h>
 
 #include <applib/app.h>
 #include <applib/app_comm.h>
 #include <applib/app_malloc.h>
 #include <applib/app_sync/app_sync.h>
+#include <pebble/services/activity/activity_algorithm.h>
+#include <pebble/services/activity/activity_private.h>
 #include <process_state/app_state/app_state.h>
 
 enum {
@@ -114,7 +114,7 @@ static void prv_sync_tuple_changed_callback(uint32_t key, const Tuple *new_tuple
       strncpy(data->duration_string, new_tuple->value->cstring, sizeof(data->duration_string));
       break;
     case SPORTS_LABEL_KEY: {
-      const bool is_pace = MIN(new_tuple->value->uint8, 1);
+      const bool is_pace = PBL_MIN(new_tuple->value->uint8, 1);
       WorkoutMetricType metric_type = is_pace ? WorkoutMetricType_Pace : WorkoutMetricType_Speed;
       if (metric_type != data->pace_speed_metric) {
         data->pace_speed_metric = metric_type;
@@ -209,20 +209,20 @@ static void prv_metric_to_string(WorkoutMetricType type, char *buffer, size_t bu
     }
     case WorkoutMetricType_Speed:
     case WorkoutMetricType_Pace: {
-      strncpy(buffer, data->pace_string, MIN(buffer_size, sizeof(data->pace_string)));
+      strncpy(buffer, data->pace_string, PBL_MIN(buffer_size, sizeof(data->pace_string)));
       break;
     }
     case WorkoutMetricType_Distance: {
-      strncpy(buffer, data->distance_string, MIN(buffer_size, sizeof(data->distance_string)));
+      strncpy(buffer, data->distance_string, PBL_MIN(buffer_size, sizeof(data->distance_string)));
       break;
     }
     case WorkoutMetricType_Duration: {
-      strncpy(buffer, data->duration_string, MIN(buffer_size, sizeof(data->duration_string)));
+      strncpy(buffer, data->duration_string, PBL_MIN(buffer_size, sizeof(data->duration_string)));
       break;
     }
     case WorkoutMetricType_Custom: {
       strncpy(buffer, data->custom_value_string,
-              MIN(buffer_size, sizeof(data->custom_value_string)));
+              PBL_MIN(buffer_size, sizeof(data->custom_value_string)));
       break;
     }
     // Not supported by the sports API
@@ -259,7 +259,7 @@ static const char *prv_get_distance_string(const char *miles_string, const char 
   const Tuple *metric_tuple = app_sync_get(&data->sync, SPORTS_UNITS_KEY);
   uint8_t is_metric = 1;
   if (metric_tuple != nullptr) {
-    is_metric = MIN(metric_tuple->value->uint8, 1);
+    is_metric = PBL_MIN(metric_tuple->value->uint8, 1);
   }
 
   if (is_metric) {
@@ -292,7 +292,7 @@ static void prv_init(void) {
     TupletCString(SPORTS_CUSTOM_VALUE_KEY, "")
   };
   app_sync_init(&data->sync, data->sync_buffer, sizeof(data->sync_buffer), initial_values,
-                ARRAY_LENGTH(initial_values), prv_sync_tuple_changed_callback,
+                PBL_ARRAY_SIZE(initial_values), prv_sync_tuple_changed_callback,
                 prv_sync_error_callback, data);
 
   data->workout_controller = (WorkoutController){
@@ -312,9 +312,6 @@ static void prv_init(void) {
   data->pace_speed_metric = DEFAULT_PACE_SPEED_METRIC;
   prv_update_scrollable_metrics(data);
   workout_active_window_push(data->active_window);
-
-  // overall reduce the sniff-mode latency at the expense of some power...
-  app_comm_set_sniff_interval(SNIFF_INTERVAL_REDUCED);
 
   health_service_set_heart_rate_sample_period(1 /* interval_s */);
   health_service_events_subscribe(prv_health_service_event_handler, data);

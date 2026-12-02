@@ -7,6 +7,11 @@ pbl_clar_test(test_interval_timer
     tests/fakes/fake_rtc.c
 )
 
+pbl_clar_test(test_kernel_applib_state
+  SOURCES
+    pebble/kernel/kernel_applib_state.c
+)
+
 pbl_clar_test(test_remote_input
   SOURCES
     pebble/kernel/remote_input.c
@@ -14,7 +19,6 @@ pbl_clar_test(test_remote_input
     subsys/input/input.c
   DEFINES
     CONFIG_SERVICE_TOUCH
-    PBL_NO_LINKER_SCRIPT=1
 )
 
 pbl_clar_test(test_rand

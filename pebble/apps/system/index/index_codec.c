@@ -41,8 +41,8 @@ uint8_t index_adpcm_encode_sample(IndexAdpcm *state, int16_t sample) {
     code |= 1;
     delta += step >> 2;
   }
-  state->predictor = CLIP(state->predictor + ((code & 8) ? -delta : delta), INT16_MIN, INT16_MAX);
-  state->index = CLIP(state->index + s_index_steps[code & 7], 0, 88);
+  state->predictor = PBL_CLAMP(state->predictor + ((code & 8) ? -delta : delta), INT16_MIN, INT16_MAX);
+  state->index = PBL_CLAMP(state->index + s_index_steps[code & 7], 0, 88);
   return code;
 }
 
@@ -84,8 +84,8 @@ int32_t index_level_db10(uint32_t x) {
 
 uint8_t index_level_update(int32_t *peak_db10, uint32_t rms) {
   const int32_t db = index_level_db10(rms);
-  *peak_db10 = MAX(MAX(MIN_PEAK_DB10, db), *peak_db10 - PEAK_FALL);
-  return CLIP((db - QUIET_DB10) * 255 / (*peak_db10 - QUIET_DB10), 0, 255);
+  *peak_db10 = PBL_MAX(PBL_MAX(MIN_PEAK_DB10, db), *peak_db10 - PEAK_FALL);
+  return PBL_CLAMP((db - QUIET_DB10) * 255 / (*peak_db10 - QUIET_DB10), 0, 255);
 }
 
 // Calibration: SILENCE_MS is the pause that ends a question. Speech starts SPEECH_DB10 above the
@@ -119,11 +119,11 @@ bool index_endpoint_update(IndexEndpoint *ep, uint32_t rms, int32_t ms) {
     ep->block_ms = 0;
   }
   ep->block_ms += ms;
-  const int32_t db = MAX(index_level_db10(rms), EP_MIN_DB10);
-  ep->block_min_db10[ep->block] = MIN(ep->block_min_db10[ep->block], db);
+  const int32_t db = PBL_MAX(index_level_db10(rms), EP_MIN_DB10);
+  ep->block_min_db10[ep->block] = PBL_MIN(ep->block_min_db10[ep->block], db);
   int32_t floor_db10 = ep->elapsed_ms <= EP_WARMUP_MS + EP_BLOCK_MS ? EP_MIN_DB10 : EP_NO_FRAMES;
   for (int i = 0; i < INDEX_ENDPOINT_BLOCKS; i++) {
-    floor_db10 = MIN(floor_db10, ep->block_min_db10[i]);
+    floor_db10 = PBL_MIN(floor_db10, ep->block_min_db10[i]);
   }
   ep->loud_ms = db >= floor_db10 + EP_SPEECH_DB10 ? ep->loud_ms + ms : 0;
   ep->quiet_ms = db >= floor_db10 + EP_PAUSE_DB10 ? 0 : ep->quiet_ms + ms;

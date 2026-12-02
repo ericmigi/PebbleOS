@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig CRYPTO_HW
+    bool "Hardware crypto accelerators"
+    depends on CRYPTO
+    help
+      Crypto engine class (pbl/drivers/crypto.h) and its drivers,
+      which the crypto subsystem uses instead of computing in software.
+
+if CRYPTO_HW
+
+rsource "Kconfig.nrf_cracen"
+rsource "Kconfig.sf32lb"
+
+endif # CRYPTO_HW

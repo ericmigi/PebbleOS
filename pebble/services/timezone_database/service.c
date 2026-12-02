@@ -6,12 +6,12 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timezone_database.h>
 #include <pbl/util/size.h>
 #include <pbl/util/units.h>
 
+#include <pebble/services/clock.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timezone_database.h>
 #include <resource/resource.h>
 #include <resource/resource_ids.auto.h>
 
@@ -135,7 +135,7 @@ bool timezone_database_load_region_name(uint16_t region_id, char *region_name) {
   // Read the continent index, which is the first byte
   uint8_t continent_index = 0;
   prv_database_read(region_offset, &continent_index, sizeof(continent_index));
-  PBL_ASSERTN(continent_index < ARRAY_LENGTH(CONTINENT_NAMES));
+  PBL_ASSERTN(continent_index < PBL_ARRAY_SIZE(CONTINENT_NAMES));
 
   // Copy the continent name into our buffer, followed by a slash.
   const int continent_name_length = strlen(CONTINENT_NAMES[continent_index]);

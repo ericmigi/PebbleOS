@@ -4,9 +4,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <pbl/services/imaging.h>
-#include <pbl/services/music.h>
-#include <pbl/services/vibes/vibe_score.h>
 #include <pbl/util/size.h>
 
 #include <applib/fonts/fonts.h>
@@ -14,6 +11,9 @@
 #include <applib/graphics/graphics.h>
 #include <applib/ui/window_private.h>
 #include <clar.h>
+#include <pebble/services/imaging.h>
+#include <pebble/services/music.h>
+#include <pebble/services/vibes/vibe_score.h>
 #include <shell/system_theme.h>
 
 // Fakes
@@ -77,9 +77,6 @@ bool music_skip_seeks_within_track(void) {
 void music_command_send(MusicCommand command) {
 }
 
-void music_request_reduced_latency(bool reduced_latency) {
-}
-
 void music_request_low_latency_for_period(uint32_t period_ms) {
 }
 
@@ -106,6 +103,12 @@ const struct GBitmap *music_album_art_lock(void) {
 void music_album_art_unlock(void) {
   cl_assert(s_album_art_lock_depth > 0);
   s_album_art_lock_depth--;
+}
+
+void music_album_art_retain(void) {
+}
+
+void music_album_art_release(void) {
 }
 
 bool music_album_art_is_current(void) {
@@ -147,6 +150,11 @@ bool imaging_request_album_art(uint8_t token, ImagingFormat format, uint16_t wid
 static bool s_prefs_music_show_volume_controls;
 static bool s_prefs_music_show_progress_bar;
 static bool s_prefs_music_show_album_art;
+static bool s_left_handed;
+
+bool sys_display_orientation_is_left(void) {
+  return s_left_handed;
+}
 
 bool shell_prefs_get_music_show_volume_controls(void) {
   return s_prefs_music_show_volume_controls;
@@ -243,6 +251,7 @@ GContext *graphics_context_get_current_context(void) {
 }
 
 void test_music__initialize(void) {
+  s_left_handed = false;
   s_music_title[0] = '\0';
   s_music_artist[0] = '\0';
   s_music_play_state = MusicPlayStateUnknown;
@@ -580,5 +589,81 @@ void test_music__album_art_pref_toggled_off(void) {
 
   prv_render();
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_NAMED_PBI_FILE("test_music__playing")));
+#endif
+}
+
+void test_music__left_hand_content_stays_beside_bar(void) {
+  s_left_handed = true;
+  prv_set_now_playing("Just Like Heaven", "The Cure");
+  s_music_play_state = MusicPlayStatePlaying;
+  prv_launch_app_and_render();
+  MusicAppData *data = app_state_get_user_data();
+  cl_assert_equal_i(data->action_bar.layer.frame.origin.x, 0);
+#if PBL_RECT
+  GRect icon_frame;
+  layer_get_global_frame(&data->cassette_layer.layer, &icon_frame);
+  cl_assert_equal_i(icon_frame.origin.x, ACTION_BAR_WIDTH + prv_config()->horizontal_margin);
+  cl_assert_equal_i(data->artist_text_layer.layer.frame.origin.x,
+                    ACTION_BAR_WIDTH + prv_config()->horizontal_margin);
+#endif
+}
+
+void test_music__left_hand_album_art_uses_content_bounds(void) {
+#if PBL_RECT && MUSIC_ALBUM_ART_SUPPORTED
+  s_left_handed = true;
+  prv_set_now_playing("Just Like Heaven", "The Cure");
+  s_music_play_state = MusicPlayStatePlaying;
+  s_prefs_music_show_album_art = true;
+  prv_receive_album_art();
+  prv_launch_app_and_render();
+  MusicAppData *data = app_state_get_user_data();
+  cl_assert(data->has_album_art);
+  cl_assert_equal_i(data->album_art_layer.frame.origin.x, ACTION_BAR_WIDTH);
+  cl_assert_equal_i(grect_get_max_x(&data->album_art_layer.frame), PBL_DISPLAY_WIDTH);
+  cl_assert_equal_i(data->artist_text_layer.layer.frame.origin.x, ACTION_BAR_WIDTH);
+  const GRect title = prv_art_title_rect();
+  cl_assert_equal_i(grect_get_max_x(&title), PBL_DISPLAY_WIDTH - 7);
+#endif
+}
+
+void test_music__left_hand_playing(void) {
+  s_left_handed = true;
+  prv_set_now_playing("Just Like Heaven", "The Cure");
+  s_music_play_state = MusicPlayStatePlaying;
+  s_music_track_pos_ms = 75 * 1000;
+  s_music_track_length_ms = 245 * 1000;
+  s_music_progress_supported = true;
+
+  prv_launch_app_and_render();
+  cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+void test_music__left_hand_playing_long_text(void) {
+  s_left_handed = true;
+  prv_set_now_playing("It Could Be The First Day Of Springtime", "Godspeed You! Black Emperor");
+  s_music_play_state = MusicPlayStatePlaying;
+  s_music_track_pos_ms = 754 * 1000;
+  s_music_track_length_ms = 3945 * 1000;
+  s_music_progress_supported = true;
+
+  prv_launch_app_and_render();
+  cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+void test_music__left_hand_playing_album_art(void) {
+#if MUSIC_ALBUM_ART_SUPPORTED
+  s_left_handed = true;
+  prv_set_now_playing("Crumbling Castle", "King Gizzard & The Lizard Wizard");
+  s_music_play_state = MusicPlayStatePlaying;
+  s_music_track_pos_ms = 75 * 1000;
+  s_music_track_length_ms = 644 * 1000;
+  s_music_progress_supported = true;
+  s_music_now_playing_generation = 1;
+  s_imaging_supported = true;
+  s_prefs_music_show_album_art = true;
+  prv_receive_album_art();
+
+  prv_launch_app_and_render();
+  cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 #endif
 }

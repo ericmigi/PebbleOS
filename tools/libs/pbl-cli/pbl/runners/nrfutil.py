@@ -18,7 +18,8 @@ class NrfUtilRunner(Runner):
     def capabilities(cls):
         return RunnerCaps(
             commands={"flash", "erase"},
-            flash_resources=True,
+            flash_data=True,
+            erase_code=True,
         )
 
     @property
@@ -29,8 +30,18 @@ class NrfUtilRunner(Runner):
         prefix = "nrfutil device "
         if ext_mem:
             prefix += f"--x-ext-mem-config-file {self.quote(self._ext_mem_config)} "
-        # Only debug probes: other Nordic USB devices, e.g. a PPK2, enumerate too
-        self.call(f"{prefix}{command} --traits jlink")
+        # Only debug probes: other Nordic USB devices, e.g. a PPK2, enumerate too.
+        # Without a serial number, nrfutil acts on every probe attached.
+        selector = "--traits jlink"
+        serial = self._probe_serial()
+        if serial:
+            selector += f" --serial-number {self.quote(serial)}"
+        self.call(f"{prefix}{command} {selector}")
+
+    def _probe_serial(self):
+        # The lab names a probe VID:PID[:SERIAL]
+        fields = (self.cfg.probe or "").split(":")
+        return fields[2] if len(fields) > 2 else None
 
     def _program(self, hex_file):
         self._nrfutil(
@@ -52,17 +63,14 @@ class NrfUtilRunner(Runner):
             end = start + size - 1
             self._nrfutil(f"erase --pages {start:#x}-{end:#x}", ext_mem=True)
 
-    def _program_resources(self):
+    def _program_data(self, file, offset):
         with tempfile.TemporaryDirectory() as tmp:
-            hex_file = os.path.join(tmp, "resources.hex")
+            hex_file = os.path.join(tmp, "data.hex")
             if not self.cfg.dry_run:
                 from intelhex import IntelHex
 
                 image = IntelHex()
-                image.loadbin(
-                    self.cfg.resources_file,
-                    offset=QSPI_XIP_BASE + self.cfg.resources_address,
-                )
+                image.loadbin(file, offset=QSPI_XIP_BASE + offset)
                 image.write_hex_file(hex_file)
             self._nrfutil(
                 f"program --firmware {self.quote(hex_file)} --options "
@@ -73,11 +81,16 @@ class NrfUtilRunner(Runner):
 
     def do_run(self, command):
         if command == "flash":
-            if self.cfg.resources_file:
-                self._check_ext_mem("flash resources")
-            self._program(self.cfg.hex_file)
-            if self.cfg.resources_file:
-                self._program_resources()
+            if self.cfg.data_files:
+                self._check_ext_mem("write files to the flash")
+            if self.cfg.erase_code:
+                # The end address is inclusive
+                address, size = self.cfg.erase_code
+                self._nrfutil(f"erase --pages {address:#x}-{address + size - 1:#x}")
+            for hex_file in self.cfg.flash_files:
+                self._program(hex_file)
+            for file, offset in self.cfg.data_files:
+                self._program_data(file, offset)
             self._nrfutil("reset")
         elif command == "erase":
             self._erase_ranges()

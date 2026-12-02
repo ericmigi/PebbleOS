@@ -4,13 +4,13 @@
 #include "test_timeline_app_includes.h"
 
 #include <pbl/kernel/assert.h>
-#include <pbl/services/timeline/timeline_resources.h>
 #include <pbl/util/math.h>
 #include <pbl/util/units.h>
 
 #include <apps/system/timeline/timeline.h>
 #include <fake_settings.h>
 #include <fixtures/screen_grid.h>
+#include <pebble/services/timeline/timeline_resources.h>
 #include <resource/resource.h>
 #include <resource/resource_ids.auto.h>
 
@@ -22,8 +22,16 @@ typedef struct TimelineTestData {
 } TimelineTestData;
 
 TimelineTestData s_data;
+static bool s_relationship_only;
+static bool s_action_bar_on_right = true;
+
+bool action_bar_layer_is_on_right(void) {
+  return s_action_bar_on_right;
+}
 
 void test_timeline_list_view__initialize(void) {
+  s_action_bar_on_right = true;
+  s_relationship_only = false;
   fake_app_state_init();
   load_system_resources_fixture();
 
@@ -109,15 +117,15 @@ static void prv_assert_title_centered(Window *window, TimelineLayout *layout) {
   const int16_t right = PBL_DISPLAY_WIDTH - timeline_layer_get_ideal_sidebar_width() - 15;
   for (int16_t y = PBL_DISPLAY_HEIGHT / 4; y < 3 * PBL_DISPLAY_HEIGHT / 4; y++) {
     const GBitmapDataRowInfo row = gbitmap_get_data_row_info(bitmap, y);
-    for (int16_t x = row.min_x; x < MIN(row.max_x + 1, right); x++) {
+    for (int16_t x = row.min_x; x < PBL_MIN(row.max_x + 1, right); x++) {
       if (row.data[x] == GColorBlackARGB8) {
-        top = MIN(top, y);
-        bottom = MAX(bottom, y);
+        top = PBL_MIN(top, y);
+        bottom = PBL_MAX(bottom, y);
       }
     }
   }
   cl_assert(top <= bottom);
-  cl_assert(ABS(top + bottom - PBL_DISPLAY_HEIGHT) <= 4);
+  cl_assert(PBL_ABS(top + bottom - PBL_DISPLAY_HEIGHT) <= 4);
   for (size_t i = 0; i < num_other_text; i++) {
     other_text[i]->color = colors[i];
   }
@@ -127,7 +135,7 @@ static void prv_assert_title_centered(Window *window, TimelineLayout *layout) {
 static void prv_create_list_view_and_render(ListViewConfig *config) {
   pin_db_init();
 
-  for (int i = 0; i < (int)ARRAY_LENGTH(config->pins); i++) {
+  for (int i = 0; i < (int)PBL_ARRAY_SIZE(config->pins); i++) {
     if (config->pins[i]) {
       prv_add_timeline_item(config->pins[i], config->past, i);
     }
@@ -179,6 +187,21 @@ static void prv_create_list_view_and_render(ListViewConfig *config) {
   }
 #endif
   window_render(&window, fake_graphics_context_get_context());
+
+  if (s_relationship_only) {
+    FrameBuffer *fb = fake_graphics_context_get_framebuffer();
+    GContext *ctx = fake_graphics_context_get_context();
+    framebuffer_clear(fb);
+    graphics_context_init(ctx, fb, GContextInitializationMode_App);
+    cl_assert_equal_i(timeline_layer.relbar_layer.curr_rel_bar.rel_bar_type,
+                      RelationshipBarTypeOverlap);
+    timeline_layer.relbar_layer.curr_rel_bar.anim_offset = 20;
+    Layer *relbar = &timeline_layer.relbar_layer.layer;
+    layer_set_hidden(relbar, false);
+    graphics_context_set_fill_color(ctx, GColorBlack);
+    graphics_fill_rect(ctx, &ctx->dest_bitmap.bounds);
+    relbar->update_proc(relbar, ctx);
+  }
 
   timeline_layer_deinit(&timeline_layer);
   timeline_model_deinit();
@@ -444,4 +467,80 @@ void test_timeline_list_view__content_sizes_all_day(void) {
     screen_grid_add(&grid, fake_graphics_context_get_context(), size, 1);
   }
   screen_grid_check(&grid, TEST_PBI_FILE);
+}
+
+#if PBL_RECT
+static uint8_t prv_pixel(const GBitmap *bitmap, int x, int y) {
+  GBitmapDataRowInfo row = gbitmap_get_data_row_info(bitmap, y);
+  if (x < row.min_x || x > row.max_x) {
+    return 0;
+  }
+  return prv_raw_image_get_value_for_format(row.data, x, 0, bitmap->row_size_bytes,
+                                            gbitmap_get_bits_per_pixel(gbitmap_get_format(bitmap)),
+                                            gbitmap_get_format(bitmap));
+}
+
+#endif
+
+void test_timeline_list_view__left_hand_overlap_bars_mirror_right_hand(void) {
+#if PBL_RECT
+  s_relationship_only = true;
+  prv_create_and_render_title_and_subtitle(false, PBL_MIN_PER_HOUR);
+  GBitmap *bitmap = &fake_graphics_context_get_context()->dest_bitmap;
+  uint8_t *right = malloc(PBL_DISPLAY_WIDTH * PBL_DISPLAY_HEIGHT);
+  cl_assert(right != nullptr);
+  for (int y = 0; y < PBL_DISPLAY_HEIGHT; y++) {
+    for (int x = 0; x < PBL_DISPLAY_WIDTH; x++) {
+      right[y * PBL_DISPLAY_WIDTH + x] = prv_pixel(bitmap, x, y);
+    }
+  }
+  s_action_bar_on_right = false;
+  prv_create_and_render_title_and_subtitle(false, PBL_MIN_PER_HOUR);
+  int changed_pixels = 0;
+  for (int y = 0; y < PBL_DISPLAY_HEIGHT; y++) {
+    for (int x = 0; x < PBL_DISPLAY_WIDTH; x++) {
+      const uint8_t expected = right[y * PBL_DISPLAY_WIDTH + PBL_DISPLAY_WIDTH - 1 - x];
+      cl_assert_equal_i(prv_pixel(bitmap, x, y), expected);
+      changed_pixels += expected != right[0];
+    }
+  }
+  cl_assert(changed_pixels > 0);
+  free(right);
+#endif
+}
+
+void test_timeline_list_view__left_hand_title_and_subtitle_overlap_future(void) {
+  s_action_bar_on_right = false;
+  prv_create_and_render_title_and_subtitle(false /* past */, PBL_MIN_PER_HOUR);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_timeline_list_view__left_hand_title_and_subtitle_free_time_past(void) {
+  s_action_bar_on_right = false;
+  prv_create_and_render_title_and_subtitle(true /* past */, 5 /* first_duration_m */);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_timeline_list_view__left_hand_pin_and_dot_future(void) {
+  s_action_bar_on_right = false;
+  prv_create_and_render_pin_and_dot(false /* past */);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_timeline_list_view__left_hand_day_sep_tomorrow_future(void) {
+  s_action_bar_on_right = false;
+  prv_create_and_render_day_sep_tomorrow(false /* past */);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_timeline_list_view__left_hand_pin_and_fin_past(void) {
+  s_action_bar_on_right = false;
+  prv_create_and_render_pin_and_fin(true /* past */);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+}
+
+void test_timeline_list_view__left_hand_all_day_future(void) {
+  s_action_bar_on_right = false;
+  prv_create_and_render_all_day(false /* past */);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
 }

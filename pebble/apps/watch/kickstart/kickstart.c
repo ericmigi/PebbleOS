@@ -6,9 +6,6 @@
 #include <string.h>
 
 #include <pbl/kernel/time.h>
-#include <pbl/services/activity/health_util.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/time.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
 #include <pbl/util/testing.h>
@@ -23,13 +20,18 @@
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/ui.h>
 #include <apps/system/timeline/text_node.h>
+#include <pebble/services/activity/health_util.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/time.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
 
-#define EMERY_SCREEN_RES    (PBL_DISPLAY_WIDTH == 200 && PBL_DISPLAY_HEIGHT == 228)
-#define SNOWY_SCREEN_RES    (PBL_DISPLAY_WIDTH == 144 && PBL_DISPLAY_HEIGHT == 168)
-#define SPALDING_SCREEN_RES (PBL_DISPLAY_WIDTH == 180 && PBL_DISPLAY_HEIGHT == 180)
-#define GETAFIX_SCREEN_RES  (PBL_DISPLAY_WIDTH == 260 && PBL_DISPLAY_HEIGHT == 260)
+// The face is laid out for four displays. Any other takes the layout of the one of its shape
+// that is nearest in size.
+#define EMERY_SCREEN_RES  (PBL_RECT && PBL_DISPLAY_HEIGHT >= 228)
+#define BASALT_SCREEN_RES (PBL_RECT && PBL_DISPLAY_HEIGHT < 228)
+#define CHALK_SCREEN_RES  (PBL_ROUND && PBL_DISPLAY_WIDTH < 260)
+#define GABBRO_SCREEN_RES (PBL_ROUND && PBL_DISPLAY_WIDTH >= 260)
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // UI Utils
@@ -98,7 +100,7 @@ static GPoint prv_steps_to_point(int32_t cur, int32_t total, GRect frame) {
 #elif PBL_ROUND
   // Simply a calculated point on the circumference
   const int32_t angle = DIV_X(360 * MULT_X(cur, total));
-  return gpoint_from_polar(frame, GOvalScaleModeFitCircle, DEG_TO_TRIGANGLE(angle));
+  return gpoint_from_polar(frame, GOvalScaleModeFitCircle, PBL_DEG_TO_TRIGANGLE(angle));
 #endif
 }
 
@@ -106,8 +108,8 @@ static GPoint prv_steps_to_point(int32_t cur, int32_t total, GRect frame) {
 static GPoint prv_inset_point(GRect *frame, GPoint outer_point, int32_t inset_amount) {
   // Insets the given point by the specified amount
   return (GPoint){
-    .x = MAX(inset_amount - 1, MIN(outer_point.x, frame->size.w - inset_amount)),
-    .y = MAX(inset_amount - 1, MIN(outer_point.y, frame->size.h - inset_amount))
+    .x = PBL_MAX(inset_amount - 1, PBL_MIN(outer_point.x, frame->size.w - inset_amount)),
+    .y = PBL_MAX(inset_amount - 1, PBL_MIN(outer_point.y, frame->size.h - inset_amount))
   };
 }
 #endif
@@ -161,7 +163,7 @@ static void prv_draw_outer_ring(GContext *ctx, int32_t current, int32_t total,
   // start the path with start_outer_point
   path.points[path.num_points++] = start_outer_point;
   // loop through and add all the corners b/w start and end
-  for (uint16_t i = 0; i < ARRAY_LENGTH(corners); i++) {
+  for (uint16_t i = 0; i < PBL_ARRAY_SIZE(corners); i++) {
     if (corners[i] > 0 && corners[i] < current) {
       path.points[path.num_points++] = prv_steps_to_point(corners[i], total, outer_bounds);
     }
@@ -170,7 +172,7 @@ static void prv_draw_outer_ring(GContext *ctx, int32_t current, int32_t total,
   path.points[path.num_points++] = end_outer_point;
   path.points[path.num_points++] = end_inner_point;
   // loop though backwards and add all the corners b/w end and start
-  for (int i = ARRAY_LENGTH(corners) - 1; i >= 0; i--) {
+  for (int i = PBL_ARRAY_SIZE(corners) - 1; i >= 0; i--) {
     if (corners[i] > 0 && corners[i] < current) {
       path.points[path.num_points++] = prv_inset_point(
           &frame, prv_steps_to_point(corners[i], total, outer_bounds), fill_thickness);
@@ -196,7 +198,7 @@ static void prv_draw_outer_ring(GContext *ctx, int32_t current, int32_t total,
 
 #elif PBL_ROUND
   const int32_t degree = total ? (360 * current / total) : 0;
-  const int32_t to_angle = DEG_TO_TRIGANGLE(degree);
+  const int32_t to_angle = PBL_DEG_TO_TRIGANGLE(degree);
   graphics_fill_radial(ctx, outer_bounds, GOvalScaleModeFitCircle, fill_thickness, 0, to_angle);
 #endif
 }
@@ -209,7 +211,7 @@ static void prv_draw_outer_dots(GContext *ctx, GRect bounds) {
   const int num_dots = 12;
   for (int i = 0; i < num_dots; i++) {
     GPoint pos = gpoint_from_polar(inset_bounds, GOvalScaleModeFitCircle,
-                                   DEG_TO_TRIGANGLE(i * 360 / num_dots));
+                                   PBL_DEG_TO_TRIGANGLE(i * 360 / num_dots));
 
     const int dot_radius = 2;
     graphics_context_set_fill_color(ctx, GColorDarkGray);
@@ -256,7 +258,7 @@ static void prv_draw_steps_and_shoe(GContext *ctx, const char *steps_buffer, GFo
   bounds.origin.y += screen_is_obstructed ? (has_bpm ? 74 : 66) : (has_bpm ? 114 : 96);
 #elif EMERY_SCREEN_RES
   bounds.origin.y += screen_is_obstructed ? 113 : 158;
-#elif SNOWY_SCREEN_RES
+#elif BASALT_SCREEN_RES
   if (screen_is_obstructed) {
     bounds = grect_inset(bounds, GEdgeInsets(0, 20));
   }
@@ -269,14 +271,14 @@ static void prv_draw_steps_and_shoe(GContext *ctx, const char *steps_buffer, GFo
   icon_bounds.origin.y += 9;  // icon top offset
 #elif EMERY_SCREEN_RES
   icon_bounds.origin.y += (46 - icon_bounds.size.h); // icon top offset
-#elif SNOWY_SCREEN_RES
+#elif BASALT_SCREEN_RES
   icon_bounds.origin.x = screen_is_obstructed ? bounds.origin.x // icon_left offset
                                               : (bounds.size.w / 2) - (icon_bounds.size.w / 2);
   icon_bounds.origin.y += screen_is_obstructed ? 84 : 22; // icon top offset
-#elif SPALDING_SCREEN_RES
+#elif CHALK_SCREEN_RES
   icon_bounds.origin.x = (bounds.size.w / 2) - (icon_bounds.size.w / 2);
   icon_bounds.origin.y += 27; // icon top offset
-#elif GETAFIX_SCREEN_RES
+#elif GABBRO_SCREEN_RES
   icon_bounds.origin.x = (bounds.size.w / 2) - (icon_bounds.size.w / 2);
   icon_bounds.origin.y += 39; // icon top offset
 #endif
@@ -289,14 +291,14 @@ static void prv_draw_steps_and_shoe(GContext *ctx, const char *steps_buffer, GFo
   bounds.origin.x += 62; // steps text left offset
 #elif EMERY_SCREEN_RES
   const GTextAlignment alignment = GTextAlignmentRight;
-#elif SNOWY_SCREEN_RES
+#elif BASALT_SCREEN_RES
   const GTextAlignment alignment =
       screen_is_obstructed ? GTextAlignmentRight : GTextAlignmentCenter;
   bounds.origin.y += screen_is_obstructed ? 65 : 108; // steps text top offset
-#elif SPALDING_SCREEN_RES
+#elif CHALK_SCREEN_RES
   const GTextAlignment alignment = GTextAlignmentCenter;
   bounds.origin.y += 113; // steps text top offset
-#elif GETAFIX_SCREEN_RES
+#elif GABBRO_SCREEN_RES
   const GTextAlignment alignment = GTextAlignmentCenter;
   bounds.origin.y += 163; // steps text top offset
 #endif
@@ -331,11 +333,11 @@ static void prv_draw_time(GContext *ctx, GFont time_font, GFont am_pm_font, GRec
   bounds.origin.y = screen_is_obstructed ? (has_bpm ? 13 : 23) : (has_bpm ? 36 : 53);
 #elif EMERY_SCREEN_RES
   bounds.origin.y = screen_is_obstructed ? -12 : 6;
-#elif SNOWY_SCREEN_RES
+#elif BASALT_SCREEN_RES
   bounds.origin.y = screen_is_obstructed ? 4 : 47;
-#elif SPALDING_SCREEN_RES
+#elif CHALK_SCREEN_RES
   bounds.origin.y = 50;
-#elif GETAFIX_SCREEN_RES
+#elif GABBRO_SCREEN_RES
   bounds.origin.y = 72;
 #endif
 
@@ -394,13 +396,13 @@ static void prv_base_layer_update_proc(Layer *layer, GContext *ctx) {
 
   bounds.size.h = unobstructed_bounds.size.h;
 
-#if SNOWY_SCREEN_RES
+#if BASALT_SCREEN_RES
   const int16_t fill_thickness = screen_is_obstructed ? 10 : 11;
 #elif EMERY_SCREEN_RES
   const int16_t fill_thickness = screen_is_obstructed ? 5 : 13;
-#elif SPALDING_SCREEN_RES
+#elif CHALK_SCREEN_RES
   const int16_t fill_thickness = (bounds.size.h - grect_inset(bounds, GEdgeInsets(15)).size.h) / 2;
-#elif GETAFIX_SCREEN_RES
+#elif GABBRO_SCREEN_RES
   const int16_t fill_thickness = (bounds.size.h - grect_inset(bounds, GEdgeInsets(20)).size.h) / 2;
 #endif
 
@@ -408,13 +410,13 @@ static void prv_base_layer_update_proc(Layer *layer, GContext *ctx) {
   const bool has_passed_goal = (data->current_steps > data->typical_steps);
   const GColor fill_color = has_passed_goal ? GColorJaegerGreen : GColorVividCerulean;
   const GColor text_color = has_passed_goal ? GColorJaegerGreen : GColorVividCerulean;
-#if SNOWY_SCREEN_RES
+#if BASALT_SCREEN_RES
   GBitmap *shoe = has_passed_goal
                       ? (screen_is_obstructed ? &data->shoe_green_small : &data->shoe_green)
                       : (screen_is_obstructed ? &data->shoe_blue_small : &data->shoe_blue);
 #else
   GBitmap *shoe = has_passed_goal ? &data->shoe_green : &data->shoe_blue;
-#endif // SNOWY_SCREEN_RES
+#endif // BASALT_SCREEN_RES
 #else
   const GColor fill_color = GColorDarkGray;
   const GColor text_color = GColorWhite;
@@ -433,7 +435,7 @@ static void prv_base_layer_update_proc(Layer *layer, GContext *ctx) {
   const int goal_line_width = 4;
 
   // draw yellow goal line
-  prv_draw_goal_line(ctx, data->typical_steps, MAX(data->daily_steps_avg, data->typical_steps),
+  prv_draw_goal_line(ctx, data->typical_steps, PBL_MAX(data->daily_steps_avg, data->typical_steps),
                      goal_line_length, goal_line_width, bounds, GColorYellow);
 
   const bool has_bpm = (data->current_bpm > 0);
@@ -506,7 +508,7 @@ static void prv_normalize_data(KickstartData *data) {
   // to a slightly more reasonable number.
   // This fixes an integer rounding problem when the value is very small
   const int min_daily_steps_avg = 100;
-  data->daily_steps_avg = MAX(data->daily_steps_avg, min_daily_steps_avg);
+  data->daily_steps_avg = PBL_MAX(data->daily_steps_avg, min_daily_steps_avg);
 
   // increase daily avg 5% more than current steps if current steps is more than 95% of daily avg
   if (data->current_steps >= (data->daily_steps_avg * 95 / 100)) {
@@ -560,12 +562,12 @@ PBL_T_STATIC void prv_window_load_handler(Window *window) {
 #else
   gbitmap_init_with_resource(&data->shoe_blue, RESOURCE_ID_STRIDE_SHOE_BLUE);
   gbitmap_init_with_resource(&data->shoe_green, RESOURCE_ID_STRIDE_SHOE_GREEN);
-#if EMERY_SCREEN_RES || GETAFIX_SCREEN_RES
+#if EMERY_SCREEN_RES || GABBRO_SCREEN_RES
   gbitmap_init_with_resource(&data->heart_icon, RESOURCE_ID_STRIDE_HEART);
   data->steps_font = fonts_get_system_font(FONT_KEY_AGENCY_FB_46_NUMBERS_AM_PM);
   data->time_font = fonts_get_system_font(FONT_KEY_AGENCY_FB_88_NUMBERS_AM_PM);
   data->am_pm_font = fonts_get_system_font(FONT_KEY_AGENCY_FB_88_THIN_NUMBERS_AM_PM);
-#elif SNOWY_SCREEN_RES || SPALDING_SCREEN_RES
+#elif BASALT_SCREEN_RES || CHALK_SCREEN_RES
 #if PBL_RECT
   gbitmap_init_with_resource(&data->shoe_blue_small, RESOURCE_ID_STRIDE_SHOE_BLUE_SMALL);
   gbitmap_init_with_resource(&data->shoe_green_small, RESOURCE_ID_STRIDE_SHOE_GREEN_SMALL);
@@ -612,7 +614,7 @@ PBL_T_STATIC void prv_window_unload_handler(Window *window) {
   gbitmap_deinit(&data->shoe_blue);
   gbitmap_deinit(&data->shoe_green);
 #endif
-#if PBL_COLOR && SNOWY_SCREEN_RES
+#if PBL_COLOR && BASALT_SCREEN_RES
   gbitmap_deinit(&data->shoe_blue_small);
   gbitmap_deinit(&data->shoe_green_small);
 #endif

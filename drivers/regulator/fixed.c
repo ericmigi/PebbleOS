@@ -5,14 +5,18 @@
 
 #include <pbl/devicetree.h>
 #include <pbl/drivers/regulator/fixed.h>
-#include <pbl/kernel/delay.h>
 #include <pbl/util/misc.h>
 
 static const struct pbl_regulator_fixed *prv_fixed(const struct pbl_regulator *reg) {
-  return container_of(reg, const struct pbl_regulator_fixed, reg);
+  return PBL_CONTAINER_OF(reg, const struct pbl_regulator_fixed, reg);
 }
 
+// A rail without an enable GPIO is always on
 static int prv_set(const struct pbl_regulator_fixed *fixed, bool on) {
+  if (!pbl_gpio_is_connected(&fixed->enable)) {
+    return 0;
+  }
+
   return pbl_gpio_set_raw(&fixed->enable, fixed->active_high == on);
 }
 
@@ -20,8 +24,8 @@ static int prv_init(const struct pbl_regulator *reg) {
   const struct pbl_regulator_fixed *fixed = prv_fixed(reg);
   int ret;
 
-  if (pbl_device_init(&fixed->enable.port->dev) != 0) {
-    return -ENODEV;
+  if (!pbl_gpio_is_connected(&fixed->enable)) {
+    return 0;
   }
 
   ret = pbl_gpio_configure(&fixed->enable,
@@ -34,19 +38,7 @@ static int prv_init(const struct pbl_regulator *reg) {
 }
 
 static int prv_enable(const struct pbl_regulator *reg) {
-  const struct pbl_regulator_fixed *fixed = prv_fixed(reg);
-  int ret;
-
-  ret = prv_set(fixed, true);
-  if (ret != 0) {
-    return ret;
-  }
-
-  if (fixed->startup_delay_us != 0U) {
-    pbl_busy_wait_us(fixed->startup_delay_us);
-  }
-
-  return 0;
+  return prv_set(prv_fixed(reg), true);
 }
 
 static int prv_disable(const struct pbl_regulator *reg) {

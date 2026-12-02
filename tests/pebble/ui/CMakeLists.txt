@@ -10,6 +10,17 @@ pbl_clar_test(test_layer
   DEFINES CONFIG_TOUCH
 )
 
+pbl_clar_test(test_action_bar_layer
+  SOURCES
+    pebble/applib/graphics/gtypes.c
+    pebble/applib/graphics/gcolor_definitions.c
+    tests/fakes/fake_gbitmap_png.c
+    pebble/applib/ui/layer.c
+    pebble/applib/ui/action_bar_layer.c
+  PLATFORMS emery gabbro
+  DEFINES CONFIG_ORIENTATION_MANAGER
+)
+
 pbl_clar_test(test_layer_rect
   SOURCES
     pebble/applib/graphics/graphics_private_raw.c
@@ -211,6 +222,7 @@ pbl_clar_test(test_action_menu_layer
   MODULES gtypes
   SOURCES
     pebble/applib/ui/action_menu_layer.c
+    pebble/applib/ui/action_menu_theme.c
     pebble/applib/ui/layer.c
     pebble/applib/ui/scroll_layer.c
     pebble/applib/ui/menu_layer.c
@@ -273,6 +285,7 @@ pbl_clar_test(test_action_menu_window
     tests/stubs/stubs_system_theme.c
     pebble/applib/ui/action_menu_hierarchy.c
     pebble/applib/ui/action_menu_layer.c
+    pebble/applib/ui/action_menu_theme.c
     pebble/applib/ui/action_menu_window.c
     pebble/applib/ui/crumbs_layer.c
     pebble/applib/ui/window.c
@@ -328,7 +341,7 @@ pbl_clar_test(test_notification_window
     tests/stubs/stubs_clock.c
     pebble/services/clock/time.c
   PLATFORMS emery gabbro flint
-  DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1
+  DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1 CONFIG_NOTIFICATION_IMAGE_RECENTS=0
   OVERRIDES dummy_board
   TEST_IMAGES
 )
@@ -345,6 +358,7 @@ pbl_clar_test(test_simple_dialog
     tests/fakes/fake_gbitmap_get_data_row.c
     tests/fakes/fake_rtc.c
     tests/stubs/stubs_animation.c
+    tests/fixtures/screen_grid.c
     tests/stubs/stubs_system_theme.c
     pebble/applib/ui/dialogs/simple_dialog.c
     pebble/applib/ui/dialogs/dialog.c
@@ -428,7 +442,35 @@ pbl_clar_test(test_expandable_dialog
     pebble/applib/ui/shadows.c
     pebble/applib/ui/window.c
   PLATFORMS gabbro
-  DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1
+  DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1 CONFIG_ORIENTATION_MANAGER
+  OVERRIDES dummy_board
+  TEST_IMAGES
+)
+
+pbl_clar_test(test_actionable_dialog
+  MODULES resources graphics_bitdepth gdraw text_render png text_layer
+  SOURCES
+    pebble/applib/graphics/gtransform.c
+    pebble/applib/graphics/text_resources.c
+    pebble/applib/ui/layer.c
+    pebble/applib/ui/menu_layer_system_cells.c
+    pebble/shell/system_theme_style.c
+    subsys/logging/hexdump.c
+    tests/fakes/fake_gbitmap_get_data_row.c
+    tests/fakes/fake_rtc.c
+    tests/stubs/stubs_animation.c
+    tests/stubs/stubs_system_theme.c
+    pebble/applib/ui/action_bar_layer.c
+    pebble/applib/ui/animation_interpolate.c
+    pebble/applib/ui/dialogs/actionable_dialog.c
+    pebble/applib/ui/dialogs/dialog.c
+    pebble/applib/ui/dialogs/dialog_private.c
+    pebble/applib/ui/kino/kino_layer.c
+    pebble/applib/ui/kino/kino_player.c
+    pebble/applib/ui/kino/kino_reel_custom.c
+    pebble/applib/ui/window.c
+  PLATFORMS gabbro
+  DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1 CONFIG_ORIENTATION_MANAGER
   OVERRIDES dummy_board
   TEST_IMAGES
 )

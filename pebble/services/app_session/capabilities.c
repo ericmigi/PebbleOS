@@ -3,13 +3,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/kernel/mutex.h>
-#include <pbl/services/app_session.h>
 #include <pbl/settings/settings.h>
 #include <pbl/util/units.h>
 
+#include <kernel/events.h>
+#include <pebble/services/app_session.h>
 #include <process_management/app_install_types.h>
 #include <process_management/app_manager.h>
-#include <system/status_errno.h>
 
 #define APP_SESSION_CAPABILITIES_CACHE_FILENAME "/app_comm"
 
@@ -17,18 +17,18 @@
 
 static PBL_MUTEX_DEFINE(s_mutex);
 
-static status_t prv_open(struct pbl_settings_file *settings_file) {
-  return status_from_errno(pbl_settings_open(settings_file, APP_SESSION_CAPABILITIES_CACHE_FILENAME,
-                                             APP_SESSION_CAPABILITIES_CACHE_FILE_MAX_USED_SPACE));
+static int prv_open(struct pbl_settings_file *settings_file) {
+  return pbl_settings_open(settings_file, APP_SESSION_CAPABILITIES_CACHE_FILENAME,
+                           APP_SESSION_CAPABILITIES_CACHE_FILE_MAX_USED_SPACE);
 }
 
-static status_t prv_open_locked(struct pbl_settings_file *settings_file) {
+static int prv_open_locked(struct pbl_settings_file *settings_file) {
   pbl_mutex_lock(&s_mutex, PBL_FOREVER);
-  status_t status = prv_open(settings_file);
-  if (FAILED(status)) {
+  int ret = prv_open(settings_file);
+  if (ret < 0) {
     pbl_mutex_unlock(&s_mutex);
   }
-  return status;
+  return ret;
 }
 
 static void prv_close_and_unlock(struct pbl_settings_file *settings_file) {
@@ -42,8 +42,7 @@ bool app_session_has_capability(enum pbl_pp_capability capability) {
   const Uuid app_uuid = app_manager_get_current_app_md()->uuid;
 
   struct pbl_settings_file settings_file;
-  status_t open_status = prv_open_locked(&settings_file);
-  bool file_open = PASSED(open_status);
+  bool file_open = prv_open_locked(&settings_file) == 0;
 
   uint64_t cached_capabilities = 0;
   if (file_open) {
@@ -83,16 +82,67 @@ static void prv_rewrite_cb(struct pbl_settings_file *old_file, struct pbl_settin
 
 void app_session_capabilities_evict(const Uuid *app_uuid) {
   struct pbl_settings_file settings_file;
-  if (PASSED(prv_open_locked(&settings_file))) {
+  if (prv_open_locked(&settings_file) == 0) {
     pbl_settings_delete(&settings_file, app_uuid, sizeof(*app_uuid));
     prv_close_and_unlock(&settings_file);
   }
 }
 
+// The capabilities of the system session are kept with those of the apps, under a UUID no app
+// has.
+static const Uuid s_system_key = UUID_INVALID_INIT;
+static struct pbl_pp_capabilities s_system_capabilities;
+
+void app_session_get_system_capabilities(struct pbl_pp_capabilities *capabilities_out) {
+  pbl_mutex_lock(&s_mutex, PBL_FOREVER);
+  *capabilities_out = s_system_capabilities;
+  pbl_mutex_unlock(&s_mutex);
+}
+
+static void prv_set_system_capabilities(const struct pbl_pp_capabilities *capabilities) {
+  struct pbl_settings_file settings_file;
+  struct pbl_pp_capabilities diff;
+
+  pbl_mutex_lock(&s_mutex, PBL_FOREVER);
+  diff.flags = s_system_capabilities.flags ^ capabilities->flags;
+  s_system_capabilities = *capabilities;
+  if (diff.flags != 0U && prv_open(&settings_file) == 0) {
+    pbl_settings_set(&settings_file, &s_system_key, sizeof(s_system_key), capabilities,
+                     sizeof(*capabilities));
+    pbl_settings_close(&settings_file);
+  }
+  pbl_mutex_unlock(&s_mutex);
+
+  if (diff.flags == 0U) {
+    return;
+  }
+
+  PebbleEvent event = {
+    .type = PEBBLE_CAPABILITIES_CHANGED_EVENT,
+    .capabilities.flags_diff = diff,
+  };
+  event_put(&event);
+}
+
+static void prv_session_cb(struct pbl_pp_session *session, enum pbl_pp_session_event event,
+                           void *user_data) {
+  if (event == PBL_PP_SESSION_CAPABILITIES) {
+    const struct pbl_pp_capabilities capabilities = {
+      .flags = pbl_pp_session_get_capabilities(session),
+    };
+
+    prv_set_system_capabilities(&capabilities);
+  }
+}
+
+PBL_PP_SESSION_LISTENER_DEFINE(app_session_capabilities, prv_session_cb, nullptr);
+
 void app_session_capabilities_init(void) {
   struct pbl_settings_file settings_file;
-  if (PASSED(prv_open_locked(&settings_file))) {
+  if (prv_open_locked(&settings_file) == 0) {
     pbl_settings_rewrite(&settings_file, prv_rewrite_cb, nullptr);
+    pbl_settings_get(&settings_file, &s_system_key, sizeof(s_system_key), &s_system_capabilities,
+                     sizeof(s_system_capabilities));
     prv_close_and_unlock(&settings_file);
   }
 }

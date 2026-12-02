@@ -13,7 +13,9 @@ add_compile_options(
   -Wno-missing-field-initializers
 )
 
-add_compile_options(-Werror)
+if(CONFIG_COMPILER_WARNINGS_AS_ERRORS)
+  add_compile_options(-Werror)
+endif()
 
 if(CONFIG_ARCH_POSIX)
   # Host clang does not know some of the GCC-only flags shared with ARM.
@@ -49,13 +51,11 @@ if(CONFIG_ARCH_POSIX)
 else()
   set(pbl_arch_flags
     -fvar-tracking-assignments
-    -mthumb
     -ffreestanding
     -ffunction-sections
     # let --gc-sections drop unreferenced const/data objects too
     -fdata-sections
     -fbuiltin
-    -fno-builtin-itoa
   )
 endif()
 
@@ -74,28 +74,32 @@ if(CONFIG_COMPILER_SAVE_TEMPS)
   list(APPEND pbl_arch_flags -save-temps=obj)
 endif()
 
-if(CONFIG_LTO)
-  list(APPEND pbl_arch_flags
-    -flto
-    -flto-partition=balanced
-    --param lto-partitions=128
-    -fuse-linker-plugin
-    -fno-if-conversion
-    -fno-caller-saves
-    -fira-region=mixed
-    -finline-functions
-    -fconserve-stack
-    --param inline-unit-growth=1
-    --param max-inline-insns-auto=1
-    --param max-cse-path-length=1000
-    --param max-grow-copy-bb-insns=1
-    -fno-hoist-adjacent-loads
-    -fno-optimize-sibling-calls
-    -fno-schedule-insns2
-  )
+if(CONFIG_CPU_CORTEX_M)
+  list(APPEND pbl_arch_flags -mthumb)
 endif()
 
 if(CONFIG_ARCH_POSIX)
+elseif(CONFIG_ARCH_RISCV)
+  if(CONFIG_RISCV_ISA_RV32E)
+    set(pbl_march rv32e)
+    set(pbl_mabi ilp32e)
+  else()
+    set(pbl_march rv32i)
+    set(pbl_mabi ilp32)
+  endif()
+  if(CONFIG_RISCV_ISA_EXT_M)
+    string(APPEND pbl_march m)
+  endif()
+  if(CONFIG_RISCV_ISA_EXT_A)
+    string(APPEND pbl_march a)
+  endif()
+  if(CONFIG_RISCV_ISA_EXT_C)
+    string(APPEND pbl_march c)
+  endif()
+  string(APPEND pbl_march _zicsr_zifencei)
+  # No gp-relative small data: the linker script has no small data sections
+  list(APPEND pbl_arch_flags -march=${pbl_march} -mabi=${pbl_mabi} -mcmodel=medany
+    -msmall-data-limit=0)
 elseif(CONFIG_CPU_STAR_MC1)
   set(pbl_cpu star-mc1)
 elseif(CONFIG_CPU_CORTEX_M33)
@@ -106,6 +110,8 @@ elseif(CONFIG_CPU_CORTEX_M33)
   if(NOT CONFIG_ARMV8_M_DSP)
     string(APPEND pbl_cpu +nodsp)
   endif()
+elseif(CONFIG_CPU_CORTEX_M7)
+  set(pbl_cpu cortex-m7)
 elseif(CONFIG_CPU_CORTEX_M4)
   set(pbl_cpu cortex-m4)
 endif()
@@ -114,15 +120,18 @@ if(pbl_cpu)
 endif()
 
 if(CONFIG_CPU_HAS_FPU)
-  if(CONFIG_ARMV8_M_MAINLINE)
-    list(APPEND pbl_arch_flags -mfloat-abi=softfp -mfpu=fpv5-sp-d16)
+  if(CONFIG_FP_SOFTFP_ABI)
+    list(APPEND pbl_arch_flags -mfloat-abi=softfp)
   else()
-    list(APPEND pbl_arch_flags -mfloat-abi=softfp -mfpu=fpv4-sp-d16)
+    list(APPEND pbl_arch_flags -mfloat-abi=hard)
   endif()
-endif()
-
-if(CONFIG_QEMU)
-  list(APPEND pbl_arch_flags -Dsniprintf=snprintf -D_USE_LONG_TIME_T)
+  if(CONFIG_CPU_HAS_FPU_DOUBLE)
+    list(APPEND pbl_arch_flags -mfpu=fpv5-d16)
+  elseif(CONFIG_ARMV8_M_MAINLINE OR CONFIG_CPU_CORTEX_M7)
+    list(APPEND pbl_arch_flags -mfpu=fpv5-sp-d16)
+  else()
+    list(APPEND pbl_arch_flags -mfpu=fpv4-sp-d16)
+  endif()
 endif()
 
 # Reproducibility: strip the absolute source-root prefix from every
@@ -159,16 +168,3 @@ endif()
 # SHELL: keeps the flag and its argument together; CMake would
 # otherwise fold the repeated -include options into one.
 add_compile_options("SHELL:-include ${PBL_AUTOCONF_H}")
-
-# MAX_FONT_GLYPH_SIZE comes from the SDK platform description.
-execute_process(
-  COMMAND ${PYTHON_EXECUTABLE} -c
-    "import sys; sys.path.insert(0, 'tools'); from pebble_sdk_platform import pebble_platforms; print(pebble_platforms['${PBL_PLATFORM_NAME}']['MAX_FONT_GLYPH_SIZE'])"
-  WORKING_DIRECTORY ${PBL_BASE}
-  OUTPUT_VARIABLE PBL_MAX_FONT_GLYPH_SIZE
-  OUTPUT_STRIP_TRAILING_WHITESPACE
-  COMMAND_ERROR_IS_FATAL ANY
-)
-add_compile_definitions(MAX_FONT_GLYPH_SIZE=${PBL_MAX_FONT_GLYPH_SIZE})
-
-add_compile_definitions(FIRMWARE_OFFSET=${CONFIG_FIRMWARE_OFFSET})

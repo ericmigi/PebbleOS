@@ -106,7 +106,6 @@ def test_notification(dut, phone, blobdb):
     _wait_modal(ui, NOTIFICATION_WINDOW, present=False)
 
 
-@pytest.mark.xfail(reason="a notification the phone deletes stays on screen")
 def test_deleted_notification_leaves_screen(dut, phone, blobdb):
     ui = Ui(dut)
     item_id = uuid.uuid4()
@@ -218,10 +217,10 @@ def test_installed_app(prompt, phone, blobdb):
         Status.SUCCESS
     )
     try:
-        assert any(name in line for line in prompt("app list"))
+        assert any(name in line for line in prompt("pebble app list"))
     finally:
         assert blobdb.delete(Database.APPS, app_uuid) == Status.SUCCESS
-    assert not any(name in line for line in prompt("app list"))
+    assert not any(name in line for line in prompt("pebble app list"))
 
 
 def _glance(creation_time, subtitle):

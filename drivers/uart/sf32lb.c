@@ -6,9 +6,10 @@
 #include <pbl/devicetree.h>
 #include <pbl/drivers/uart/sf32lb.h>
 #include <pbl/kernel/cache.h>
+#include <pbl/kernel/idle.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
-#include <pbl/soc/sf32lb/sleep.h>
+#include <pbl/soc/sf32lb/idle.h>
 #include <pbl/util/bits.h>
 #include <pbl/util/misc.h>
 
@@ -19,7 +20,7 @@
 #define ICR_ERRORS (UART_ICR_PECF | UART_ICR_FECF | UART_ICR_NCF | UART_ICR_ORECF)
 
 static const struct pbl_uart_sf32lb *prv_sf32lb(const struct pbl_uart *uart) {
-  return container_of(uart, const struct pbl_uart_sf32lb, uart);
+  return PBL_CONTAINER_OF(uart, const struct pbl_uart_sf32lb, uart);
 }
 
 static inline uintptr_t prv_reg(const struct pbl_uart_sf32lb *usart, uint32_t offset) {
@@ -56,7 +57,7 @@ static int prv_early_init(const struct pbl_uart *uart) {
     return -EINVAL;
   }
 
-  ret = pbl_device_init(&usart->clk.ctrl->dev);
+  ret = pbl_clk_init(&usart->clk);
   if (ret != 0) {
     return ret;
   }
@@ -76,7 +77,8 @@ static int prv_early_init(const struct pbl_uart *uart) {
   prv_putreg(usart, SF32LB52_USART_CR1_OFFSET, 0U);
   prv_putreg(usart, SF32LB52_USART_CR2_OFFSET, 0U);
   prv_putreg(usart, SF32LB52_USART_CR3_OFFSET, 0U);
-  prv_putreg(usart, SF32LB52_USART_CR1_OFFSET, UART_CR1_TE | UART_CR1_UE);
+  // The receiver stays on, the SoC serial debug port listens through it
+  prv_putreg(usart, SF32LB52_USART_CR1_OFFSET, UART_CR1_TE | UART_CR1_RE | UART_CR1_UE);
 
   return 0;
 }
@@ -95,11 +97,6 @@ static int prv_init(const struct pbl_uart *uart) {
       .src_addr = prv_reg(usart, SF32LB52_USART_RDR_OFFSET),
       .src_addr_width = PBL_DMA_SLAVE_BUSWIDTH_1_BYTE,
     };
-
-    ret = pbl_device_init(&usart->rx_dma->ctrl->dev);
-    if (ret != 0) {
-      return ret;
-    }
 
     ret = pbl_dma_slave_config(usart->rx_dma, &cfg);
     if (ret != 0) {
@@ -221,7 +218,7 @@ static void prv_dma_callback(void *arg, int status) {
 
 static int prv_rx_enable(const struct pbl_uart *uart) {
   const struct pbl_uart_sf32lb *usart = prv_sf32lb(uart);
-  uint32_t cr1 = UART_CR1_RE | UART_CR1_RXNEIE;
+  uint32_t cr1 = UART_CR1_RXNEIE;
   int ret;
 
   (void)prv_getreg(usart, SF32LB52_USART_RDR_OFFSET);
@@ -240,13 +237,13 @@ static int prv_rx_enable(const struct pbl_uart *uart) {
     }
 
     pbl_modifyl(0U, UART_CR3_DMAR, prv_reg(usart, SF32LB52_USART_CR3_OFFSET));
-    cr1 = UART_CR1_RE | UART_CR1_IDLEIE;
+    cr1 = UART_CR1_IDLEIE;
   }
 
   pbl_modifyl(0U, cr1, prv_reg(usart, SF32LB52_USART_CR1_OFFSET));
 
   // The USART does not receive in deep sleep
-  soc_sf32lb_sleep_block(SOC_SF32LB_DEEPSLEEP);
+  pbl_idle_state_block(SOC_SF32LB_IDLE_DEEPSLEEP);
 
   return 0;
 }
@@ -254,15 +251,14 @@ static int prv_rx_enable(const struct pbl_uart *uart) {
 static void prv_rx_disable(const struct pbl_uart *uart) {
   const struct pbl_uart_sf32lb *usart = prv_sf32lb(uart);
 
-  pbl_modifyl(UART_CR1_RE | UART_CR1_RXNEIE | UART_CR1_IDLEIE, 0U,
-              prv_reg(usart, SF32LB52_USART_CR1_OFFSET));
+  pbl_modifyl(UART_CR1_RXNEIE | UART_CR1_IDLEIE, 0U, prv_reg(usart, SF32LB52_USART_CR1_OFFSET));
 
   if (usart->rx_dma != nullptr) {
     (void)pbl_dma_terminate(usart->rx_dma);
     pbl_modifyl(UART_CR3_DMAR, 0U, prv_reg(usart, SF32LB52_USART_CR3_OFFSET));
   }
 
-  soc_sf32lb_sleep_release(SOC_SF32LB_DEEPSLEEP);
+  pbl_idle_state_release(SOC_SF32LB_IDLE_DEEPSLEEP);
 }
 
 void pbl_uart_sf32lb_irq_handler(const struct pbl_uart_sf32lb *usart) {

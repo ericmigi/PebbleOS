@@ -19,8 +19,8 @@ PBL_LOG_MODULE_DEFINE(driver_i2c, CONFIG_DRIVER_I2C_LOG_LEVEL);
 
 PBL_DEVICE_CLASS_DEFINE(pbl_i2c_bus_class, "i2c");
 
-int pbl_i2c_bus_init(const struct pbl_device *dev) {
-  const struct pbl_i2c_bus *bus = container_of(dev, const struct pbl_i2c_bus, dev);
+int pbl_i2c_bus_dev_init(const struct pbl_device *dev) {
+  const struct pbl_i2c_bus *bus = PBL_CONTAINER_OF(dev, const struct pbl_i2c_bus, dev);
 
   *bus->state = (struct pbl_i2c_bus_state){0};
   pbl_sem_init(&bus->state->done, 0, 1);
@@ -96,7 +96,7 @@ int pbl_i2c_transfer(const struct pbl_i2c_dev *dev, struct pbl_i2c_msg *msgs, ui
 
   if (ret != 0) {
     PBL_ANALYTICS_ADD(i2c_transfer_error_count, 1);
-    PBL_LOG_DBG("Transfer to 0x%02x on %s failed (%d)", dev->addr, bus->dev.name, ret);
+    PBL_LOG_DBG("Transfer to 0x%02x on %s failed (%d)", dev->addr, pbl_device_name(&bus->dev), ret);
   }
 
   return ret;

@@ -11,14 +11,6 @@
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/types.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/activity/activity.h>
-#include <pbl/services/activity/activity_algorithm.h>
-#include <pbl/services/activity/activity_private.h>
-#include <pbl/services/activity/kraepelin/activity_algorithm_kraepelin.h>
-#include <pbl/services/data_logging/data_logging_service.h>
-#include <pbl/services/hrm/hrm_manager_private.h>
-#include <pbl/services/protobuf_log/protobuf_log.h>
-#include <pbl/services/time.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/time.h>
@@ -30,6 +22,14 @@
 #include <applib/health_service_private.h>
 #include <clar.h>
 #include <kernel/events.h>
+#include <pebble/services/activity/activity.h>
+#include <pebble/services/activity/activity_algorithm.h>
+#include <pebble/services/activity/activity_private.h>
+#include <pebble/services/activity/kraepelin/activity_algorithm_kraepelin.h>
+#include <pebble/services/data_logging/data_logging_service.h>
+#include <pebble/services/hrm/hrm_manager_private.h>
+#include <pebble/services/protobuf_log/protobuf_log.h>
+#include <pebble/services/time.h>
 #include <shell/prefs.h>
 #include <sys/stat.h>
 
@@ -225,7 +225,7 @@ DataLoggingResult dls_log(DataLoggingSession *logging_session, const void *data,
 
     ActivityRawSamplesRecord *records = (ActivityRawSamplesRecord *)data;
     for (int i = 0; i < num_items; i++) {
-      cl_assert(s_num_dls_accel_records < ARRAY_LENGTH(s_dls_accel_records));
+      cl_assert(s_num_dls_accel_records < PBL_ARRAY_SIZE(s_dls_accel_records));
       s_dls_accel_records[s_num_dls_accel_records++] = records[i];
     }
 
@@ -237,7 +237,7 @@ DataLoggingResult dls_log(DataLoggingSession *logging_session, const void *data,
       if (s_num_dls_activity_records >= 100) {
         cl_assert(false);
       }
-      cl_assert(s_num_dls_activity_records < ARRAY_LENGTH(s_dls_activity_records));
+      cl_assert(s_num_dls_activity_records < PBL_ARRAY_SIZE(s_dls_activity_records));
       s_dls_activity_records[s_num_dls_activity_records++] = records[i];
     }
 
@@ -441,7 +441,7 @@ void activity_algorithm_handle_accel(AccelRawData *data, uint32_t num_samples, u
       ActivitySession *session =
           &s_test_alg_state.minute_data
                .sessions[s_test_alg_state.minute_data.sleep_current_container_idx];
-      session->length_min = ROUND(now_secs - session->start_utc, PBL_SEC_PER_MIN);
+      session->length_min = PBL_DIV_ROUND_CLOSEST(now_secs - session->start_utc, PBL_SEC_PER_MIN);
       // Inform the activity service of the new state
       activity_sessions_prv_add_activity_session(session);
     }
@@ -451,7 +451,7 @@ void activity_algorithm_handle_accel(AccelRawData *data, uint32_t num_samples, u
       ActivitySession *session =
           &s_test_alg_state.minute_data
                .sessions[s_test_alg_state.minute_data.num_sessions_created - 1];
-      session->length_min = ROUND(now_secs - session->start_utc, PBL_SEC_PER_MIN);
+      session->length_min = PBL_DIV_ROUND_CLOSEST(now_secs - session->start_utc, PBL_SEC_PER_MIN);
       // Inform the activity service of the new state
       activity_sessions_prv_add_activity_session(session);
     }
@@ -521,7 +521,7 @@ void activity_algorithm_handle_accel(AccelRawData *data, uint32_t num_samples, u
               .start_utc = now_secs,
               .length_min = 0,
               .ongoing = true,
-            };
+        };
         break;
 
       case ActivitySleepStateUnknown:
@@ -638,7 +638,7 @@ bool activity_algorithm_get_minute_history(HealthMinuteData *minute_data, uint32
   uint32_t num_records_requested = *num_records;
 
   // Start on next minute boundary
-  *utc_start = ((*utc_start + PBL_SEC_PER_MIN - 1) / PBL_SEC_PER_MIN) * PBL_SEC_PER_MIN;
+  *utc_start = PBL_DIV_ROUND_UP(*utc_start, PBL_SEC_PER_MIN) * PBL_SEC_PER_MIN;
 
   int num_records_returned;
   time_t record_start_time = *utc_start;
@@ -893,7 +893,7 @@ static bool prv_activity_iterate_cb(HealthActivity activity, pbl_time32_t time_s
   s_health_sessions[s_health_sessions_count] = (ActivitySession){
     .type = session_type,
     .start_utc = time_start,
-    .length_min = ROUND(time_end - time_start, PBL_SEC_PER_MIN),
+    .length_min = PBL_DIV_ROUND_CLOSEST(time_end - time_start, PBL_SEC_PER_MIN),
   };
   s_health_sessions_count += 1;
 
@@ -1026,7 +1026,7 @@ void test_activity__init_history(void) {
   activity_get_metric(ActivityMetricRestingKCalories, 1, &min_resting_kcalories);
 
   // Wait long enough for our recompute sleep and periodic update logic to run.
-  uint32_t wait_min = MAX(ACTIVITY_SESSION_UPDATE_MIN, ACTIVITY_SETTINGS_UPDATE_MIN);
+  uint32_t wait_min = PBL_MAX(ACTIVITY_SESSION_UPDATE_MIN, ACTIVITY_SETTINGS_UPDATE_MIN);
   prv_feed_canned_accel_data(PBL_SEC_PER_MIN * wait_min, 0, ActivitySleepStateAwake);
   ASSERT_EQUAL_METRIC_HISTORY(ActivityMetricStepCount,
                               ((const uint32_t[ACTIVITY_HISTORY_DAYS]){100, 0, 0, 0, 0, 0, 0}));
@@ -1044,7 +1044,7 @@ void test_activity__init_history(void) {
   // The expected resting calories
   int minutes_today = 17 * PBL_MIN_PER_HOUR + 3 + wait_min;
   const int exp_resting_kcalories_now =
-      ROUND(s_exp_full_day_resting_kcalories * minutes_today, PBL_MIN_PER_DAY);
+      PBL_DIV_ROUND_CLOSEST(s_exp_full_day_resting_kcalories * minutes_today, PBL_MIN_PER_DAY);
   exp_resting_kcalories[0] = exp_resting_kcalories_now;
   ASSERT_EQUAL_METRIC_HISTORY(ActivityMetricRestingKCalories, exp_resting_kcalories);
 
@@ -1212,7 +1212,7 @@ void test_activity__day_rollover(void) {
       // All tests start at 5pm, we we just entered 3 minutes of data.
       uint32_t minutes_today = 17 * PBL_MIN_PER_HOUR + 3 + ACTIVITY_SESSION_UPDATE_MIN;
       exp_resting_kcalories[i] =
-          ROUND(s_exp_full_day_resting_kcalories * minutes_today, PBL_MIN_PER_DAY);
+          PBL_DIV_ROUND_CLOSEST(s_exp_full_day_resting_kcalories * minutes_today, PBL_MIN_PER_DAY);
     } else {
       exp_resting_kcalories[i] = s_exp_full_day_resting_kcalories;
     }
@@ -1267,8 +1267,8 @@ void test_activity__day_rollover(void) {
     if (i == 0) {
       exp_resting_kcalories[i] = 1;
     } else if (i == 1) {
-      exp_resting_kcalories[i] =
-          ROUND(s_exp_full_day_resting_kcalories * (PBL_MIN_PER_DAY - 1), PBL_MIN_PER_DAY);
+      exp_resting_kcalories[i] = PBL_DIV_ROUND_CLOSEST(
+          s_exp_full_day_resting_kcalories * (PBL_MIN_PER_DAY - 1), PBL_MIN_PER_DAY);
     } else {
       exp_resting_kcalories[i] = s_exp_full_day_resting_kcalories;
     }
@@ -1324,8 +1324,8 @@ void test_activity__step_derived_metrics(void) {
   //    1388 * 1020/1440 = 1023 kcalories
   activity_get_metric(ActivityMetricRestingKCalories, 1, &value);
   const int k_bmr_cal = 1388 * ACTIVITY_CALORIES_PER_KCAL;
-  cl_assert_equal_i(
-      value, ROUND(k_bmr_cal * k_minute_start / PBL_MIN_PER_DAY, ACTIVITY_CALORIES_PER_KCAL));
+  cl_assert_equal_i(value, PBL_DIV_ROUND_CLOSEST(k_bmr_cal * k_minute_start / PBL_MIN_PER_DAY,
+                                                 ACTIVITY_CALORIES_PER_KCAL));
   cl_assert_equal_i(health_service_sum_today(HealthMetricRestingKCalories), value);
 
   // Feed in 100 steps/minute over 1 hour (walking rate)
@@ -1351,7 +1351,7 @@ void test_activity__step_derived_metrics(void) {
   const int exp_resting_calories =
       k_bmr_cal * (k_minute_start + PBL_MIN_PER_HOUR) / PBL_MIN_PER_DAY;
   activity_get_metric(ActivityMetricRestingKCalories, 1, &value);
-  cl_assert_equal_i(value, ROUND(exp_resting_calories, ACTIVITY_CALORIES_PER_KCAL));
+  cl_assert_equal_i(value, PBL_DIV_ROUND_CLOSEST(exp_resting_calories, ACTIVITY_CALORIES_PER_KCAL));
 
   // Test that ActivityMetricStepMinutes responds correctly
   prv_feed_canned_accel_data(1 * PBL_SEC_PER_MIN, 100, ActivitySleepStateAwake);
@@ -1389,8 +1389,8 @@ void test_activity__step_derived_metrics(void) {
   //    1859 * 1020/1440 = 1328 kcalories
   activity_get_metric(ActivityMetricRestingKCalories, 1, &value);
   const int k_bmr_cal_2 = 1859 * ACTIVITY_CALORIES_PER_KCAL;
-  cl_assert_equal_i(
-      value, ROUND(k_bmr_cal_2 * k_minute_start / PBL_MIN_PER_DAY, ACTIVITY_CALORIES_PER_KCAL));
+  cl_assert_equal_i(value, PBL_DIV_ROUND_CLOSEST(k_bmr_cal_2 * k_minute_start / PBL_MIN_PER_DAY,
+                                                 ACTIVITY_CALORIES_PER_KCAL));
 
   // Feed in 125 steps/minute over 60 minutes
   prv_feed_canned_accel_data(60 * PBL_SEC_PER_MIN, 125, ActivitySleepStateAwake);
@@ -1412,7 +1412,8 @@ void test_activity__step_derived_metrics(void) {
   const int exp_resting_calories_2 =
       k_bmr_cal_2 * (k_minute_start + PBL_MIN_PER_HOUR) / PBL_MIN_PER_DAY;
   activity_get_metric(ActivityMetricRestingKCalories, 1, &value);
-  cl_assert_equal_i(value, ROUND(exp_resting_calories_2, ACTIVITY_CALORIES_PER_KCAL));
+  cl_assert_equal_i(value,
+                    PBL_DIV_ROUND_CLOSEST(exp_resting_calories_2, ACTIVITY_CALORIES_PER_KCAL));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1609,8 +1610,7 @@ void test_activity__raw_sample_collection(void) {
     activity_raw_sample_collection(false, true, &enabled, &session_id, &num_samples, &seconds);
     cl_assert(!enabled);
     cl_assert_equal_i(num_samples, k_raw_samples);
-    cl_assert_equal_i(seconds,
-                      (k_raw_samples + ALGORITHM_SAMPLING_RATE - 1) / ALGORITHM_SAMPLING_RATE);
+    cl_assert_equal_i(seconds, PBL_DIV_ROUND_UP(k_raw_samples, ALGORITHM_SAMPLING_RATE));
 
     // Verify the collected data
     AccelRawData captured_data[k_raw_samples];
@@ -1645,8 +1645,7 @@ void test_activity__raw_sample_collection(void) {
     activity_raw_sample_collection(false, true, &enabled, &session_id, &num_samples, &seconds);
     cl_assert(!enabled);
     cl_assert_equal_i(num_samples, k_raw_samples);
-    cl_assert_equal_i(seconds,
-                      (k_raw_samples + ALGORITHM_SAMPLING_RATE - 1) / ALGORITHM_SAMPLING_RATE);
+    cl_assert_equal_i(seconds, PBL_DIV_ROUND_UP(k_raw_samples, ALGORITHM_SAMPLING_RATE));
 
     // Verify the collected data
     AccelRawData captured_data[k_raw_samples];
@@ -1797,7 +1796,7 @@ void test_activity__get_minute_history_timeout(void) {
 
   stub_pebble_tasks_set_current(PebbleTask_App);
   s_sys_work_stalled = true;
-  uint32_t num_records = ARRAY_LENGTH(minutes);
+  uint32_t num_records = PBL_ARRAY_SIZE(minutes);
   cl_assert(!activity_get_minute_history(minutes, &num_records, &utc_start));
   cl_assert_equal_i(num_records, 0);
   cl_assert_equal_i(utc_start, 0);
@@ -1838,7 +1837,7 @@ void test_activity__get_minute_heart_rate_too_long(void) {
 
   static uint8_t bpm[ACTIVITY_MINUTE_HEART_RATE_MAX_MINUTES + 1];
   stub_pebble_tasks_set_current(PebbleTask_App);
-  cl_assert(!activity_get_minute_heart_rate(bpm, ARRAY_LENGTH(bpm), pbl_realtime()));
+  cl_assert(!activity_get_minute_heart_rate(bpm, PBL_ARRAY_SIZE(bpm), pbl_realtime()));
   cl_assert_equal_i(fake_sys_work_count_callbacks(), 0);
 }
 
@@ -1855,7 +1854,7 @@ void test_activity__get_minute_heart_rate_timeout(void) {
 
   stub_pebble_tasks_set_current(PebbleTask_App);
   s_sys_work_stalled = true;
-  cl_assert(!activity_get_minute_heart_rate(bpm, ARRAY_LENGTH(bpm), pbl_realtime()));
+  cl_assert(!activity_get_minute_heart_rate(bpm, PBL_ARRAY_SIZE(bpm), pbl_realtime()));
   cl_assert_equal_i(fake_sys_work_count_callbacks(), 1);
 
   s_sys_work_stalled = false;
@@ -2361,11 +2360,11 @@ void test_activity__distance(void) {
   pbl_realtime_set(utc_sec);
   fake_sys_work_callbacks_invoke_pending();
 
-  int act_distance[ARRAY_LENGTH(tests)];
+  int act_distance[PBL_ARRAY_SIZE(tests)];
   const int k_elapsed_sec = 2 * PBL_SEC_PER_MIN;
 
   // Evaluate each test case
-  for (int i = 0; i < ARRAY_LENGTH(tests); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(tests); i++) {
     DistanceTestParams *params = &tests[i];
 
     // Advance to new day to reset the distance
@@ -2385,13 +2384,15 @@ void test_activity__distance(void) {
     // Feed in the test cadence for 2 minutes. Compute the expected distance in 2 minutes
     // as well
     int steps_per_minute = (int)((float)params->steps / params->seconds * PBL_SEC_PER_MIN);
-    int exp_distance_m = ROUND(params->exp_distance_m * k_elapsed_sec, params->seconds);
+    int exp_distance_m =
+        PBL_DIV_ROUND_CLOSEST(params->exp_distance_m * k_elapsed_sec, params->seconds);
 
     // Feed in the test cadence for the given amount of time
     prv_feed_canned_accel_data(k_elapsed_sec, steps_per_minute, ActivitySleepStateAwake);
 
     activity_get_metric(ActivityMetricStepCount, 1, &value);
-    cl_assert_near(value, ROUND(steps_per_minute * k_elapsed_sec, PBL_SEC_PER_MIN), 5);
+    cl_assert_near(value, PBL_DIV_ROUND_CLOSEST(steps_per_minute * k_elapsed_sec, PBL_SEC_PER_MIN),
+                   5);
 
     activity_get_metric(ActivityMetricDistanceMeters, 1, &value);
     act_distance[i] = value;
@@ -2415,11 +2416,12 @@ void test_activity__distance(void) {
   printf("\ntest  height  steps  seconds  cadence  exp_dist  exp_dist_2min  act_dist_2min   %%err");
   printf("\n------------------------------------------------------------------------------------");
   float pct_err_sum = 0;
-  for (int i = 0; i < ARRAY_LENGTH(tests); i++) {
+  for (int i = 0; i < PBL_ARRAY_SIZE(tests); i++) {
     DistanceTestParams *params = &tests[i];
 
     int steps_per_minute = (int)((float)params->steps / params->seconds * PBL_SEC_PER_MIN);
-    int exp_distance_m = ROUND(params->exp_distance_m * k_elapsed_sec, params->seconds);
+    int exp_distance_m =
+        PBL_DIV_ROUND_CLOSEST(params->exp_distance_m * k_elapsed_sec, params->seconds);
     float err = act_distance[i] - exp_distance_m;
     float pct_err = err * 100.0 / exp_distance_m;
     printf("\n%4d  %5d   %4d   %7.2f  %7d   %7d  %13d  %13d    %+.2f", i, params->height_in,
@@ -2429,7 +2431,7 @@ void test_activity__distance(void) {
   }
 
   printf("\n--------------------------");
-  float avg_pct_err = pct_err_sum / ARRAY_LENGTH(tests);
+  float avg_pct_err = pct_err_sum / PBL_ARRAY_SIZE(tests);
   printf("\nAVERAGE PCT ERROR: %.2f", avg_pct_err);
 
   // Check the overall percent error
@@ -2636,15 +2638,25 @@ void test_activity__hrm_ignore(void) {
 
   // Should fire off an event. OffWrist, tell clients
   prv_advance_time_hr(1 /*sec*/, 120 /*hr*/, OFF_WRIST, true /*force_continuous*/);
+  int32_t raw_bpm;
+  int32_t raw_confidence;
   cl_assert_equal_i(s_num_hr_events, 2);
   cl_assert_equal_i(s_last_hr_event.data.heart_rate_update.current_bpm, 0);
   cl_assert(s_last_hr_event.data.heart_rate_update.off_wrist);
+  activity_get_metric(ActivityMetricHeartRateRawBPM, 1, &raw_bpm);
+  activity_get_metric(ActivityMetricHeartRateRawConfidence, 1, &raw_confidence);
+  cl_assert_equal_i(raw_bpm, 0);
+  cl_assert_equal_i(raw_confidence, 0);
 
   // Should fire off an event. OffWrist, tell clients
   prv_advance_time_hr(1 /*sec*/, 0 /*hr*/, OFF_WRIST, true /*force_continuous*/);
   cl_assert_equal_i(s_num_hr_events, 3);
   cl_assert_equal_i(s_last_hr_event.data.heart_rate_update.current_bpm, 0);
   cl_assert(s_last_hr_event.data.heart_rate_update.off_wrist);
+  activity_get_metric(ActivityMetricHeartRateRawBPM, 1, &raw_bpm);
+  activity_get_metric(ActivityMetricHeartRateRawConfidence, 1, &raw_confidence);
+  cl_assert_equal_i(raw_bpm, 0);
+  cl_assert_equal_i(raw_confidence, 0);
 
   // Should fire off an event. Good HR and Good Quality
   prv_advance_time_hr(1 /*sec*/, 120 /*hr*/, CONF_EXCELLENT, true /*force_continuous*/);
@@ -2652,6 +2664,10 @@ void test_activity__hrm_ignore(void) {
   cl_assert_equal_i(s_last_hr_event.data.heart_rate_update.current_bpm, 120);
   cl_assert(!s_last_hr_event.data.heart_rate_update.off_wrist);
   cl_assert_equal_i(s_last_hr_event.data.heart_rate_update.confidence, CONF_EXCELLENT);
+  activity_get_metric(ActivityMetricHeartRateRawBPM, 1, &raw_bpm);
+  activity_get_metric(ActivityMetricHeartRateRawConfidence, 1, &raw_confidence);
+  cl_assert_equal_i(raw_bpm, 120);
+  cl_assert_equal_i(raw_confidence, CONF_EXCELLENT);
 
   // Should not fire off an event. Bad HR reading
   prv_advance_time_hr(1 /*sec*/, 20 /*hr*/, CONF_EXCELLENT, true /*force_continuous*/);

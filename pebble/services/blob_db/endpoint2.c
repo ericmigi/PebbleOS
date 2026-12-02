@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
 #include <string.h>
 
 #include <pbl/analytics/analytics.h>
@@ -9,14 +10,13 @@
 #include <pbl/pp/endpoint.h>
 #include <pbl/pp/send.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/blob_db/api.h>
-#include <pbl/services/blob_db/endpoint_private.h>
-#include <pbl/services/blob_db/settings_blob_db.h>
-#include <pbl/services/blob_db/sync.h>
-#include <pbl/system/status_codes.h>
 #include <pbl/util/testing.h>
 
 #include <kernel/pebble_tasks.h>
+#include <pebble/services/blob_db/api.h>
+#include <pebble/services/blob_db/endpoint_private.h>
+#include <pebble/services/blob_db/settings_blob_db.h>
+#include <pebble/services/blob_db/sync.h>
 
 PBL_LOG_MODULE_DECLARE(service_blob_db, CONFIG_SERVICE_BLOB_DB_LOG_LEVEL);
 
@@ -101,16 +101,15 @@ static void prv_handle_start_sync(struct pbl_pp_session *session, const uint8_t 
   endpoint_private_read_token_db_id(data, &token, &db_id);
   response.token = token;
 
-  status_t rv = blob_db_sync_db(db_id);
+  int rv = blob_db_sync_db(db_id);
   switch (rv) {
-    case S_SUCCESS:
-    case S_NO_ACTION_REQUIRED:
+    case 0:
       response.result = BLOB_DB_SUCCESS;
       break;
-    case E_INVALID_ARGUMENT:
+    case -EINVAL:
       response.result = BLOB_DB_INVALID_DATABASE_ID;
       break;
-    case E_BUSY:
+    case -EBUSY:
       response.result = BLOB_DB_TRY_LATER;
       break;
     default:
@@ -231,8 +230,8 @@ static void prv_handle_dirty_all(struct pbl_pp_session *session, const uint8_t *
     return;
   }
 
-  status_t ret = settings_blob_db_mark_all_dirty();
-  response.result = (ret == S_SUCCESS) ? BLOB_DB_SUCCESS : BLOB_DB_GENERAL_FAILURE;
+  int ret = settings_blob_db_mark_all_dirty();
+  response.result = (ret == 0) ? BLOB_DB_SUCCESS : BLOB_DB_GENERAL_FAILURE;
   prv_send_response(session, (uint8_t *)&response, sizeof(response));
 }
 
@@ -379,8 +378,7 @@ void blob_db2_protocol_msg_callback(struct pbl_pp_session *session, const uint8_
   prv_blob_db_msg_decode_and_handle(session, cmd, data, data_length);
 }
 
-PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_BLOB_DB2, PBL_PP_ACCESS_PRIVATE,
-                       blob_db2_protocol_msg_callback);
+PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_BLOB_DB2, blob_db2_protocol_msg_callback);
 
 void blob_db2_set_accepting_messages(bool enabled) {
   s_b2db_accepting_messages = enabled;

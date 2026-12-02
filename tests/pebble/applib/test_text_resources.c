@@ -5,6 +5,7 @@
 #include <fixtures/load_test_resources.h>
 
 // FW headers
+#include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
 #include <applib/graphics/text_resources.h>
@@ -41,7 +42,7 @@ extern int s_test_language_font_calls;
 ////////////////////////////////////
 
 static size_t glyph_get_size_bytes(const GlyphData *glyph) {
-  return ((glyph->header.width_px * glyph->header.height_px) + (8 - 1)) / 8;
+  return PBL_DIV_ROUND_UP(glyph->header.width_px * glyph->header.height_px, 8);
 }
 
 void test_text_resources__initialize(void) {
@@ -842,7 +843,7 @@ void test_text_resources__test_glyph_decompression(void) {
   // Load the uncompressed glyph into this local glyph_buffer, and use the font cache for the
   // compressed glyph.
   uint8_t glyph_buffer[sizeof(GlyphHeaderData) + CACHE_GLYPH_SIZE];
-  for (unsigned index = 0; index < ARRAY_LENGTH(codepoint_range); ++index) {
+  for (unsigned index = 0; index < PBL_ARRAY_SIZE(codepoint_range); ++index) {
     for (unsigned codepoint = codepoint_range[index].start; codepoint <= codepoint_range[index].end;
          ++codepoint) {
       const GlyphData *glyph =

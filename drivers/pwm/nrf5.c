@@ -4,7 +4,6 @@
 #include <errno.h>
 
 #include <pbl/devicetree.h>
-#include <pbl/drivers/gpio/nrf5.h>
 #include <pbl/drivers/pwm/nrf5.h>
 #include <pbl/kernel/barrier.h>
 #include <pbl/kernel/delay.h>
@@ -22,7 +21,7 @@
 #define STOP_TIMEOUT_US 300000U
 
 static const struct pbl_pwm_nrf5 *prv_pwm(const struct pbl_pwm_controller *ctrl) {
-  return container_of(ctrl, const struct pbl_pwm_nrf5, ctrl);
+  return PBL_CONTAINER_OF(ctrl, const struct pbl_pwm_nrf5, ctrl);
 }
 
 static inline uint32_t prv_getreg(const struct pbl_pwm_nrf5 *pwm, uint32_t offset) {
@@ -44,7 +43,7 @@ static int prv_timing(uint32_t period, uint32_t *prescaler, uint32_t *top) {
     p++;
   }
 
-  *top = MIN(prv_counts(period, p), PWM_COUNTERTOP_MAX);
+  *top = PBL_MIN(prv_counts(period, p), PWM_COUNTERTOP_MAX);
   if (*top < PWM_COUNTERTOP_MIN) {
     return -EINVAL;
   }
@@ -141,7 +140,7 @@ static int prv_apply(const struct pbl_pwm_controller *ctrl, uint8_t channel,
     prv_putreg(pwm, NRF52_PWM_COUNTERTOP_OFFSET, top);
   }
 
-  st->seq[channel] = (uint16_t)MIN(prv_counts(state->duty_cycle, prescaler), top);
+  st->seq[channel] = (uint16_t)PBL_MIN(prv_counts(state->duty_cycle, prescaler), top);
   if (!inversed) {
     st->seq[channel] |= PWM_SEQ_FALLING_EDGE;
   }
@@ -157,7 +156,7 @@ static int prv_apply(const struct pbl_pwm_controller *ctrl, uint8_t channel,
 }
 
 int pbl_pwm_nrf5_init(const struct pbl_device *dev) {
-  const struct pbl_pwm_nrf5 *pwm = container_of(dev, const struct pbl_pwm_nrf5, ctrl.dev);
+  const struct pbl_pwm_nrf5 *pwm = PBL_CONTAINER_OF(dev, const struct pbl_pwm_nrf5, ctrl.dev);
   int ret;
 
   for (uint8_t i = 0U; i < NRF52_PWM_NUM_CHANNELS; i++) {
@@ -166,16 +165,12 @@ int pbl_pwm_nrf5_init(const struct pbl_device *dev) {
     pwm->state->seq[i] = PWM_SEQ_FALLING_EDGE;
 
     if (pbl_gpio_is_connected(&pwm->out[i])) {
-      if (pbl_device_init(&pwm->out[i].port->dev) != 0) {
-        return -ENODEV;
-      }
-
       ret = pbl_gpio_configure(&pwm->out[i], PBL_GPIO_OUTPUT_LOW);
       if (ret != 0) {
         return ret;
       }
 
-      psel = pbl_gpio_nrf5_pin(&pwm->out[i]);
+      psel = pwm->out_psel[i];
     }
 
     prv_putreg(pwm, NRF52_PWM_PSEL_OUT_OFFSET(i), psel);
@@ -187,7 +182,7 @@ int pbl_pwm_nrf5_init(const struct pbl_device *dev) {
   prv_putreg(pwm, NRF52_PWM_DECODER_OFFSET, PWM_DECODER_LOAD_INDIVIDUAL);
   prv_putreg(pwm, NRF52_PWM_LOOP_OFFSET, 0U);
   prv_putreg(pwm, NRF52_PWM_SEQ0_PTR_OFFSET, (uint32_t)(uintptr_t)pwm->state->seq);
-  prv_putreg(pwm, NRF52_PWM_SEQ0_CNT_OFFSET, ARRAY_LENGTH(pwm->state->seq));
+  prv_putreg(pwm, NRF52_PWM_SEQ0_CNT_OFFSET, PBL_ARRAY_SIZE(pwm->state->seq));
   prv_putreg(pwm, NRF52_PWM_SEQ0_REFRESH_OFFSET, 0U);
   prv_putreg(pwm, NRF52_PWM_SEQ0_ENDDELAY_OFFSET, 0U);
   prv_putreg(pwm, NRF52_PWM_ENABLE_OFFSET, PWM_ENABLE_ENABLED);

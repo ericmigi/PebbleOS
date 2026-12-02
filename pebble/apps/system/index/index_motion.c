@@ -38,7 +38,7 @@ int32_t index_moook(int32_t progress, int32_t from, int32_t to) {
     return to;
   }
   const int32_t frame =
-      CLIP((progress * MOOOK_TOTAL + NMAX / (2 * MOOOK_TOTAL)) / NMAX, 0, MOOOK_TOTAL - 1);
+      PBL_CLAMP((progress * MOOOK_TOTAL + NMAX / (2 * MOOOK_TOTAL)) / NMAX, 0, MOOOK_TOTAL - 1);
   if (frame < 3) {
     return from + direction * s_moook_in[frame];
   }
@@ -109,7 +109,7 @@ void index_unfold_init(IndexUnfold *u, int16_t w, int16_t h, int16_t cx, int16_t
     .large = {{cx - w / 2, w}, {cy - h / 2, h}},
     .from = {{from_x, 0}, {from_y, 0}},
     .unfold_mid = {{cx - w / 2 - expand, w + 2 * expand}, {cy - h / 2 - expand, h + 2 * expand}},
-    .dot_stroke = MAX(1, (DOT_STROKE * h + PEEK_ICON / 2) / PEEK_ICON),
+    .dot_stroke = PBL_MAX(1, (DOT_STROKE * h + PEEK_ICON / 2) / PEEK_ICON),
   };
   index_unfold_retarget(u, u->large[0][0], u->large[1][0], w, h);
 }
@@ -194,7 +194,7 @@ void index_icon_span(int16_t rest, int16_t size, int16_t from, int16_t to, int32
 ////////////////////////////////////////////////////////////////////////////////
 
 int32_t index_open_q10(uint32_t elapsed) {
-  const int64_t t = MIN(elapsed, INDEX_EXPAND_MS) * 1024 / INDEX_EXPAND_MS;
+  const int64_t t = PBL_MIN(elapsed, INDEX_EXPAND_MS) * 1024 / INDEX_EXPAND_MS;
   const int64_t u = t - 1024;
   return 1024 + 2 * u * u * u / (1024 * 1024) + u * u / 1024;
 }
@@ -210,7 +210,7 @@ int16_t index_ripple_bump(int n, uint32_t elapsed) {
 }
 
 int32_t index_squash_q10(uint32_t elapsed) {
-  const int32_t s = MIN(elapsed, 150) * 1024 / 150;
+  const int32_t s = PBL_MIN(elapsed, 150) * 1024 / 150;
   return s * s / 1024;
 }
 

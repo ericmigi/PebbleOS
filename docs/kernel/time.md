@@ -6,8 +6,8 @@ reads them and the CPU cycle counter; `pbl/kernel/delay.h` waits on them.
 
 ## System timer
 
-Two devices from `pbl/drivers/timer.h` keep time, defined by the SoC's timer
-driver as `pbl_system_clocksource` and `pbl_system_clockevent`:
+Two devices from `pbl/drivers/timer.h` keep time, the roles
+`SYSTEM_CLOCKSOURCE` and `SYSTEM_CLOCKEVENT` the board gives:
 
 - The clock source is a free-running counter. The kernel extends it to 64
   bits and converts it to ticks in fixed point, so its rate need not divide
@@ -36,7 +36,8 @@ event device programs its compare register.
 `pbl_tick_t` remains for relative timeouts only.
 
 `pbl_cycle_get_32()` reads the CPU cycle counter (DWT `CYCCNT` on Cortex-M) at
-`pbl_cycles_per_sec()`, the current CPU clock. Use it to time short sections:
+`pbl_cycles_per_sec()`, the current CPU clock, which the SoC and its clock
+driver report with `pbl_cycles_per_sec_set()`. Use it to time short sections:
 it wraps within seconds and stops while the CPU sleeps.
 
 ## Wall clock

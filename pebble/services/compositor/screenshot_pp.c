@@ -8,14 +8,18 @@
 #include <pbl/logging/logging.h>
 #include <pbl/pp/endpoint.h>
 #include <pbl/pp/send.h>
-#include <pbl/services/compositor/compositor.h>
-#include <pbl/services/compositor/screenshot_pp.h>
 #include <pbl/util/byteorder.h>
 
 #include <applib/graphics/framebuffer.h>
 #include <kernel/event_loop.h>
+#include <pebble/services/compositor/compositor.h>
+#include <pebble/services/compositor/screenshot_pp.h>
 
 PBL_LOG_MODULE_DECLARE(service_compositor, CONFIG_SERVICE_COMPOSITOR_LOG_LEVEL);
+
+#define FAST_LINK_TIMEOUT_S 5
+
+static struct pbl_bt_responsiveness_req s_response_time_req;
 
 static bool s_screenshot_in_progress = false;
 
@@ -70,16 +74,15 @@ static void prv_send_error_response(struct pbl_pp_session *session, uint8_t resp
 }
 
 static void prv_finish(ScreenshotState *state) {
-  pbl_pp_session_set_responsiveness(state->session, PBL_BT_CONSUMER_PP_SCREENSHOT,
-                                    PBL_BT_RESPONSE_TIME_MAX, 0, nullptr);
+  pbl_pp_session_set_responsiveness(state->session, &s_response_time_req, PBL_BT_RESPONSE_TIME_MAX,
+                                    0);
   compositor_unfreeze();
   s_screenshot_in_progress = false;
 }
 
 static void prv_request_fast_connection(struct pbl_pp_session *session) {
-  pbl_pp_session_set_responsiveness(session, PBL_BT_CONSUMER_PP_SCREENSHOT,
-                                    PBL_BT_RESPONSE_TIME_MIN,
-                                    PBL_BT_MIN_LATENCY_MODE_TIMEOUT_SCREENSHOT_SECS, nullptr);
+  pbl_pp_session_set_responsiveness(session, &s_response_time_req, PBL_BT_RESPONSE_TIME_MIN,
+                                    FAST_LINK_TIMEOUT_S);
 }
 
 static uint32_t prv_framebuffer_next_chunk(FrameBufferState *restrict state,
@@ -106,7 +109,7 @@ static uint32_t prv_framebuffer_next_chunk(FrameBufferState *restrict state,
     const size_t framebuffer_row_max_pixel = PBL_DISPLAY_WIDTH - 1 - framebuffer_row_min_pixel;
     for (uint32_t i = 0; i < remaining_framebuffer_row_bytes; i++) {
       const uint32_t i_with_offset = i + framebuffer_current_column;
-      if (WITHIN(i_with_offset, framebuffer_row_min_pixel, framebuffer_row_max_pixel)) {
+      if (PBL_IN_RANGE(i_with_offset, framebuffer_row_min_pixel, framebuffer_row_max_pixel)) {
         output_buffer_with_offset[i] = framebuffer_row_data[i_with_offset];
       } else {
         output_buffer_with_offset[i] = GColorClear.argb;
@@ -238,6 +241,5 @@ void screenshot_protocol_msg_callback(struct pbl_pp_session *session, const uint
 }
 
 #ifndef CONFIG_RECOVERY_FW
-PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_SCREENSHOT, PBL_PP_ACCESS_PRIVATE,
-                       screenshot_protocol_msg_callback);
+PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_SCREENSHOT, screenshot_protocol_msg_callback);
 #endif

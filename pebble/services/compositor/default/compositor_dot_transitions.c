@@ -3,9 +3,6 @@
 
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
-#include <pbl/services/compositor/compositor_private.h>
-#include <pbl/services/compositor/compositor_transitions.h>
-#include <pbl/services/compositor/default/compositor_dot_transitions.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/trig.h>
@@ -17,6 +14,9 @@
 #include <applib/ui/animation_interpolate.h>
 #include <applib/ui/animation_timing.h>
 #include <apps/system/timeline/common.h>
+#include <pebble/services/compositor/compositor_private.h>
+#include <pebble/services/compositor/compositor_transitions.h>
+#include <pebble/services/compositor/default/compositor_dot_transitions.h>
 
 static CompositorTransitionDirection prv_flip_transition_direction(
     CompositorTransitionDirection direction) {
@@ -39,7 +39,7 @@ static CompositorTransitionDirection prv_flip_transition_direction(
 //! @param delay value to postpone interpolation (in range 0..ANIMATION_NORMALIZED_MAX)
 static GPoint prv_gpoint_interpolate(int32_t delay, int32_t normalized, const GPoint from,
                                      const GPoint to) {
-  normalized = CLIP(normalized - delay, 0, ANIMATION_NORMALIZED_MAX);
+  normalized = PBL_CLAMP(normalized - delay, 0, ANIMATION_NORMALIZED_MAX);
   normalized = animation_timing_curve(normalized, AnimationCurveEaseInOut);
   GPoint result;
   result.x = interpolate_int16(normalized, from.x, to.x);
@@ -98,7 +98,7 @@ static void prv_collapse_animation(GContext *ctx, uint32_t distance_normalized, 
       scaled_tl,
     };
 
-    GPath path = {.num_points = ARRAY_LENGTH(path_points), .points = path_points};
+    GPath path = {.num_points = PBL_ARRAY_SIZE(path_points), .points = path_points};
 
     gpath_draw_filled_with_cb(ctx, &path, ring_fill_cb, nullptr);
   } else {
@@ -107,7 +107,7 @@ static void prv_collapse_animation(GContext *ctx, uint32_t distance_normalized, 
       tl, tr, br, bl, l, scaled_l, scaled_bl, scaled_br, scaled_tr, scaled_tl, scaled_l, l,
     };
 
-    GPath path = {.num_points = ARRAY_LENGTH(path_points), .points = path_points};
+    GPath path = {.num_points = PBL_ARRAY_SIZE(path_points), .points = path_points};
 
     gpath_draw_filled_with_cb(ctx, &path, ring_fill_cb, nullptr);
   }

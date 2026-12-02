@@ -5,10 +5,6 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/syscall.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/app_glances/app_glance_service.h>
-#include <pbl/services/blob_db/app_glance_db.h>
-#include <pbl/services/time.h>
-#include <pbl/system/status_codes.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/uuid.h>
@@ -16,6 +12,9 @@
 #include <applib/app_glance.h>
 #include <applib/event_service_client.h>
 #include <kernel/events.h>
+#include <pebble/services/app_glances/app_glance_service.h>
+#include <pebble/services/blob_db/app_glance_db.h>
+#include <pebble/services/time.h>
 #include <process_management/app_install_manager.h>
 #include <syscall/syscall.h>
 
@@ -28,7 +27,8 @@ static void prv_slice_for_each(AppGlance *glance, SliceForEachCb cb, void *conte
   }
 
   for (unsigned int slice_index = 0;
-       slice_index < MIN(glance->num_slices, APP_GLANCE_DB_MAX_SLICES_PER_GLANCE); slice_index++) {
+       slice_index < PBL_MIN(glance->num_slices, APP_GLANCE_DB_MAX_SLICES_PER_GLANCE);
+       slice_index++) {
     AppGlanceSliceInternal *current_slice = &glance->slices[slice_index];
     // Stop iterating if the client's callback function returns false
     if (!cb(current_slice, context)) {
@@ -160,8 +160,8 @@ bool app_glance_service_get_current_slice(const Uuid *app_uuid, AppGlanceSliceIn
   bool success;
   // Try to read the app's glance, first checking the cache
   AppGlance *app_glance = pbl_zalloc_check(sizeof(*app_glance));
-  const status_t rv = app_glance_db_read_glance(app_uuid, app_glance);
-  if (rv != S_SUCCESS) {
+  const int rv = app_glance_db_read_glance(app_uuid, app_glance);
+  if (rv != 0) {
     success = false;
     goto cleanup;
   }
@@ -194,7 +194,7 @@ static AppGlance *prv_copy_user_glance(const AppGlance *glance) {
   }
 
   *copy = *glance;
-  for (size_t i = 0; i < ARRAY_LENGTH(copy->slices); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(copy->slices); i++) {
     char *template_string = copy->slices[i].icon_and_subtitle.template_string;
     template_string[sizeof(copy->slices[i].icon_and_subtitle.template_string) - 1] = '\0';
   }
@@ -218,7 +218,7 @@ PBL_SYSCALL(bool, sys_app_glance_update, (IN, const Uuid *, uuid),
     glance = user_glance;
   }
 
-  const bool success = (app_glance_db_insert_glance(uuid, glance) == S_SUCCESS);
+  const bool success = (app_glance_db_insert_glance(uuid, glance) == 0);
   pbl_free(user_glance);
   if (success) {
     prv_glance_event_put(uuid);

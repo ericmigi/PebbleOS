@@ -6,13 +6,13 @@
 #include "window_private.h"
 #include "window_stack.h"
 
-#include <pbl/services/compositor/compositor_transitions.h>
 #include <pbl/util/math.h>
 
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/graphics_private.h>
 #include <applib/graphics/gtypes.h>
 #include <kernel/ui/kernel_ui.h>
+#include <pebble/services/compositor/compositor_transitions.h>
 
 // Window transition implementations
 //////////////////////////////////////
@@ -20,8 +20,8 @@
 static uint16_t prv_window_distance_from_screen_bounds(const Window *window, GContext *ctx) {
   const GPoint origin = window->layer.frame.origin;
   const GSize fb_size = graphics_context_get_framebuffer_size(ctx);
-  return MAX(distance_to_mod_boundary(origin.x, fb_size.w),
-             distance_to_mod_boundary(origin.y, fb_size.h));
+  return PBL_MAX(distance_to_mod_boundary(origin.x, fb_size.w),
+                 distance_to_mod_boundary(origin.y, fb_size.h));
 }
 
 static void prv_window_transition_render(WindowTransitioningContext *context, GContext *ctx) {

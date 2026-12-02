@@ -99,8 +99,8 @@ static void prv_draw_divider(GContext *ctx) {
 static void prv_draw_bars(IndexApp *app, GContext *ctx, int16_t top, int half, int32_t elapsed) {
   graphics_context_set_fill_color(ctx, GColorWhite);
   for (int i = WAVE_HALF - half; i <= WAVE_HALF + half; i++) {
-    const int16_t bump = elapsed >= 0 ? index_ripple_bump(ABS(i - WAVE_HALF), elapsed) : 0;
-    const int16_t reach = MIN(BAR_REACH, BAR_REACH * app->levels[i] / 255 + bump);
+    const int16_t bump = elapsed >= 0 ? index_ripple_bump(PBL_ABS(i - WAVE_HALF), elapsed) : 0;
+    const int16_t reach = PBL_MIN(BAR_REACH, BAR_REACH * app->levels[i] / 255 + bump);
     graphics_fill_rect(
         ctx, &GRect(WAVE_LEFT + i * DIVIDER_PITCH, top - reach, BAR_WIDTH, 2 + 2 * reach));
   }
@@ -140,7 +140,7 @@ static void prv_draw_ring(GContext *ctx, int32_t radius_q8, int32_t corner_q8) {
     return;
   }
   const int16_t radius = (radius_q8 + 128) >> 8;
-  const int16_t corner = MIN(radius, (corner_q8 + 128) >> 8);
+  const int16_t corner = PBL_MIN(radius, (corner_q8 + 128) >> 8);
   if (radius <= 0) {
     return;
   }
@@ -152,7 +152,7 @@ static void prv_draw_ring(GContext *ctx, int32_t radius_q8, int32_t corner_q8) {
   if (inner > 0) {
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_round_rect(ctx, &GRect(c.x - inner, c.y - inner, 2 * inner, 2 * inner),
-                             MAX(0, corner - 2), GCornersAll);
+                             PBL_MAX(0, corner - 2), GCornersAll);
   }
 }
 
@@ -174,7 +174,7 @@ static void prv_draw_cube(IndexApp *app, GContext *ctx) {
       prv_draw_ring(ctx, prv_morph(DOT_Q8, SQUARE_Q8, elapsed), prv_morph(DOT_Q8, 0, elapsed));
       return;
     }
-    index = MIN(REVEAL_LAST_FRAME, (elapsed - MORPH_MS) * REVEAL_LAST_FRAME / REVEAL_MS);
+    index = PBL_MIN(REVEAL_LAST_FRAME, (elapsed - MORPH_MS) * REVEAL_LAST_FRAME / REVEAL_MS);
   } else if (app->cube_stage == CubeClosing) {
     if (elapsed >= REVEAL_MS) {
       const uint32_t t = elapsed - REVEAL_MS;
@@ -183,8 +183,8 @@ static void prv_draw_cube(IndexApp *app, GContext *ctx) {
     }
     index = REVEAL_LAST_FRAME - elapsed * REVEAL_LAST_FRAME / REVEAL_MS;
   } else {
-    const uint32_t t = MIN(elapsed, LOOP_MS - 1);
-    const int step = MIN(TURN_LAST_FRAME, (t % MOVE_MS) * TURN_LAST_FRAME / TURN_MS);
+    const uint32_t t = PBL_MIN(elapsed, LOOP_MS - 1);
+    const int step = PBL_MIN(TURN_LAST_FRAME, (t % MOVE_MS) * TURN_LAST_FRAME / TURN_MS);
     index = REVEAL_LAST_FRAME + 1 + (t / MOVE_MS) * (TURN_LAST_FRAME + 1) + step;
   }
   // One frame's bitmap at a time.
@@ -256,16 +256,16 @@ void index_dock_init(IndexApp *app) {
   GDrawCommandImage *const art[] = {app->mic, app->icons[IndexWidgetBeeper],
                                     app->icons[IndexWidgetReminder], app->docks[IndexWidgetBeeper],
                                     app->docks[IndexWidgetReminder]};
-  for (size_t i = 0; i < ARRAY_LENGTH(art); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(art); i++) {
     if (art[i]) {
-      app->scratch_size = MAX(app->scratch_size, gdraw_command_image_get_data_size(art[i]));
+      app->scratch_size = PBL_MAX(app->scratch_size, gdraw_command_image_get_data_size(art[i]));
     }
   }
   app->scratch = app->scratch_size ? app_malloc(app->scratch_size) : nullptr;
 }
 
 void index_dock_deinit(IndexApp *app) {
-  for (size_t i = 0; i < ARRAY_LENGTH(app->docks); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(app->docks); i++) {
     gdraw_command_image_destroy(app->docks[i]);
   }
   app_free(app->scratch);

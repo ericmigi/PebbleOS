@@ -1,10 +1,6 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/timeline/layout_layer.h>
-#include <pbl/services/timeline/notification_layout.h>
-#include <pbl/services/timeline/swap_layer.h>
 #include <pbl/util/math.h>
 
 #include <applib/applib_malloc.auto.h>
@@ -14,6 +10,10 @@
 #include <applib/ui/status_bar_layer.h>
 #include <applib/ui/window.h>
 #include <kernel/ui/kernel_ui.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/timeline/layout_layer.h>
+#include <pebble/services/timeline/notification_layout.h>
+#include <pebble/services/timeline/swap_layer.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/system_theme.h>
@@ -122,8 +122,8 @@ static LayoutLayer *prv_fetch_next_layout(SwapLayer *swap_layer, int8_t rel_chan
     // Calculate the size of the layout we were given and set the frame.
     GSize size = layout_get_size(graphics_context_get_current_context(), layout);
     prv_layout_set_frame(layout, &(GRect){
-                                   .size.w = MAX(swap_layer->layer.frame.size.w, size.w),
-                                   .size.h = MAX(swap_layer->layer.frame.size.h, size.h),
+                                   .size.w = PBL_MAX(swap_layer->layer.frame.size.w, size.w),
+                                   .size.h = PBL_MAX(swap_layer->layer.frame.size.h, size.h),
                                  });
     return layout;
   }
@@ -192,10 +192,10 @@ static void prv_update_status_bar_color(SwapLayer *swap_layer) {
     const GRect *cur_frame = &swap_layer->current->layer.frame;
 #if PBL_RECT
     // status_bar can be off, so detect within range, updated a frame later.
-    color_status_bar = WITHIN(cur_frame->origin.y, -(3 * LAYOUT_BANNER_HEIGHT_RECT / 2) - 1,
-                              LAYOUT_BANNER_HEIGHT_RECT / 2 - 1);
+    color_status_bar = PBL_IN_RANGE(cur_frame->origin.y, -(3 * LAYOUT_BANNER_HEIGHT_RECT / 2) - 1,
+                                    LAYOUT_BANNER_HEIGHT_RECT / 2 - 1);
 #else
-    color_status_bar = WITHIN(cur_frame->origin.y, -96, 66) || swap_layer->swap_in_progress;
+    color_status_bar = PBL_IN_RANGE(cur_frame->origin.y, -96, 66) || swap_layer->swap_in_progress;
 #endif
     bg_color = layout_get_colors(swap_layer->current)->bg_color;
 
@@ -227,8 +227,8 @@ static void prv_update_arrow(SwapLayer *swap_layer) {
 #if PBL_ROUND
     const bool at_bottom = (cur_frame->origin.y < (-cur_frame->size.h + PBL_DISPLAY_HEIGHT));
     const bool text_visible =
-        WITHIN(cur_frame->origin.y, TEXT_VISIBLE_LOWER_THRESHOLD(cur_frame->size.h),
-               TEXT_VISIBLE_UPPER_THRESHOLD);
+        PBL_IN_RANGE(cur_frame->origin.y, TEXT_VISIBLE_LOWER_THRESHOLD(cur_frame->size.h),
+                     TEXT_VISIBLE_UPPER_THRESHOLD);
     if (!viewing_entire_notif && !at_bottom && text_visible) {
       hide_it = false;
     }
@@ -559,11 +559,11 @@ static int16_t prv_get_max_scroll_dy(SwapLayer *swap_layer) {
   } else {
 #if PBL_ROUND
     // The last notification has to be able to scroll past content to stay page aligned
-    max_dy = ROUND_TO_MOD_CEIL(max_dy, LAYOUT_HEIGHT);
+    max_dy = PBL_ROUNDUP(max_dy, LAYOUT_HEIGHT);
 #endif
   }
 
-  max_dy = MAX(max_dy, 0);
+  max_dy = PBL_MAX(max_dy, 0);
   return max_dy;
 }
 
@@ -807,8 +807,8 @@ bool swap_layer_attempt_layer_swap(SwapLayer *swap_layer, ScrollDirection direct
 // A pan drives the content offset live and 1:1 (base captured at pan Start, throttled by the core),
 // clamped to [0, max_scroll]. On liftoff a pull past the clamped edge by more than SWAP_OVERPULL_PX
 // swaps to the neighbouring notification through the same physical-button path
-// (prv_handle_swap_attempt); a normal drag settles. A tap or left swipe emulates SELECT; a right
-// swipe emulates BACK. The notification body may not be loaded when the widget registers, so the
+// (prv_handle_swap_attempt); a normal drag settles. A right swipe emulates BACK; taps and left
+// swipes are inert. The notification body may not be loaded when the widget registers, so the
 // can_start op gates the gesture on a non-NULL current layout (prv_get_current_notification_offset
 // dereferences it), declining the whole gesture until a notification is present.
 ///////////////////////
@@ -857,7 +857,7 @@ void swap_layer_touch_scroll_by(SwapLayer *swap_layer, int16_t dy) {
   const int16_t offset = prv_get_current_notification_offset(swap_layer); // >= 0
   const int16_t max_dy = prv_get_max_scroll_dy(swap_layer);               // >= 0
   // offset == -origin.y; dy is the requested change to origin.y, so the new offset is offset - dy.
-  const int16_t new_offset = CLIP(offset - dy, 0, max_dy);
+  const int16_t new_offset = PBL_CLAMP(offset - dy, 0, max_dy);
 
   GRect current_frame = swap_layer->current->layer.frame;
   current_frame.origin.y = -new_offset;
@@ -877,7 +877,7 @@ void swap_layer_touch_scroll_by(SwapLayer *swap_layer, int16_t dy) {
 
 SwapTouchLiftoffAction swap_layer_touch_liftoff_action(int16_t base_offset, int16_t delta_y,
                                                        int16_t max_dy) {
-  if (ABS(delta_y) < DRAG_THRESHOLD_PX) {
+  if (PBL_ABS(delta_y) < DRAG_THRESHOLD_PX) {
     // Sub-threshold: not a drag, so neither scroll nor swap.
     return SwapTouchLiftoff_None;
   }
@@ -894,13 +894,13 @@ SwapTouchLiftoffAction swap_layer_touch_liftoff_action(int16_t base_offset, int1
 
 int16_t swap_layer_touch_settle_offset(int16_t base_offset, int16_t delta_y, int16_t max_dy,
                                        int16_t page_h) {
-  int16_t target = CLIP(base_offset - delta_y, 0, max_dy);
+  int16_t target = PBL_CLAMP(base_offset - delta_y, 0, max_dy);
   if (page_h > 0) {
     // Land on the nearest page boundary, never past the last one (max_dy may include the
     // next-notification peek, which is not a rest position).
     const int16_t last_page = (int16_t)((max_dy / page_h) * page_h);
     target = (int16_t)(((target + page_h / 2) / page_h) * page_h);
-    target = MIN(target, last_page);
+    target = PBL_MIN(target, last_page);
   }
   return target;
 }
@@ -908,7 +908,7 @@ int16_t swap_layer_touch_settle_offset(int16_t base_offset, int16_t delta_y, int
 // Apply a live drag: move to clamp(base_offset - delta_y). Sub-threshold movement is a no-op so the
 // notification does not creep on a tap.
 static void prv_swap_touch_apply_drag(SwapLayer *swap_layer, int16_t base_offset, int16_t delta_y) {
-  if (!swap_layer->current || ABS(delta_y) < DRAG_THRESHOLD_PX) {
+  if (!swap_layer->current || PBL_ABS(delta_y) < DRAG_THRESHOLD_PX) {
     // No notification loaded yet (registration can happen before the layout loads), or
     // sub-threshold.
     return;
@@ -1033,8 +1033,8 @@ static void prv_swap_ops_pan_cancel(void *w) {
 }
 
 static void prv_swap_ops_tap(void *w, GPoint point_on_screen) {
-  // A tap on the notification body intentionally does nothing. The action menu is opened by a left
-  // swipe (prv_swap_ops_swipe -> SELECT); a bare tap must not open it by accident. The handler is
+  // A tap on the notification body intentionally does nothing: the action menu is only opened by
+  // the SELECT button, never by touch, so it cannot open by accident. The handler is
   // kept in the vtable (rather than NULL) so the tap gesture is still consumed here instead of
   // leaking to another handler.
   (void)w;
@@ -1048,11 +1048,9 @@ static void prv_swap_ops_swipe(void *w, SwipeDirection dir) {
     return;
   }
   // Called only for horizontal swipes (the unified set masks vertical swipes into pans): swiping
-  // right = BACK, left = SELECT.
+  // right = BACK. A left swipe is inert; mapped to SELECT it opened the action menu too easily.
   if (dir == SwipeDirection_Right) {
     prv_swap_touch_emit(swap_layer, BUTTON_ID_BACK);
-  } else if (dir == SwipeDirection_Left) {
-    prv_swap_touch_emit(swap_layer, BUTTON_ID_SELECT);
   }
 }
 

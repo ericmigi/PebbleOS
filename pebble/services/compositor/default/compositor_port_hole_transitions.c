@@ -2,12 +2,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/logging/logging.h>
-#include <pbl/services/compositor/compositor_transitions.h>
-#include <pbl/services/compositor/default/compositor_port_hole_transitions.h>
 #include <pbl/util/trig.h>
 
 #include <applib/graphics/framebuffer.h>
 #include <applib/graphics/graphics_private.h>
+#include <pebble/services/compositor/compositor_transitions.h>
+#include <pebble/services/compositor/default/compositor_port_hole_transitions.h>
 #include <resource/resource_ids.auto.h>
 
 typedef struct {
@@ -78,7 +78,7 @@ static void prv_port_hole_transition_animation_update(GContext *ctx, Animation *
     }
   }
 
-  compositor_port_hole_transition_draw_outer_ring(ctx, ABS(current_offset_px), GColorBlack);
+  compositor_port_hole_transition_draw_outer_ring(ctx, PBL_ABS(current_offset_px), GColorBlack);
   s_data.animation_offset_px = current_offset_px;
 }
 

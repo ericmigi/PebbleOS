@@ -10,11 +10,6 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/fatal.h>
-#include <pbl/services/alarms/alarm.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/notifications/alerts_preferences.h>
-#include <pbl/services/notifications/alerts_private.h>
-#include <pbl/services/notifications/do_not_disturb.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
 
@@ -24,6 +19,11 @@
 #include <applib/ui/day_picker.h>
 #include <applib/ui/menu_layer.h>
 #include <applib/ui/time_range_selection_window.h>
+#include <pebble/services/alarms/alarm.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/notifications/alerts_preferences.h>
+#include <pebble/services/notifications/alerts_private.h>
+#include <pebble/services/notifications/do_not_disturb.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
 #include <shell/system_theme.h>
@@ -88,13 +88,13 @@ static const AlertMask s_dnd_mask_cycle[] = {
 static AlertMask prv_cycle_dnd_mask(void) {
   AlertMask mask = alerts_get_dnd_mask();
   int index = 0;
-  for (size_t i = 0; i < ARRAY_LENGTH(s_dnd_mask_cycle); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_dnd_mask_cycle); i++) {
     if (s_dnd_mask_cycle[i] == mask) {
       index = i;
       break;
     }
   }
-  mask = s_dnd_mask_cycle[(index + 1) % ARRAY_LENGTH(s_dnd_mask_cycle)];
+  mask = s_dnd_mask_cycle[(index + 1) % PBL_ARRAY_SIZE(s_dnd_mask_cycle)];
   alerts_set_dnd_mask(mask);
   return mask;
 }

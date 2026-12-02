@@ -7,8 +7,10 @@
 #include <pbl/drivers/als.h>
 #include <pbl/drivers/als/opt3001.h>
 #include <pbl/drivers/i2c.h>
+#include <pbl/drivers/regulator.h>
 #include <pbl/logging/logging.h>
 #include <pbl/util/bits.h>
+#include <pbl/util/byteorder.h>
 #include <pbl/util/misc.h>
 
 #ifdef CONFIG_ALS_OPT3001_ALWAYS_ON
@@ -17,7 +19,7 @@
 #define ALWAYS_ON false
 #endif
 
-PBL_LOG_MODULE_DEFINE(driver_als_opt3001, CONFIG_DRIVER_ALS_LOG_LEVEL);
+PBL_LOG_MODULE_DECLARE(driver_als, CONFIG_DRIVER_ALS_LOG_LEVEL);
 
 #define OPT3001_RESULT                 0x00
 #define OPT3001_RESULT_EXPONENT_MASK   PBL_GENMASK(15, 12)
@@ -34,11 +36,11 @@ PBL_LOG_MODULE_DEFINE(driver_als_opt3001, CONFIG_DRIVER_ALS_LOG_LEVEL);
 #define OPT3001_DEVID                  0x7F
 #define OPT3001_DEVID_VAL              0x3001
 
-static const struct pbl_opt3001 *prv_get(const struct pbl_als *als) {
-  return container_of(als, const struct pbl_opt3001, als);
+static const struct pbl_als_opt3001 *prv_get(const struct pbl_als *als) {
+  return PBL_CONTAINER_OF(als, const struct pbl_als_opt3001, als);
 }
 
-static int prv_read_register(const struct pbl_opt3001 *dev, uint8_t reg, uint16_t *val) {
+static int prv_read_register(const struct pbl_als_opt3001 *dev, uint8_t reg, uint16_t *val) {
   uint8_t buf[2];
   int ret;
 
@@ -47,29 +49,29 @@ static int prv_read_register(const struct pbl_opt3001 *dev, uint8_t reg, uint16_
     return ret;
   }
 
-  *val = (uint16_t)((buf[0] << 8) | buf[1]);
+  *val = pbl_get_be16(buf);
 
   return 0;
 }
 
-static int prv_write_register(const struct pbl_opt3001 *dev, uint8_t reg, uint16_t val) {
-  const uint8_t buf[2] = {val >> 8, val & 0xFFU};
+static int prv_write_register(const struct pbl_als_opt3001 *dev, uint8_t reg, uint16_t val) {
+  uint8_t buf[2];
   int ret;
 
+  pbl_put_be16(val, buf);
   ret = pbl_i2c_burst_write(&dev->i2c, reg, buf, sizeof(buf));
 
   return ret;
 }
 
-static int prv_configure(const struct pbl_opt3001 *dev, uint8_t mode) {
+static int prv_configure(const struct pbl_als_opt3001 *dev, uint8_t mode) {
   return prv_write_register(dev, OPT3001_CONFIG,
                             PBL_FIELD_PREP(OPT3001_CONFIG_RANGE_MASK, OPT3001_CONFIG_RANGE_AUTO) |
                                 PBL_FIELD_PREP(OPT3001_CONFIG_CONVTIME_800MS, 0) |
                                 PBL_FIELD_PREP(OPT3001_CONFIG_MODE_MASK, mode));
 }
 
-static int prv_init(const struct pbl_als *als) {
-  const struct pbl_opt3001 *dev = prv_get(als);
+static int prv_probe(const struct pbl_als_opt3001 *dev) {
   uint16_t mfgid;
   uint16_t devid;
   int ret;
@@ -102,8 +104,27 @@ static int prv_init(const struct pbl_als *als) {
   return 0;
 }
 
+static int prv_init(const struct pbl_als *als) {
+  const struct pbl_als_opt3001 *dev = prv_get(als);
+  int ret;
+
+  if (dev->supply != nullptr) {
+    ret = pbl_regulator_enable(dev->supply);
+    if (ret != 0) {
+      return ret;
+    }
+  }
+
+  ret = prv_probe(dev);
+  if (ret != 0 && dev->supply != nullptr) {
+    (void)pbl_regulator_disable(dev->supply);
+  }
+
+  return ret;
+}
+
 static int prv_read(const struct pbl_als *als, uint32_t *level) {
-  const struct pbl_opt3001 *dev = prv_get(als);
+  const struct pbl_als_opt3001 *dev = prv_get(als);
   uint16_t result;
   int ret;
 
@@ -125,7 +146,7 @@ static int prv_read(const struct pbl_als *als, uint32_t *level) {
   return 0;
 }
 
-const struct pbl_als_ops pbl_opt3001_ops = {
+const struct pbl_als_ops pbl_als_opt3001_ops = {
   .init = prv_init,
   .read = prv_read,
 };

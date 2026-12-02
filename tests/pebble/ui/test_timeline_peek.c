@@ -3,7 +3,6 @@
 
 #include <stdio.h>
 
-#include <pbl/services/timeline/timeline_resources.h>
 #include <pbl/util/buffer.h>
 #include <pbl/util/hash.h>
 #include <pbl/util/math.h>
@@ -18,6 +17,7 @@
 #include <applib/ui/text_layer.h>
 #include <applib/ui/window_private.h>
 #include <clar.h>
+#include <pebble/services/timeline/timeline_resources.h>
 #include <popups/timeline/peek_private.h>
 #include <resource/resource.h>
 #include <resource/resource_ids.auto.h>
@@ -25,7 +25,6 @@
 // Fakes
 /////////////////////
 
-#include <pbl/services/time.h>
 #include <pbl/util/units.h>
 
 #include <fake_pfs.h>
@@ -33,6 +32,7 @@
 #include <fake_spi_flash.h>
 #include <fixtures/load_test_resources.h>
 #include <fixtures/screen_grid.h>
+#include <pebble/services/time.h>
 
 void clock_get_until_time(char *buffer, int buf_size, time_t timestamp, int max_relative_hrs) {
   snprintf(buffer, buf_size, "In 5 minutes");
@@ -305,10 +305,10 @@ static void prv_render_timeline_peek_screen(const TimelinePeekItemConfig *config
 
 void test_timeline_peek__content_sizes(void) {
   ScreenGrid grid;
-  screen_grid_init(&grid, ARRAY_LENGTH(s_content_size_items));
+  screen_grid_init(&grid, PBL_ARRAY_SIZE(s_content_size_items));
   for (PreferredContentSize size = grid.first_size; size <= grid.last_size; size++) {
     system_theme_set_content_size(size);
-    for (size_t row = 0; row < ARRAY_LENGTH(s_content_size_items); row++) {
+    for (size_t row = 0; row < PBL_ARRAY_SIZE(s_content_size_items); row++) {
       prv_render_timeline_peek_screen(&s_content_size_items[row]);
       screen_grid_add(&grid, &s_ctx, size, row);
     }

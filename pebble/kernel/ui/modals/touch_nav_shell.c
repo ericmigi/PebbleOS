@@ -3,12 +3,12 @@
 
 #ifdef CONFIG_TOUCH_SHELL
 
-#include <pbl/services/touch/touch_nav_service.h>
 #include <pbl/shell/shell.h>
 #include <pbl/util/size.h>
 
 #include <applib/ui/recognizer/touch_nav.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <pebble/services/touch/touch_nav_service.h>
 
 static int prv_cmd_nav_enable(const struct pbl_shell *sh, size_t argc, char **argv) {
   touch_nav_set_enabled(true);
@@ -35,7 +35,7 @@ static int prv_cmd_nav_log(const struct pbl_shell *sh, size_t argc, char **argv)
     const uint8_t idx =
         (uint8_t)((state->log_head + TOUCH_NAV_LOG_ENTRIES - count + i) % TOUCH_NAV_LOG_ENTRIES);
     const TouchNavLogEntry *e = &state->log[idx];
-    const char *name = (e->kind < ARRAY_LENGTH(kind_names)) ? kind_names[e->kind] : "?";
+    const char *name = (e->kind < PBL_ARRAY_SIZE(kind_names)) ? kind_names[e->kind] : "?";
     pbl_shell_print(sh, "  [%u] %s detail=%u", i, name, e->detail);
   }
 
@@ -49,6 +49,6 @@ static const struct pbl_shell_cmd sub_touch_nav[] = {
   PBL_SHELL_SUBCMD_SET_END,
 };
 
-PBL_SHELL_SUBCMD_ADD(sub_touch, nav, sub_touch_nav, "Touch navigation", nullptr, 0, 0);
+PBL_SHELL_SUBCMD_ADD(sub_pebble, touch_nav, sub_touch_nav, "Touch navigation", nullptr, 0, 0);
 
 #endif

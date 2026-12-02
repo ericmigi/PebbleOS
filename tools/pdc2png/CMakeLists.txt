@@ -57,6 +57,7 @@ target_include_directories(pdc2png PRIVATE
   ${PBL_BASE}/include
   ${PBL_BASE}/kernel/arch/posix/include
   ${PBL_BASE}/subsys
+  ${PBL_BASE}/pebble/include
   ${PBL_BASE}/pebble
 )
 
@@ -72,6 +73,7 @@ target_compile_definitions(pdc2png PRIVATE
   CONFIG_PLATFORM_COLOR=1
   CONFIG_PLATFORM_DISPLAY_WIDTH=144
   CONFIG_PLATFORM_DISPLAY_HEIGHT=168
+  CONFIG_PLATFORM_MAX_FONT_GLYPH_SIZE=512
   CONFIG_BOARD_OBELIX=1
   CONFIG_PLATFORM_EMERY=1
   "PBI2PNG_EXE=\"pbi2png.py\""

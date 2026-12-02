@@ -5,9 +5,6 @@
 #include <pbl/pp/protocol.h>
 #include <pbl/pp/send.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/app_message/app_message_sender.h>
-#include <pbl/services/app_outbox_service.h>
-#include <pbl/services/app_session.h>
 #include <pbl/util/byteorder.h>
 #include <pbl/util/math.h>
 
@@ -15,6 +12,9 @@
 #include <applib/app_message/app_message_internal.h>
 #include <clar.h>
 #include <fff.h>
+#include <pebble/services/app_message/app_message_sender.h>
+#include <pebble/services/app_outbox_service.h>
+#include <pebble/services/app_session.h>
 #include <pp/pp_private.h>
 #include <process_management/app_install_manager.h>
 
@@ -85,10 +85,9 @@ bool pbl_pp__session_is_open(const struct pbl_pp_session *session) {
 FAKE_VOID_FUNC(pbl_pp_session_send_next, struct pbl_pp_session *);
 
 void pbl_pp_session_set_responsiveness(struct pbl_pp_session *session,
-                                       enum pbl_bt_consumer consumer,
+                                       struct pbl_bt_responsiveness_req *req,
                                        enum pbl_bt_response_time_state state,
-                                       uint16_t max_period_secs,
-                                       pbl_bt_responsiveness_granted_cb_t granted) {
+                                       uint16_t max_period_secs) {
 }
 
 void app_session_sanitize(struct pbl_pp_session **session_in_out) {
@@ -369,7 +368,7 @@ static void prv_quit_app_after_pp_msg_byte(uint32_t num_bytes) {
   assert_consumed(AppMessageSenderErrorSuccess, 1);
 
   // Expect at least the PebbleProtocol header or more to be intact:
-  size_t intact_size = MAX(num_bytes, sizeof(struct pbl_pp_header));
+  size_t intact_size = PBL_MAX(num_bytes, sizeof(struct pbl_pp_header));
   cl_assert_equal_m(bytes_out, TEST_EXPECTED_PP_MSG, intact_size);
 
   // Expect the remainder to be filled with zeroes:

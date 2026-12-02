@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+config MEMC
+    bool
+    help
+      Cores of the memory controllers that drive memories of more than
+      one kind, each kind with a driver in its own subsystem. Selected
+      by those drivers.
+
+rsource "Kconfig.sf32lb_mpi"

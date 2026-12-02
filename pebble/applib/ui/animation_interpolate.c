@@ -24,17 +24,17 @@ int64_t interpolate_int64(int32_t normalized, int64_t from, int64_t to) {
 
 int16_t interpolate_int16(int32_t normalized, int16_t from, int16_t to) {
   const int64_t interpolated = interpolate_int64(normalized, from, to);
-  return (int16_t)CLIP(interpolated, INT16_MIN, INT16_MAX);
+  return (int16_t)PBL_CLAMP(interpolated, INT16_MIN, INT16_MAX);
 }
 
 uint32_t interpolate_uint32(int32_t normalized, uint32_t from, uint32_t to) {
   const int64_t interpolated = interpolate_int64(normalized, from, to);
-  return (uint32_t)CLIP(interpolated, 0, UINT32_MAX);
+  return (uint32_t)PBL_CLAMP(interpolated, 0, UINT32_MAX);
 }
 
 Fixed_S32_16 interpolate_fixed32(int32_t normalized, Fixed_S32_16 from, Fixed_S32_16 to) {
   const int64_t interpolated = interpolate_int64(normalized, from.raw_value, to.raw_value);
-  const int32_t raw_value = (int32_t)CLIP(interpolated, INT32_MIN, INT32_MAX);
+  const int32_t raw_value = (int32_t)PBL_CLAMP(interpolated, INT32_MIN, INT32_MAX);
   return Fixed_S32_16(raw_value);
 }
 
@@ -70,11 +70,11 @@ static const int32_t s_delta_moook_out[] = {INTERPOLATE_MOOOK_BOUNCE_BACK, 2, 1,
 
 // TODO: export these as interpolation functions as well
 uint32_t interpolate_moook_in_duration() {
-  return ARRAY_LENGTH(s_delta_moook_in) * ANIMATION_TARGET_FRAME_INTERVAL_MS;
+  return PBL_ARRAY_SIZE(s_delta_moook_in) * ANIMATION_TARGET_FRAME_INTERVAL_MS;
 }
 
 uint32_t interpolate_moook_out_duration() {
-  return ARRAY_LENGTH(s_delta_moook_out) * ANIMATION_TARGET_FRAME_INTERVAL_MS;
+  return PBL_ARRAY_SIZE(s_delta_moook_out) * ANIMATION_TARGET_FRAME_INTERVAL_MS;
 }
 
 uint32_t interpolate_moook_duration() {
@@ -105,7 +105,7 @@ static int64_t prv_interpolate_moook(int32_t normalized, int64_t from, int64_t t
   int32_t frame_idx =
       ((normalized * num_frames_total + (ANIMATION_NORMALIZED_MAX / (2 * num_frames_total))) /
        ANIMATION_NORMALIZED_MAX);
-  frame_idx = CLIP(frame_idx, 0, (int)num_frames_total - 1);
+  frame_idx = PBL_CLAMP(frame_idx, 0, (int)num_frames_total - 1);
 
   if (normalized == ANIMATION_NORMALIZED_MAX) {
     return to;
@@ -130,31 +130,31 @@ static int64_t prv_interpolate_moook(int32_t normalized, int64_t from, int64_t t
 
 int64_t interpolate_moook_in(int32_t normalized, int64_t from, int64_t to, int32_t num_frames_to) {
   return prv_interpolate_moook(normalized, from, to, s_delta_moook_in,
-                               ARRAY_LENGTH(s_delta_moook_in), nullptr, num_frames_to, 0, true);
+                               PBL_ARRAY_SIZE(s_delta_moook_in), nullptr, num_frames_to, 0, true);
 }
 
 int64_t interpolate_moook_in_only(int32_t normalized, int64_t from, int64_t to) {
   return prv_interpolate_moook(normalized, from, to, s_delta_moook_in,
-                               ARRAY_LENGTH(s_delta_moook_in), nullptr, 0, 0, true);
+                               PBL_ARRAY_SIZE(s_delta_moook_in), nullptr, 0, 0, true);
 }
 
 int64_t interpolate_moook_out(int32_t normalized, int64_t from, int64_t to, int32_t num_frames_from,
                               bool bounce_back) {
   return prv_interpolate_moook(normalized, from, to, nullptr, num_frames_from, s_delta_moook_out,
-                               ARRAY_LENGTH(s_delta_moook_out), 0, bounce_back);
+                               PBL_ARRAY_SIZE(s_delta_moook_out), 0, bounce_back);
 }
 
 int64_t interpolate_moook(int32_t normalized, int64_t from, int64_t to) {
   return prv_interpolate_moook(normalized, from, to, s_delta_moook_in,
-                               ARRAY_LENGTH(s_delta_moook_in), s_delta_moook_out,
-                               ARRAY_LENGTH(s_delta_moook_out), 0, true);
+                               PBL_ARRAY_SIZE(s_delta_moook_in), s_delta_moook_out,
+                               PBL_ARRAY_SIZE(s_delta_moook_out), 0, true);
 }
 
 int64_t interpolate_moook_soft(int32_t normalized, int64_t from, int64_t to,
                                int32_t num_frames_mid) {
   return prv_interpolate_moook(normalized, from, to, s_delta_moook_in,
-                               ARRAY_LENGTH(s_delta_moook_in), s_delta_moook_out,
-                               ARRAY_LENGTH(s_delta_moook_out), num_frames_mid, true);
+                               PBL_ARRAY_SIZE(s_delta_moook_in), s_delta_moook_out,
+                               PBL_ARRAY_SIZE(s_delta_moook_out), num_frames_mid, true);
 }
 
 int64_t interpolate_moook_custom(int32_t normalized, int64_t from, int64_t to,

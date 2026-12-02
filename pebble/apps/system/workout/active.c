@@ -10,6 +10,7 @@
 
 #include <applib/app.h>
 #include <applib/app_malloc.h>
+#include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/action_menu_window.h>
 #include <applib/ui/animation_interpolate.h>
 #include <applib/ui/ui.h>
@@ -22,17 +23,17 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/activity/activity_private.h>
-#include <pbl/services/activity/health_util.h>
-#include <pbl/services/activity/hr_util.h>
-#include <pbl/services/activity/workout_service.h>
-#include <pbl/services/clock.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/testing.h>
 #include <pbl/util/trig.h>
 #include <pbl/util/units.h>
 
+#include <pebble/services/activity/activity_private.h>
+#include <pebble/services/activity/health_util.h>
+#include <pebble/services/activity/hr_util.h>
+#include <pebble/services/activity/workout_service.h>
+#include <pebble/services/clock.h>
 #include <resource/resource_ids.auto.h>
 
 #define TEXT_COLOR       (GColorBlack)
@@ -541,8 +542,8 @@ static void prv_grow_bars(WorkoutActiveWindow *window) {
 static int prv_bar_progress(WorkoutActiveWindow *window, int index) {
   const int delay = index * ANIMATION_NORMALIZED_MAX / 8;
   const int span = ANIMATION_NORMALIZED_MAX - 3 * ANIMATION_NORMALIZED_MAX / 8;
-  return CLIP((int64_t)(window->bars_progress - delay) * ANIMATION_NORMALIZED_MAX / span, 0,
-              ANIMATION_NORMALIZED_MAX);
+  return PBL_CLAMP((int64_t)(window->bars_progress - delay) * ANIMATION_NORMALIZED_MAX / span, 0,
+                   ANIMATION_NORMALIZED_MAX);
 }
 
 #if PBL_COLOR
@@ -645,7 +646,7 @@ static void prv_hr_measuring_timer_callback(void *data) {
   WorkoutActiveWindow *active_window = data;
 
   active_window->cur_hr_measuring_width_idx =
-      (active_window->cur_hr_measuring_width_idx + 1) % ARRAY_LENGTH(s_hr_measuring_widths);
+      (active_window->cur_hr_measuring_width_idx + 1) % PBL_ARRAY_SIZE(s_hr_measuring_widths);
 
   prv_update_ui(active_window);
 
@@ -888,7 +889,7 @@ static GRect prv_dashboard_value(GContext *ctx, WorkoutActiveWindow *active_wind
     FONT_KEY_LECO_42_NUMBERS, FONT_KEY_LECO_32_BOLD_NUMBERS, FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM,
     FONT_KEY_LECO_20_BOLD_NUMBERS, FONT_KEY_GOTHIC_18_BOLD
   };
-  for (size_t i = 0; text_size.w > box.size.w && i < ARRAY_LENGTH(fallbacks); i++) {
+  for (size_t i = 0; text_size.w > box.size.w && i < PBL_ARRAY_SIZE(fallbacks); i++) {
     if (fonts_get_font_height(fonts_get_system_font(fallbacks[i])) >= preferred_height) {
       continue;
     }
@@ -960,7 +961,7 @@ static GRect prv_row_box(GSize size, int avail, int inset, int y, int h) {
 #if PBL_ROUND
   const int r = size.w / 2;
   const int dy = y + h / 2 - size.h / 2;
-  w = MIN(w, 2 * integer_sqrt(MAX(0, r * r - dy * dy)) - 16);
+  w = PBL_MIN(w, 2 * integer_sqrt(PBL_MAX(0, r * r - dy * dy)) - 16);
 #endif
   return GRect((avail - w) / 2, y, w, h);
 }
@@ -1027,7 +1028,7 @@ static int prv_zone_position(int bpm) {
   }
   for (int i = 0; i < 4; i++) {
     if (bpm < bounds[i + 1]) {
-      return (i * 1000 + 1000 * (bpm - bounds[i]) / MAX(1, bounds[i + 1] - bounds[i])) / 4;
+      return (i * 1000 + 1000 * (bpm - bounds[i]) / PBL_MAX(1, bounds[i + 1] - bounds[i])) / 4;
     }
   }
   return 1000;
@@ -1036,7 +1037,7 @@ static int prv_zone_position(int bpm) {
 static void prv_dashboard_heart_icon(GContext *ctx, WorkoutActiveWindow *window, GRect box,
                                      GColor color) {
   if (window->beat) {
-    box = grect_inset(box, GEdgeInsets(-MAX(2, box.size.w / 8)));
+    box = grect_inset(box, GEdgeInsets(-PBL_MAX(2, box.size.w / 8)));
   }
   workout_fill_heart(ctx, box, color);
 }
@@ -1138,8 +1139,8 @@ static void prv_draw_hr_band(GContext *ctx, WorkoutActiveWindow *window, GSize s
   graphics_context_set_fill_color(ctx, GColorBlack);
   for (int i = 0; i < 4; i++) {
     const int grown = segment_w * prv_bar_progress(window, i) / ANIMATION_NORMALIZED_MAX;
-    GRect segment =
-        GRect(scale.origin.x + i * (segment_w + 3), scale.origin.y, MAX(1, grown), scale.size.h);
+    GRect segment = GRect(scale.origin.x + i * (segment_w + 3), scale.origin.y, PBL_MAX(1, grown),
+                          scale.size.h);
     if (bpm > 0 && i == (int)zone) {
       graphics_fill_rect(ctx, &segment);
     } else {
@@ -1155,7 +1156,7 @@ static void prv_draw_hr_band(GContext *ctx, WorkoutActiveWindow *window, GSize s
       {marker_x + r, marker_y - r},
       {marker_x, marker_y}
     };
-    GPath path = {.num_points = ARRAY_LENGTH(points), .points = points};
+    GPath path = {.num_points = PBL_ARRAY_SIZE(points), .points = points};
     gpath_draw_filled(ctx, &path);
   }
 }
@@ -1250,7 +1251,7 @@ static void prv_draw_zones(GContext *ctx, WorkoutActiveWindow *window, GSize siz
   for (int i = 0; i < HRZoneCount; i++) {
     times[i] = window->workout_controller->get_metric_value(WorkoutMetricType_HrZone0Time + i,
                                                             window->workout_data);
-    longest = MAX(longest, times[i]);
+    longest = PBL_MAX(longest, times[i]);
   }
   const int bpm = prv_dashboard_bpm(window);
   const int current = window->finished || bpm <= 0 ? -1 : (int)hr_util_get_hr_zone(bpm);
@@ -1286,7 +1287,7 @@ static void prv_draw_zones(GContext *ctx, WorkoutActiveWindow *window, GSize siz
 #else
     graphics_fill_rect(ctx, &track);
 #endif
-    const int length = times[zone] ? MAX(2, bar_w * times[zone] / longest) : 0;
+    const int length = times[zone] ? PBL_MAX(2, bar_w * times[zone] / longest) : 0;
     const int grown = length * prv_bar_progress(window, i) / ANIMATION_NORMALIZED_MAX;
     if (grown > 0) {
       graphics_context_set_fill_color(ctx, color);
@@ -1306,8 +1307,8 @@ static void prv_draw_zones(GContext *ctx, WorkoutActiveWindow *window, GSize siz
 #define PAGE_INDICATOR_X(size) ((size).h >= 200 ? 7 : 4)
 
 static int32_t prv_gauge_angle(int thousandths) {
-  return DEG_TO_TRIGANGLE(-GAUGE_SPAN_DEG / 2) +
-         DEG_TO_TRIGANGLE(GAUGE_SPAN_DEG) / 1000 * thousandths;
+  return PBL_DEG_TO_TRIGANGLE(-GAUGE_SPAN_DEG / 2) +
+         PBL_DEG_TO_TRIGANGLE(GAUGE_SPAN_DEG) / 1000 * thousandths;
 }
 
 // Bezel gauge split into the four zones, with a pointer at the heart rate.
@@ -1318,8 +1319,9 @@ static void prv_draw_gauge_ring(GContext *ctx, WorkoutActiveWindow *window, GRec
       prv_gauge_angle(1000 * prv_bar_progress(window, 0) / ANIMATION_NORMALIZED_MAX);
   for (int i = 0; i < 4; i++) {
     const bool active = bpm > 0 && i == (int)zone;
-    const int32_t start = prv_gauge_angle(i * 250) + DEG_TO_TRIGANGLE(2);
-    const int32_t end = MIN(prv_gauge_angle((i + 1) * 250) - DEG_TO_TRIGANGLE(2), sweep_end);
+    const int32_t start = prv_gauge_angle(i * 250) + PBL_DEG_TO_TRIGANGLE(2);
+    const int32_t end =
+        PBL_MIN(prv_gauge_angle((i + 1) * 250) - PBL_DEG_TO_TRIGANGLE(2), sweep_end);
     if (end <= start) {
       continue;
     }
@@ -1363,7 +1365,7 @@ static void prv_draw_hr_chart(GContext *ctx, WorkoutActiveWindow *window, GRect 
   prv_draw_rule(ctx, GPoint(left, (top + bottom) / 2), GPoint(right, (top + bottom) / 2));
   prv_draw_rule(ctx, GPoint(left, bottom), GPoint(right, bottom));
 
-  const int column_w = MAX(1, (right - left) / WORKOUT_HR_HISTORY_SECONDS);
+  const int column_w = PBL_MAX(1, (right - left) / WORKOUT_HR_HISTORY_SECONDS);
   for (unsigned i = 0; window->hr_history && i < window->hr_history->count; i++) {
     const WorkoutHrSample *sample = workout_hr_history_get(window->hr_history, i);
     const int age = elapsed - sample->elapsed_s;
@@ -1372,7 +1374,7 @@ static void prv_draw_hr_chart(GContext *ctx, WorkoutActiveWindow *window, GRect 
     }
     const int x = right - (age + 1) * (right - left) / WORKOUT_HR_HISTORY_SECONDS;
     const int full = 4 + (sample->bpm - minimum) * (bottom - top - 4) / (maximum - minimum);
-    const int height = MAX(1, full * progress / ANIMATION_NORMALIZED_MAX);
+    const int height = PBL_MAX(1, full * progress / ANIMATION_NORMALIZED_MAX);
     graphics_context_set_fill_color(ctx, prv_zone_color(hr_util_get_hr_zone(sample->bpm), false));
     graphics_fill_rect(ctx, &GRect(x, bottom - height, column_w, height));
   }
@@ -1407,8 +1409,8 @@ static void prv_draw_gauge(GContext *ctx, WorkoutActiveWindow *window, GSize siz
     prv_draw_hr_chart(ctx, window, box, window->hr_plot_progress);
     return;
   }
-  const int diameter =
-      PBL_IF_ROUND_ELSE(size.w - 8, MIN(w - 2 * (PAGE_INDICATOR_X(size) + 8), size.h - top - 4));
+  const int diameter = PBL_IF_ROUND_ELSE(
+      size.w - 8, PBL_MIN(w - 2 * (PAGE_INDICATOR_X(size) + 8), size.h - top - 4));
   const GRect ring = GRect((w - diameter) / 2, PBL_IF_ROUND_ELSE(4, top + 4), diameter, diameter);
   const GPoint center = grect_center_point(&ring);
   const int bpm = prv_dashboard_bpm(window);
@@ -1488,7 +1490,7 @@ static void prv_draw_confetti(GContext *ctx, WorkoutActiveWindow *window, GSize 
     const int y =
         top + (vy * t + gravity * t / ANIMATION_NORMALIZED_MAX * t / 2) / ANIMATION_NORMALIZED_MAX;
     const bool tall = ((i + t / 4096) & 1) != 0;
-    graphics_context_set_fill_color(ctx, colors[i % ARRAY_LENGTH(colors)]);
+    graphics_context_set_fill_color(ctx, colors[i % PBL_ARRAY_SIZE(colors)]);
     graphics_fill_rect(ctx, &GRect(x, y, tall ? 3 : 6, tall ? 6 : 3));
   }
 #endif
@@ -1521,6 +1523,10 @@ static void prv_dashboard_update_proc(Layer *layer, GContext *ctx) {
   const int w = size.w - (paused ? PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH, 0) : 0);
   const int top = workout_status_height(size);
   const DashboardPage page = paused ? DashboardPage_Main : prv_dashboard_page(window);
+  // Content is laid out from x = 0; shift it past a left-hand action bar.
+  const int16_t content_x =
+      (paused && !action_bar_layer_side_is_right(&window->action_bar)) ? size.w - w : 0;
+  ctx->draw_state.drawing_box.origin.x += content_x;
 
   if (!(PBL_IF_ROUND_ELSE(page == DashboardPage_Gauge, false))) {
     prv_draw_status(ctx, window, size, w);
@@ -1542,9 +1548,11 @@ static void prv_dashboard_update_proc(Layer *layer, GContext *ctx) {
 #if !PBL_COLOR
   if (paused) {
     graphics_context_set_stroke_color(ctx, GColorWhite);
-    graphics_draw_line(ctx, GPoint(w - 1, 0), GPoint(w - 1, size.h - 1));
+    const int16_t line_x = content_x ? 0 : w - 1;
+    graphics_draw_line(ctx, GPoint(line_x, 0), GPoint(line_x, size.h - 1));
   }
 #endif
+  ctx->draw_state.drawing_box.origin.x -= content_x;
   if (!paused) {
     prv_draw_page_indicator(ctx, window, size, page == DashboardPage_Main && window->has_hrm);
     if (!window->finished) {
@@ -1716,8 +1724,8 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
     return;
   }
   if (event->type == TouchEvent_PositionUpdate) {
-    if (ABS(event->x - active_window->touch_start.x) > 20 ||
-        ABS(event->y - active_window->touch_start.y) > 20) {
+    if (PBL_ABS(event->x - active_window->touch_start.x) > 20 ||
+        PBL_ABS(event->y - active_window->touch_start.y) > 20) {
       prv_cancel_long_press(active_window);
     }
     return;
@@ -1730,7 +1738,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
   const int dx = event->x - active_window->touch_start.x;
   const int dy = event->y - active_window->touch_start.y;
   const bool paused = !active_window->finished && active_window->workout_controller->is_paused();
-  if (ABS(dy) > 20 && ABS(dy) > ABS(dx)) {
+  if (PBL_ABS(dy) > 20 && PBL_ABS(dy) > PBL_ABS(dx)) {
     if (!paused) {
       if (dy > 0) {
         prv_up_click_handler(nullptr, active_window);
@@ -1738,7 +1746,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
         prv_down_click_handler(nullptr, active_window);
       }
     }
-  } else if (ABS(dx) > 20 && ABS(dx) > ABS(dy)) {
+  } else if (PBL_ABS(dx) > 20 && PBL_ABS(dx) > PBL_ABS(dy)) {
     if (!paused) {
       if (dx > 0) {
         prv_previous_page(active_window);
@@ -1747,11 +1755,14 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
         prv_update_ui(active_window);
       }
     }
-  } else if (ABS(dx) <= 20 && ABS(dy) <= 20 && paused) {
+  } else if (PBL_ABS(dx) <= 20 && PBL_ABS(dy) <= 20 && paused) {
     // Pausing is button only; taps just reach the sidebar actions.
     const int h = active_window->window.layer.bounds.size.h;
     const int w = active_window->window.layer.bounds.size.w;
-    if (event->x >= w - ACTION_BAR_WIDTH) {
+    const bool on_bar = action_bar_layer_side_is_right(&active_window->action_bar)
+                            ? event->x >= w - ACTION_BAR_WIDTH
+                            : event->x < ACTION_BAR_WIDTH;
+    if (on_bar) {
       if (event->y >= 2 * h / 3) {
         prv_down_click_handler(nullptr, active_window);
       } else if (event->y >= h / 3) {
@@ -1837,7 +1848,7 @@ static void prv_create_window_common(WorkoutActiveWindow *active_window, void *w
   GRect base_layer_bounds = window->layer.bounds;
 #if PBL_RECT
   if (active_window->layout != WorkoutLayout_Dashboard) {
-    base_layer_bounds.size.w -= ACTION_BAR_WIDTH;
+    base_layer_bounds = action_bar_layer_preferred_inset_bounds(base_layer_bounds);
   }
 #endif
 
@@ -1845,7 +1856,7 @@ static void prv_create_window_common(WorkoutActiveWindow *active_window, void *w
       active_window->layout == WorkoutLayout_Dashboard ? 0 : STATUS_BAR_LAYER_HEIGHT;
   layer_init(&active_window->base_layer, &base_layer_bounds);
   layer_add_child(&window->layer, &active_window->base_layer);
-  base_layer_bounds.origin.y = 0;
+  base_layer_bounds.origin = GPointZero;
 
   if (active_window->layout == WorkoutLayout_Dashboard) {
     layer_set_update_proc(&active_window->base_layer, prv_dashboard_update_proc);
@@ -1892,8 +1903,7 @@ static void prv_create_window_common(WorkoutActiveWindow *active_window, void *w
     status_bar_layer_set_colors(status_layer, GColorClear, GColorBlack);
     layer_add_child(&window->layer, status_bar_layer_get_layer(status_layer));
 #if PBL_RECT
-    GRect status_layer_bounds = window->layer.bounds;
-    status_layer_bounds.size.w -= ACTION_BAR_WIDTH;
+    GRect status_layer_bounds = action_bar_layer_preferred_inset_bounds(window->layer.bounds);
     layer_set_frame(&status_layer->layer, &status_layer_bounds);
 #endif
     action_bar_layer_add_to_window(action_bar, window);

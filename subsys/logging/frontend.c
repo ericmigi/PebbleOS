@@ -108,12 +108,20 @@ static bool prv_use_default_log_msg(LogBinaryMessage *msg, const int max_message
 // -------------------------------------------------------------------------------------------
 static void prv_sprintf_to_msg(LogBinaryMessage *msg, const uint32_t max_message_len,
                                const char *fmt, va_list fmt_args) {
-  int message_length = vsniprintf(msg->message + msg->message_length,
-                                  max_message_len - msg->message_length, fmt, fmt_args);
-  msg->message_length += message_length;
-  if (msg->message_length > max_message_len) {
-    msg->message_length = max_message_len;
+  const size_t avail = max_message_len - msg->message_length;
+  if (avail == 0) {
+    return;
   }
+
+  // vsnprintf() returns the untruncated length, which can exceed both the
+  // buffer and the uint8_t message_length. Only count what was written.
+  int written = vsnprintf(msg->message + msg->message_length, avail, fmt, fmt_args);
+  if (written < 0) {
+    written = 0;
+  } else if ((size_t)written >= avail) {
+    written = avail - 1;
+  }
+  msg->message_length += written;
 }
 
 // -------------------------------------------------------------------------------------------
@@ -131,7 +139,7 @@ int pbl_log_binary_format(char *buffer, int buffer_len, const uint8_t log_level,
   msg->message_length = 0;
 
   // Ensure we only send the last 15 characters of a filename
-  const char *filename = GET_FILE_NAME(src_filename_path);
+  const char *filename = PBL_BASENAME(src_filename_path);
   int filename_length = strlen(filename);
   if (filename_length > 15) {
     // If we have to truncate, truncate at the beginning as opposed to the end.
@@ -287,7 +295,7 @@ static void prv_log_hashed(uint32_t flags, uint32_t core_number, uint32_t packed
    */
   const int max_message_length = buffer_len - sizeof(LogBinaryMessage);
 
-  // Only use vsniprintf if we have sufficient stack space
+  // Only use vsnprintf if we have sufficient stack space
   if (!prv_use_default_log_msg(msg, max_message_length)) {
     // add the hashed value for the 'New Log' message
     sprintf(msg->message, "NL:%x", hash);

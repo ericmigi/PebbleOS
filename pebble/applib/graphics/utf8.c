@@ -271,12 +271,13 @@ size_t utf8_get_size_truncate(const char *text, size_t max_size) {
 
 size_t utf8_truncate_with_ellipsis(const char *in_string, char *out_buffer, size_t max_length) {
   const char ellipsis[] = UTF8_ELLIPSIS_STRING;
-  const size_t ellipsis_length = ARRAY_LENGTH(ellipsis);
+  const size_t ellipsis_length = PBL_ARRAY_SIZE(ellipsis);
   if (max_length < ellipsis_length) {
     return 0;
   }
   const size_t in_length_bytes = strlen(in_string) + 1;
-  const size_t clamped_in_length_bytes = MIN(in_length_bytes, max_length - (ellipsis_length - 1));
+  const size_t clamped_in_length_bytes =
+      PBL_MIN(in_length_bytes, max_length - (ellipsis_length - 1));
   if (in_length_bytes > max_length) {
     // finds where the ellipsis should start, by asking utf8_get_size_truncate
     const size_t ellipsis_start_offset = utf8_get_size_truncate(in_string, clamped_in_length_bytes);

@@ -50,6 +50,11 @@ typedef enum {
   //! Values that are actually added by SDK 4.9+
   PROCESS_INFO_PLATFORM_FLINT = 0x6 << 6,
   PROCESS_INFO_PLATFORM_GABBRO = 0x7 << 6,
+  //! A platform without a value of its own, described by its PebblePlatformInfo
+  PROCESS_INFO_PLATFORM_OTHER = 0xf << 6,
+
+  //! True, if a PebblePlatformInfo follows the build ID
+  PROCESS_INFO_HAS_PLATFORM_INFO = 1 << 11,
 } PebbleProcessInfoFlags;
 
 //!   @} // group App
@@ -135,7 +140,7 @@ typedef enum {
 // sdk.major:0x5 .minor:0x3e -- Update Connection Service APIs (rev 66)
 // sdk.major:0x5 .minor:0x3f -- Enabled support for 8K App Messages (rev 67)
 // sdk.major:0x5 .minor:0x40 -- Allow disabling of error dialogs for the voice API (rev 68)
-// sdk.major:0x5 .minor:0x41 -- DEG_TO_TRIGANGLE (rev 69)
+// sdk.major:0x5 .minor:0x41 -- PBL_DEG_TO_TRIGANGLE (rev 69)
 // sdk.major:0x5 .minor:0x42 -- Export gbitmap_get_data_row_info (rev 70)
 // sdk.major:0x5 .minor:0x43 -- Export ContentIndicator (rev 71)
 // sdk.major:0x5 .minor:0x45 -- Export grect_inset (rev 73)
@@ -180,10 +185,15 @@ typedef enum {
 // sdk.major:0x5 .minor:0x6d -- Permission-gated local microphone PCM capture (rev 111)
 // sdk.major:0x5 .minor:0x6e -- Add layer_get_mic_accessory_bounds() (rev 112)
 // sdk.major:0x5 .minor:0x6f -- Add the dark mode service (rev 113)
-// sdk.major:0x5 .minor:0x70 -- Add the Index ring service (rev 114)
+// sdk.major:0x5 .minor:0x70 -- Add per-bar action bar Left-Handed Mode placement (rev 114)
+// sdk.major:0x5 .minor:0x71 -- Apps using health must declare Health (rev 114, no API change)
+// sdk.major:0x5 .minor:0x72 -- Add notification count service (rev 115)
+// sdk.major:0x5 .minor:0x73 -- Add platform_has_feature() (rev 116)
+// sdk.major:0x5 .minor:0x74 -- Add the pressure service (rev 117)
+// sdk.major:0x5 .minor:0x75 -- Add the Index ring service (rev 118)
 
 #define PROCESS_INFO_CURRENT_SDK_VERSION_MAJOR 0x5
-#define PROCESS_INFO_CURRENT_SDK_VERSION_MINOR 0x70
+#define PROCESS_INFO_CURRENT_SDK_VERSION_MINOR 0x75
 
 // The first SDK to ship with 2.x APIs
 #define PROCESS_INFO_FIRST_2X_SDK_VERSION_MAJOR 0x4
@@ -270,6 +280,38 @@ typedef struct PBL_PACKED {
   //! Bits 16 to 23 of virtual_size. Only read from struct version 0x10.0x01.
   uint8_t virtual_size_hi;
 } PebbleProcessInfo;
+
+//! @internal
+//! What the platform a process was built for is like. It follows the GNU build ID note, which
+//! follows PebbleProcessInfo, so neither moves; PROCESS_INFO_HAS_PLATFORM_INFO says it is there.
+// WARNING: changes in this struct must be reflected in:
+// - tools/generate_appinfo.py
+typedef struct PBL_PACKED {
+  uint8_t version; //!< PROCESS_PLATFORM_INFO_VERSION
+  //! Size of the record in bytes. Fields are only added at the end, so a reader skips those it
+  //! does not know.
+  uint8_t length;
+  uint8_t abi;             //!< PebblePlatformAbi, in pebble_process_md.h
+  uint8_t display_shape;   //!< PebblePlatformDisplayShape
+  uint16_t display_width;  //!< In pixels
+  uint16_t display_height; //!< In pixels
+  uint32_t features;       //!< Bitwise OR of PebblePlatformFeature
+  uint16_t app_memory_kib; //!< Memory the process needs for its code and heap, in KiB
+  //! Bits of colour a pixel has: 1 on a black and white display, 6 for 64 colours
+  uint8_t display_color_depth;
+  uint8_t flags; //!< Bitwise OR of PROCESS_PLATFORM_INFO_FLAG_*
+} PebblePlatformInfo;
+
+#define PROCESS_PLATFORM_INFO_VERSION 1
+
+//! The process is built for every display of its shape and colour depth: it has no display size,
+//! and its features are those it cannot run without.
+#define PROCESS_PLATFORM_INFO_FLAG_FLEXIBLE (1 << 0)
+
+//! The process works with any of a set of resource packs, which whatever installs it picks from
+//! by the watch's display. Its resource_timestamp is the ID of the set, which each pack of it has
+//! for a timestamp, and its resource_crc is that of one of them only.
+#define PROCESS_PLATFORM_INFO_FLAG_RESOURCE_SET (1 << 1)
 
 //! The app CRC runs from here to the end of the image. It is the end of the 0x10.0x00 header, so
 //! the CRC takes in load_size_hi and virtual_size_hi, and every struct version checks the same

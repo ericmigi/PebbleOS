@@ -14,11 +14,6 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/app_inbox_service.h>
-#include <pbl/services/app_outbox_service.h>
-#include <pbl/services/compositor/compositor_transitions.h>
-#include <pbl/services/light.h>
-#include <pbl/services/vibe_pattern.h>
 
 #include <applib/app_launch_reason.h>
 #include <applib/app_message/app_message_internal.h>
@@ -30,6 +25,11 @@
 #include <kernel/ui/modals/modal_manager.h>
 #include <kernel/util/segment.h>
 #include <kernel/util/task_init.h>
+#include <pebble/services/app_inbox_service.h>
+#include <pebble/services/app_outbox_service.h>
+#include <pebble/services/compositor/compositor_transitions.h>
+#include <pebble/services/light.h>
+#include <pebble/services/vibe_pattern.h>
 #include <popups/mic_banner.h>
 #include <popups/system_obstruction.h>
 #include <popups/timeline/peek.h>
@@ -41,12 +41,12 @@
 #include <resource/resource.h>
 #include <resource/resource_ids.auto.h>
 #ifndef CONFIG_RECOVERY_FW
-#include <pbl/services/speaker/speaker_service.h>
+#include <pebble/services/speaker/speaker_service.h>
 #ifdef CONFIG_SERVICE_MIC_STREAM
-#include <pbl/services/mic_stream.h>
+#include <pebble/services/mic_stream.h>
 #endif
 #ifdef CONFIG_SERVICE_MIC_CAPTURE
-#include <pbl/services/mic_capture.h>
+#include <pebble/services/mic_capture.h>
 #endif
 #endif
 #include <pbl/kernel/syscall.h>
@@ -205,6 +205,8 @@ void prv_dump_start_app_info(const PebbleProcessMd *app_md) {
 #endif
 #define APP_STACK_SYSTEM_SIZE (4 * 1024)
 
+_Static_assert(CONFIG_APP_RAM_4X_SEGMENT_SIZE > 0, "The platform gives its apps no RAM");
+
 static size_t prv_get_app_segment_size(const PebbleProcessMd *app_md) {
 #ifdef CONFIG_SAMSA
   // The firmware objects an app allocates hold host pointers, twice the size
@@ -227,8 +229,8 @@ static size_t prv_get_app_segment_size(const PebbleProcessMd *app_md) {
       return CONFIG_APP_RAM_4X_SEGMENT_SIZE;
     case ProcessAppSDKType_System:
       // System apps get the largest of the supported environments.
-      return MAX(CONFIG_APP_RAM_2X_SEGMENT_SIZE,
-                 MAX(CONFIG_APP_RAM_3X_SEGMENT_SIZE, CONFIG_APP_RAM_4X_SEGMENT_SIZE));
+      return PBL_MAX(CONFIG_APP_RAM_2X_SEGMENT_SIZE,
+                     PBL_MAX(CONFIG_APP_RAM_3X_SEGMENT_SIZE, CONFIG_APP_RAM_4X_SEGMENT_SIZE));
     default:
       pbl_panic();
   }
@@ -344,8 +346,10 @@ static bool prv_app_start(const PebbleProcessMd *app_md, const void *args,
 
   const ResAppNum res_bank_num = process_metadata_get_res_bank_num(app_md);
   if (res_bank_num != SYSTEM_APP) {
-    const ResourceVersion res_version = process_metadata_get_res_version(app_md);
-    if (!resource_init_app(res_bank_num, &res_version)) {
+    // Which resources are the app's is for its metadata to say; the store checks they are intact
+    const ResourceVersion res_version = resource_get_version(res_bank_num, 0);
+    if (!process_metadata_resources_match(app_md, &res_version) ||
+        !resource_init_app(res_bank_num, nullptr)) {
       // The resources are busted! Abort starting this app.
       APP_LOG(APP_LOG_LEVEL_ERROR, "Checksum for resources differs.");
       return false;
@@ -487,8 +491,6 @@ static void prv_app_cleanup(void) {
 #endif
 #endif
 
-  app_comm_set_sniff_interval(SNIFF_INTERVAL_NORMAL);
-
   app_manager_set_minimum_run_level(ProcessAppRunLevelNormal);
   app_install_cleanup_registered_app_callbacks();
   app_install_notify_app_closed();
@@ -532,7 +534,7 @@ static void prv_app_show_crash_ui(AppInstallId install_id) {
   const char *text_fmt = pbl_i18n_get("%.*s is not responding", crash_dialog);
   unsigned int name_len = 15;
   char text[DIALOG_MAX_MESSAGE_LEN];
-  sniprintf(text, DIALOG_MAX_MESSAGE_LEN, text_fmt, name_len, entry.name);
+  snprintf(text, DIALOG_MAX_MESSAGE_LEN, text_fmt, name_len, entry.name);
 
   dialog_set_text(dialog, text);
   dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_LARGE);
@@ -557,7 +559,7 @@ static void prv_app_show_crash_ui(AppInstallId install_id) {
   // Until the text_height fits max_text_height or the app name is min_text_len
   while (text_height > max_text_height && name_len > min_text_len) {
     name_len--;
-    sniprintf(text, DIALOG_MAX_MESSAGE_LEN, text_fmt, name_len, entry.name);
+    snprintf(text, DIALOG_MAX_MESSAGE_LEN, text_fmt, name_len, entry.name);
     dialog_set_text(dialog, text);
     text_height = text_layer_get_content_size(ctx, text_layer).h;
   }
@@ -889,36 +891,7 @@ void app_manager_get_framebuffer_size(GSize *size) {
     return;
   }
 
-  // Platform matches current platform
-  const PlatformType sdk_platform =
-      process_metadata_get_app_sdk_platform(s_app_task_context.app_md);
-
-  if (sdk_platform == PBL_PLATFORM_TYPE_CURRENT) {
-    *size = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
-    return;
-  }
-
-  // We cannot use the SDK type for this compatibility check but there's
-  // also no easy way to get the resolutions per platform.
-  // so we re-use the suboptimal defines from each display_<model>.h
-  switch (sdk_platform) {
-    case PlatformTypeAplite:
-      *size = GSize(LEGACY_2X_DISP_COLS, LEGACY_2X_DISP_ROWS);
-      return;
-    case PlatformTypeBasalt:
-    case PlatformTypeChalk:
-      // yes, this is misleading, e.g. on Spalding, these defines are always 180x180
-      // oh dear...
-      *size = GSize(LEGACY_3X_DISP_COLS, LEGACY_3X_DISP_ROWS);
-      return;
-    case PlatformTypeDiorite:
-    case PlatformTypeEmery:
-    case PlatformTypeFlint:
-    case PlatformTypeGabbro:
-      *size = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
-      return;
-  }
-  pbl_panic();
+  *size = process_metadata_get_app_framebuffer_size(s_app_task_context.app_md);
 }
 
 bool app_manager_is_app_supported(const PebbleProcessMd *md) {

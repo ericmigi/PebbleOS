@@ -1,9 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
 # Per-SoC symbol defaults; loaded first so they take precedence.
 osource "soc/*/Kconfig.defconfig"
 
 # Defaults for the options third_party/nimble generates from NimBLE's own
 # syscfg.yml files; same reason, they have to come before the definitions.
 rsource "subsys/bluetooth/Kconfig.defconfig"
+rsource "third_party/nimble/Kconfig.defconfig"
 
 osource "$(DT_BUILD_DIR)/Kconfig.dt"
 
@@ -12,9 +16,8 @@ rsource "soc/Kconfig"
 config RELEASE
     bool "Release build"
     help
-      Whether this is a release build. Pass
-      `-DCONFIG_RELEASE=y` to `./waf configure` to enable. Gates
-      features that should only run on shipping firmware.
+      Build the firmware as shipped: features meant for development only
+      are left out. Enabled with -DCONFIG_RELEASE=y when configuring.
 
 config PBLBOOT
     bool "PBLBOOT bootloader"
@@ -33,8 +36,11 @@ config REQUIRES_ARM_TOOLCHAIN
 
 menu "Compiler options"
 
-config LTO
-    bool "Link-time optimization"
+config COMPILER_WARNINGS_AS_ERRORS
+    bool "Treat warnings as errors"
+    default y
+    help
+      Compile with -Werror.
 
 choice
     prompt "Optimization level"
@@ -152,17 +158,31 @@ config BOARD_PARTITIONS_SINGLE_SLOT
       The board uses the flash partitions of include/pbl/board/partitions_single_slot.h.
 
 # Source the active board's Kconfig and its per-board defaults; kconfig.py
-# exports $(BOARD) and $(BOARD_REVISION) from the --board argument.
+# exports $(BOARD), $(BOARD_REVISION), $(BOARD_CORE), $(BOARD_VARIANT) and
+# $(BOARD_TARGET) from the --board argument.
 rsource "boards/$(BOARD)/Kconfig"
 osource "boards/$(BOARD)/Kconfig.$(BOARD_REVISION)"
-rsource "boards/$(BOARD)/Kconfig.defconfig"
+osource "boards/$(BOARD)/Kconfig.$(BOARD_CORE)"
+osource "boards/$(BOARD)/Kconfig.$(BOARD_VARIANT)"
+osource "boards/$(BOARD)/Kconfig.$(BOARD_CORE)_$(BOARD_VARIANT)"
+osource "boards/$(BOARD)/Kconfig.defconfig"
 osource "boards/$(BOARD)/Kconfig.defconfig.$(BOARD_REVISION)"
+osource "boards/$(BOARD)/Kconfig.defconfig.$(BOARD_CORE)"
+osource "boards/$(BOARD)/Kconfig.defconfig.$(BOARD_VARIANT)"
+osource "boards/$(BOARD)/Kconfig.defconfig.$(BOARD_CORE)_$(BOARD_VARIANT)"
 
 config BOARD
     string
     default "$(BOARD)"
     help
       Name of the board.
+
+config BOARD_TARGET
+    string
+    default "$(BOARD_TARGET)"
+    help
+      Board the image is built for, with its revision, core and variant,
+      as BOARD[@REVISION][/CORE][/VARIANT]: e.g. nrf54l15dk/cpuapp.
 
 config BOARD_HEADER
     string
@@ -185,161 +205,59 @@ config QEMU_MACHINE
       `-machine` flag. Set per board in
       boards/<board>/Kconfig.defconfig.
 
-rsource "Kconfig.platform"
-
-# App RAM sizes for each SDK app execution environment (2x/3x/4x) supported by
-# the model. For each environment, SEGMENT is the RAM given to the app itself
-# (stack + text + data + bss + heap) and RUNTIME is the RAM reserved for the
-# application runtime (AppState). A SEGMENT of 0 means the environment is
-# unsupported. SEGMENT must be a multiple of eight bytes, as the process loader
-# enforces eight-byte alignment on all segments.
-#
-# emery and gabbro use a 4 KiB app stack (see APP_STACK_NORMAL_SIZE); their
-# segment is sized 2 KiB larger to compensate. All other platforms keep the
-# 2 KiB stack and the historical segment sizes.
-#
-# The per-platform constants below are the source of truth; each environment
-# just selects which legacy SDK platform it maps to.
-
-config APP_RAM_APLITE_SEGMENT_SIZE
-    int
-    default 25952
-
-config APP_RAM_APLITE_RUNTIME_SIZE
-    int
-    default 6820
-
-config APP_RAM_BASALT_SEGMENT_SIZE
-    int
-    default 67584
-
-config APP_RAM_BASALT_RUNTIME_SIZE
-    int
-    default 30720
-
-config APP_RAM_CHALK_SEGMENT_SIZE
-    int
-    default 67584
-
-config APP_RAM_CHALK_RUNTIME_SIZE
-    int
-    default 30720
-
-config APP_RAM_FLINT_SEGMENT_SIZE
-    int
-    default 67584
-
-config APP_RAM_FLINT_RUNTIME_SIZE
-    int
-    default 30720
-
-config APP_RAM_EMERY_SEGMENT_SIZE
-    int
-    default 135168
-
-config APP_RAM_EMERY_RUNTIME_SIZE
-    int
-    default 63488
-
-config APP_RAM_GABBRO_SEGMENT_SIZE
-    int
-    default 135168
-
-config APP_RAM_GABBRO_RUNTIME_SIZE
-    int
-    default 96256
-
-config APP_RAM_2X_SEGMENT_SIZE
-    int
-    default APP_RAM_APLITE_SEGMENT_SIZE if PLATFORM_EMERY
-    default APP_RAM_APLITE_SEGMENT_SIZE if PLATFORM_FLINT
-    default 0
-
-config APP_RAM_2X_RUNTIME_SIZE
-    int
-    default APP_RAM_APLITE_RUNTIME_SIZE if PLATFORM_EMERY
-    default APP_RAM_APLITE_RUNTIME_SIZE if PLATFORM_FLINT
-    default 0
-
-config APP_RAM_3X_SEGMENT_SIZE
-    int
-    default APP_RAM_BASALT_SEGMENT_SIZE if PLATFORM_EMERY
-    default APP_RAM_APLITE_SEGMENT_SIZE if PLATFORM_FLINT
-    default APP_RAM_CHALK_SEGMENT_SIZE if PLATFORM_GABBRO
-    default 0
-
-config APP_RAM_3X_RUNTIME_SIZE
-    int
-    default APP_RAM_BASALT_RUNTIME_SIZE if PLATFORM_EMERY
-    default APP_RAM_APLITE_RUNTIME_SIZE if PLATFORM_FLINT
-    default APP_RAM_CHALK_RUNTIME_SIZE if PLATFORM_GABBRO
-    default 0
-
-config APP_RAM_4X_SEGMENT_SIZE
-    int
-    default APP_RAM_EMERY_SEGMENT_SIZE if PLATFORM_EMERY
-    default APP_RAM_FLINT_SEGMENT_SIZE if PLATFORM_FLINT
-    default APP_RAM_GABBRO_SEGMENT_SIZE if PLATFORM_GABBRO
-    default 0
-
-config APP_RAM_4X_RUNTIME_SIZE
-    int
-    default APP_RAM_EMERY_RUNTIME_SIZE if PLATFORM_EMERY
-    default APP_RAM_FLINT_RUNTIME_SIZE if PLATFORM_FLINT
-    default APP_RAM_GABBRO_RUNTIME_SIZE if PLATFORM_GABBRO
-    default 0
-
-# Worker RAM. SEGMENT is the RAM given to the worker itself (stack + text +
-# data + bss + heap) and RUNTIME is the RAM reserved for the worker runtime
-# (WorkerState). SEGMENT must be a multiple of eight bytes.
-
-config WORKER_RAM_SEGMENT_SIZE
-    int
-    default 11648
-
-config WORKER_RAM_RUNTIME_SIZE
-    int
-    default 1024 if SOC_POSIX
-    default 640
-
 config SRAM_BASE
     hex
+    default $(dt_memory_free_addr,sram0) if $(dt_has_nodelabel,sram0)
     help
       Base address of the SRAM available to PebbleOS (kernel + worker +
-      app). Defaulted per SoC in soc/*/Kconfig.defconfig.
+      app). Defaults to the part of the sram0 memory node no reserved
+      memory region takes; boards without one set it.
 
 config SRAM_SIZE
     hex
+    default $(dt_memory_free_size,sram0) if $(dt_has_nodelabel,sram0)
     help
       Size of the SRAM available to PebbleOS (kernel + worker + app).
-      Defaulted per SoC in soc/*/Kconfig.defconfig.
+      Defaults to the part of the sram0 memory node no reserved memory
+      region takes; boards without one set it.
+
+config XIP
+    bool "Run in place from flash" if !PBLBOOT
+    default y
+    help
+      Link the image to run from the flash it is stored in. Without it,
+      the image is linked to run from RAM, code and data together, and
+      stored in its flash partition, from where something copies it to
+      RAM before it starts, such as another core. Such an image holds
+      its initial data where it runs, so it is copied again before it
+      starts again.
 
 config FLASH_BASE
     hex
     help
       Base address of the memory-mapped flash the firmware is linked to
-      run from. Defaulted per SoC in soc/*/Kconfig.defconfig.
+      run from. Defaulted per SoC in soc/*/*/Kconfig.defconfig.
 
 config FLASH_SIZE
     hex
     help
       Total size of the memory-mapped flash the firmware is linked to
-      run from. Defaulted per SoC in soc/*/Kconfig.defconfig.
+      run from. Defaulted per SoC in soc/*/*/Kconfig.defconfig.
 
 config FLASH_OFFSET
     hex
+    default $(dt_partition_offset,code) if $(dt_has_partition,code)
     help
       Offset of the flash area this firmware image is linked to run
-      from, relative to FLASH_BASE (e.g. past the bootloader, or past
-      the first slot when linking for the second one). Defaulted per
-      SoC in soc/*/Kconfig.defconfig.
+      from, relative to FLASH_BASE. Defaults to the flash partition
+      labelled "code".
 
 config FIRMWARE_OFFSET
     int
     default 0
     help
       Offset of the firmware image within its flash slot, reserving room
-      for the image header. Defaulted per SoC in soc/*/Kconfig.defconfig.
+      for the image header. Defaulted per SoC in soc/*/*/Kconfig.defconfig.
 
 choice FIRMWARE_AREA
     prompt "Firmware flash area to link for"
@@ -368,15 +286,10 @@ config FIRMWARE_SLOT
 
 config FW_FLASH_SIZE
     hex
+    default $(dt_partition_size,code) if $(dt_has_partition,code)
     help
-      Flash space available to this firmware image. Defaulted per SoC or
-      board; a board may shrink it, e.g. when the recovery firmware
-      shares a flash bank with the normal firmware.
-
-config SCREEN_COLOR_DEPTH_BITS
-    int
-    default 8 if PLATFORM_COLOR
-    default 1
+      Flash space available to this firmware image. Defaults to the size
+      of the flash partition labelled "code".
 
 rsource "lib/Kconfig"
 rsource "kernel/Kconfig"

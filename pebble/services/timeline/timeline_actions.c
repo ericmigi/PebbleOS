@@ -9,20 +9,6 @@
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/blob_db/reminder_db.h>
-#include <pbl/services/bluetooth/ble_hrm.h>
-#include <pbl/services/event_service.h>
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/notifications/action_chaining_window.h>
-#include <pbl/services/notifications/alerts_preferences.h>
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/notifications/ancs/ancs_notifications.h>
-#include <pbl/services/notifications/notification_constants.h>
-#include <pbl/services/notifications/notification_storage.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/timeline.h>
-#include <pbl/services/timeline/timeline_actions.h>
-#include <pbl/services/timeline/timeline_resources.h>
 #include <pbl/util/size.h>
 #include <pbl/util/testing.h>
 #include <pbl/util/units.h>
@@ -41,16 +27,32 @@
 #include <applib/ui/window_manager.h>
 #include <applib/voice/voice_window.h>
 #include <applib/voice/voice_window_private.h>
-#include <comm/ble/kernel_le_client/ancs/ancs.h>
 #include <kernel/event_loop.h>
 #include <kernel/events.h>
 #include <kernel/ui/kernel_ui.h>
 #include <kernel/ui/modals/modal_manager.h>
-#include <popups/ble_hrm/ble_hrm_stop_sharing_popup.h>
+#include <pebble/services/blob_db/reminder_db.h>
+#include <pebble/services/event_service.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/notifications/action_chaining_window.h>
+#include <pebble/services/notifications/alerts_preferences.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/notifications/ancs/ancs.h>
+#include <pebble/services/notifications/ancs/ancs_notifications.h>
+#include <pebble/services/notifications/notification_constants.h>
+#include <pebble/services/notifications/notification_storage.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/timeline.h>
+#include <pebble/services/timeline/timeline_actions.h>
+#include <pebble/services/timeline/timeline_resources.h>
 #include <popups/notifications/notification_window.h>
 #include <process_state/app_state/app_state.h>
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
+
+#define FAST_LINK_TIMEOUT_S 10
+
+static struct pbl_bt_responsiveness_req s_response_time_req;
 
 typedef struct {
   void *action_data;
@@ -104,15 +106,13 @@ static void prv_subscribe_to_action_results_and_timeouts(ActionResultData *data,
 
 static void prv_request_responsive_session(void) {
   // In anticipation of having to communicate with the phone, request the minimum latency for 10s:
-  pbl_pp_session_set_responsiveness(
-      pbl_pp_session_get_system(), PBL_BT_CONSUMER_TIMELINE_ACTION_MENU, PBL_BT_RESPONSE_TIME_MIN,
-      PBL_BT_MIN_LATENCY_MODE_TIMEOUT_TIMELINE_ACTION_MENU_SECS, nullptr);
+  pbl_pp_session_set_responsiveness(pbl_pp_session_get_system(), &s_response_time_req,
+                                    PBL_BT_RESPONSE_TIME_MIN, FAST_LINK_TIMEOUT_S);
 }
 
 static void prv_reset_session_responsiveness(void) {
-  pbl_pp_session_set_responsiveness(pbl_pp_session_get_system(),
-                                    PBL_BT_CONSUMER_TIMELINE_ACTION_MENU, PBL_BT_RESPONSE_TIME_MAX,
-                                    0, nullptr);
+  pbl_pp_session_set_responsiveness(pbl_pp_session_get_system(), &s_response_time_req,
+                                    PBL_BT_RESPONSE_TIME_MAX, 0);
 }
 
 static WindowStack *prv_get_window_stack(ActionResultData *data) {
@@ -475,7 +475,7 @@ static void prv_action_handle_response(PebbleEvent *e, void *context) {
       // Perform the dismiss after showing the UI (to try and improve perceived responsiveness)
       if (should_perform_dismiss) {
         // Call this directly so that we don't get another action result
-        ancs_perform_action(ancs_uid, ActionIDNegative);
+        ancs_perform_action(ancs_uid, PBL_BT_ANCS_ACTION_NEGATIVE);
       }
       break;
     }
@@ -637,21 +637,6 @@ static void prv_do_action_analytics(const TimelineItem *pin, const ActionMenuIte
   }
 }
 
-#ifdef CONFIG_SERVICE_BLE_HRM
-static void prv_invoke_ble_hrm_stop_sharing_action(ActionMenu *action_menu,
-                                                   const TimelineItem *item) {
-  ble_hrm_revoke_all();
-
-  const TimelineItemAction *dismiss_action = timeline_item_find_dismiss_action(item);
-  if (dismiss_action) {
-    timeline_invoke_action(item, dismiss_action, nullptr);
-  }
-
-  SimpleDialog *stopped_sharing_dialog = ble_hrm_stop_sharing_popup_create();
-  action_menu_set_result_window(action_menu, &stopped_sharing_dialog->dialog.window);
-}
-#endif
-
 PBL_T_STATIC ActionResultData *prv_invoke_action(ActionMenu *action_menu,
                                                  const TimelineItemAction *action,
                                                  const TimelineItem *pin, const char *label) {
@@ -679,15 +664,8 @@ PBL_T_STATIC ActionResultData *prv_invoke_action(ActionMenu *action_menu,
       return prv_invoke_remote_action(action_menu, action, pin, (void *)label);
     case TimelineItemActionTypeEmpty:
     case TimelineItemActionTypeUnknown:
-      break;
-#ifdef CONFIG_SERVICE_BLE_HRM
-    case TimelineItemActionTypeBLEHRMStopSharing:
-      prv_invoke_ble_hrm_stop_sharing_action(action_menu, pin);
-      return nullptr;
-#else
     case TimelineItemActionTypeBLEHRMStopSharing:
       break;
-#endif
   }
 
   PBL_LOG_ERR("Unsupported action type %d", action->type);
@@ -815,8 +793,8 @@ static ActionMenuLevel *prv_create_template_level_from_action(ActionMenuLevel *p
       pbl_i18n_noop("Call me"),
       pbl_i18n_noop("Call you later"),
     };
-    template_level = prv_create_level(ARRAY_LENGTH(strings), parent_level);
-    for (size_t i = 0; i < (int)ARRAY_LENGTH(strings); i++) {
+    template_level = prv_create_level(PBL_ARRAY_SIZE(strings), parent_level);
+    for (size_t i = 0; i < (int)PBL_ARRAY_SIZE(strings); i++) {
       const char *label = pbl_i18n_get(strings[i], i18n_owner);
       action_menu_level_add_action(template_level, label, prv_action_menu_cb, action);
     }
@@ -831,7 +809,7 @@ static ActionMenuLevel *prv_create_emoji_level_from_action(ActionMenuLevel *pare
   static const char *short_strings[] = {"😃", "😉", "😂", "😍", "😘", "\xe2\x9d\xa4", "😇",
                                         "😎", "😛", "😟", "😩", "😭", "😴",           "😐",
                                         "😯", "👍", "👎", "👌", "💩", "🎉",           "🍺"};
-  const uint16_t num_items = ARRAY_LENGTH(short_strings);
+  const uint16_t num_items = PBL_ARRAY_SIZE(short_strings);
 
   ActionMenuLevel *emoji_level = prv_create_level(num_items, parent_level);
   emoji_level->display_mode = ActionMenuLevelDisplayModeGlyphGrid;
@@ -1168,7 +1146,7 @@ typedef struct {
 
 static bool prv_dismiss_all_load_item(NotificationInfo *info, TimelineItem *item) {
   if (info->type == NotificationReminder) {
-    if (reminder_db_read_item(item, &info->id) != S_SUCCESS) {
+    if (reminder_db_read_item(item, &info->id) != 0) {
       PBL_LOG_ERR("Trying to dismiss all an invalid reminder");
       return false;
     }

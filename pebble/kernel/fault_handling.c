@@ -13,7 +13,6 @@
 #include <pbl/kernel/thread.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/mcu/interrupts.h>
 #include <pbl/util/size.h>
 
 #include <applib/app_logging.h>
@@ -46,14 +45,14 @@ static void prv_log_app_lr_and_pc_sys_work(void *data) {
 
   char lr_str[16];
   if (crash_info->lr_known) {
-    sniprintf(lr_str, sizeof(lr_str), "%p", (void *)crash_info->lr);
+    snprintf(lr_str, sizeof(lr_str), "%p", (void *)crash_info->lr);
   } else {
     strncpy(lr_str, "???", sizeof(lr_str));
   }
 
   char pc_str[16];
   if (crash_info->pc_known) {
-    sniprintf(pc_str, sizeof(pc_str), "%p", (void *)crash_info->pc);
+    snprintf(pc_str, sizeof(pc_str), "%p", (void *)crash_info->pc);
   } else {
     strncpy(pc_str, "???", sizeof(pc_str));
   }
@@ -135,7 +134,7 @@ extern void sys_app_fault(uint32_t lr);
 
   // sys_app_fault suspends this task for KernelMain to reap; only safe with the
   // scheduler running and outside an ISR, else reboot.
-  bool can_kill_safely = !mcu_state_is_isr() && (pbl_kernel_is_running());
+  bool can_kill_safely = !pbl_in_isr() && (pbl_kernel_is_running());
 
   if (pbl_is_user_context() || (process_heap_oom && can_kill_safely)) {
     sys_app_fault(lr);

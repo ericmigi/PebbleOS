@@ -5,9 +5,10 @@ pbl_library()
 pbl_include_directories(.)
 pbl_library_sources(
   init.c
-  sleep.c
-  idle.c
+  power_off.c
   ppi.c
-  retained.c
 )
-pbl_linker_sources(memory linker.ld)
+if(CONFIG_SOC_NRF52_RETAINED_RAM)
+  pbl_library_sources(retained.c)
+  pbl_linker_sources(memory linker.ld)
+endif()

@@ -50,6 +50,73 @@ code (`appinfo.json`, the per-platform `appinfo.auto.c`, the message key
 sources, the linker scripts). Changing `package.json`, adding a file to
 `resources/` or installing a package reconfigures the project.
 
+A project builds for the platforms its `targetPlatforms` lists, out of
+those the SDK has, and for all of them without the list. An entry names a
+platform, or the capabilities a platform has to have, written as the tags
+resource file names use and joined by `~`:
+
+```json
+"targetPlatforms": ["emery", "round", "bw~mic"]
+```
+
+That is Emery, every round platform, and every black and white platform
+with a microphone. A resource's own `targetPlatforms` reads the same way.
+The built `appinfo.json` lists platforms by name. The deprecated waf build
+only takes names.
+
+A project that is not flexible is built for fixed displays. When the SDK has
+a platform it does not fill, one that would show a binary of a smaller
+display in a bezel or has no binary at all, configuring the project says so
+in a note.
+
+### Flexible projects
+
+A project with `"flexible": true` in the `pebble` object of its
+`package.json` builds flexible binaries ({doc}`platforms`): one for each
+class of display the SDK has a platform of, which runs natively on every
+watch of that class.
+
+```json
+"flexible": true,
+"targetPlatforms": ["color~rect~mic", "round", "basalt"],
+"appMemory": 131072
+```
+
+- Without `targetPlatforms` it builds every class.
+- An entry of `rect`, `round`, `color` and `bw` picks classes. A feature in
+  it is one the binary requires: it is a constant in that binary again, and
+  the binary is only for watches that have it. Here that is
+  `rect-color+mic` and `round-color`.
+- An entry that names a platform builds a binary for that display, which a
+  watch of the platform prefers. The frozen platforms are only built for
+  when named.
+- Whatever installs a pbw has to know flexible binaries to pick one. Until
+  all of them do, the platforms of each class that have the required
+  features are built for as well.
+- `appMemory` is what the flexible binaries get for their code and heap, in
+  bytes, in place of 64K. They then only fit watches that give that much.
+
+A resource file with a size tag (`icon~200w.png`) is for displays at least
+that large in a flexible project. Each flexible binary gets a resource pack
+per such size beside its default one, in `<build>/<name>/packs/`, and the
+pbw carries them all ({doc}`platforms`).
+
+A Pebble package can be flexible too, and then ships a library for each
+class beside those for platforms. A flexible app needs that of each package
+it uses: its binary of a class links the package's library of that class,
+and one that requires features takes the library that requires the most of
+them when the package has none for all of them, which configuring the project
+notes. That library asks the watch for a feature where it uses
+`PBL_IF_<FEATURE>_ELSE` or `platform_has_feature()`. What it decides with
+`#ifdef PBL_MICROPHONE` was decided without the feature: a package that does
+so has to be built for the features too, with an entry such as
+`"color~rect~mic"` in its own `targetPlatforms`.
+
+The source of a flexible project has no display size to go by and asks for
+features when it runs; `pebble doctor` finds what stands in the way, and
+{doc}`flexible_apps` goes through what to change. The
+deprecated waf build does not build flexible projects.
+
 One build directory builds every platform the project targets. The code is
 described once, on an interface target, and built once per platform with
 that platform's `pebble.h` and flags:

@@ -3,9 +3,6 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/timeline/timeline_layout.h>
-#include <pbl/services/timeline/weather_layout.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
 
@@ -15,6 +12,9 @@
 #include <applib/ui/ui.h>
 #include <apps/system/timeline/text_node.h>
 #include <font_resource_keys.auto.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/timeline/timeline_layout.h>
+#include <pebble/services/timeline/weather_layout.h>
 
 #define WEATHER_CARD_TITLE_LENGTH 30 // We're limited to one line for this layout
 
@@ -184,7 +184,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   };
   const LayoutNodeVerticalConfig s_vertical_config = {
     .container.extent.node.type = LayoutNodeType_Vertical,
-    .container.num_nodes = ARRAY_LENGTH(s_vertical_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(s_vertical_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&s_vertical_config_nodes,
     .container.extent.offset.y = CARD_MARGIN_TOP,
     .container.extent.margin.h = CARD_MARGIN_TOP + CARD_MARGIN_BOTTOM,

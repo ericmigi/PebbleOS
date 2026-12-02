@@ -13,9 +13,6 @@
 #include <pbl/kernel/fatal.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/blob_db/pin_db.h>
-#include <pbl/services/compositor/compositor_transitions.h>
-#include <pbl/services/time.h>
 #include <pbl/util/testing.h>
 #include <pbl/util/uuid.h>
 
@@ -26,6 +23,9 @@
 #include <applib/ui/kino/kino_reel/unfold.h>
 #include <applib/ui/ui.h>
 #include <kernel/event_loop.h>
+#include <pebble/services/blob_db/pin_db.h>
+#include <pebble/services/compositor/compositor_transitions.h>
+#include <pebble/services/time.h>
 #include <process_management/app_manager.h>
 #include <resource/resource_ids.auto.h>
 #include <resource/timeline_resource_ids.auto.h>
@@ -759,9 +759,11 @@ static Animation *prv_create_intro_animation(TimelineAppData *data, uint32_t dur
   //       - Bounce back timeline pin layouts
   //     - Speed lines (if launching into a deep pin)
 
-  // animate the peek layer to the right
+  // animate the peek layer off the sidebar side
   GRect *start = &data->peek_layer.layer.frame;
-  GRect stop = {{was_mini_peek ? 0 : start->size.w, 0}, start->size};
+  const int16_t peek_out_x =
+      was_mini_peek ? 0 : (timeline_layer_sidebar_is_on_right() ? start->size.w : -start->size.w);
+  GRect stop = {{peek_out_x, 0}, start->size};
   Animation *peek_out =
       (Animation *)property_animation_create_layer_frame((Layer *)&data->peek_layer, start, &stop);
   animation_set_duration(peek_out, duration);
@@ -1194,7 +1196,7 @@ static bool PBL_NOINLINE prv_setup_timeline_app(void) {
   TimelineItem pin;
   bool launch_into_pin = false;
   if (args && args->launch_into_pin && !uuid_is_invalid(&args->pin_id) &&
-      pin_db_get(&args->pin_id, &pin) == S_SUCCESS) {
+      pin_db_get(&args->pin_id, &pin) == 0) {
     launch_into_pin = true;
     if (!args->stay_in_list_view) {
       // Launching directly into the pin, change the direction to match

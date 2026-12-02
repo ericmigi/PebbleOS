@@ -12,7 +12,7 @@
 
 #include <pbl/crc/crc.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/clock.h>
+#include <pebble/services/clock.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
@@ -94,7 +94,7 @@ void index_feed_size_item(IndexApp *app, IndexItem *item) {
   const int16_t width = prv_text_width(item->type);
   const GSize size = prv_measure(app, item->text, width);
   const int16_t lh = app->metrics.line_height;
-  item->lines = MAX(1, (size.h + lh / 2) / lh);
+  item->lines = PBL_MAX(1, (size.h + lh / 2) / lh);
   item->card = 0;
   item->shade = 255;
   item->text_shade = 255;
@@ -299,7 +299,7 @@ static void prv_save_history(IndexApp *app) {
     const int bank = !persist_read_int(HISTORY_KEY_BANK);
     bool ok = true;
     for (size_t at = 0; at < len && ok; at += PERSIST_DATA_MAX_LENGTH) {
-      const int n = MIN(PERSIST_DATA_MAX_LENGTH, len - at);
+      const int n = PBL_MIN(PERSIST_DATA_MAX_LENGTH, len - at);
       ok = persist_write_data(HISTORY_KEY(bank, HISTORY_CHUNK + at / PERSIST_DATA_MAX_LENGTH),
                               buf + at, n) == n;
     }
@@ -325,7 +325,7 @@ static void prv_load_history(IndexApp *app) {
   }
   bool whole = true;
   for (int32_t at = 0; at < len && whole; at += PERSIST_DATA_MAX_LENGTH) {
-    const int n = MIN(PERSIST_DATA_MAX_LENGTH, len - at);
+    const int n = PBL_MIN(PERSIST_DATA_MAX_LENGTH, len - at);
     whole = persist_read_data(HISTORY_KEY(bank, HISTORY_CHUNK + at / PERSIST_DATA_MAX_LENGTH),
                               buf + at, n) == n;
   }
@@ -385,7 +385,7 @@ static void prv_drop(IndexApp *app, int drop) {
   memmove(&store->items[0], &store->items[drop], (store->count - drop) * sizeof(IndexItem));
   store->count -= drop;
   int *const held[] = {&app->lift_item, &app->fade_item, &app->reveal_item, &app->landing_item};
-  for (size_t i = 0; i < ARRAY_LENGTH(held); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(held); i++) {
     if (*held[i] >= 0) {
       *held[i] = *held[i] >= drop ? *held[i] - drop : -1;
     }
@@ -409,7 +409,7 @@ static void prv_trim(IndexApp *app) {
 
 static int prv_push(IndexApp *app, const IndexItem *item) {
   IndexStore *store = app->store;
-  if (store->count == (int)ARRAY_LENGTH(store->items)) {
+  if (store->count == (int)PBL_ARRAY_SIZE(store->items)) {
     prv_drop(app, 1);
   }
   store->items[store->count] = *item;
@@ -599,7 +599,7 @@ void index_feed_failed(IndexApp *app, const char *message) {
 
 void index_feed_set_turns(IndexApp *app, bool latest) {
   IndexStore *store = app->store;
-  const int turns = MIN(store->staged_count, INDEX_FEED_TURNS);
+  const int turns = PBL_MIN(store->staged_count, INDEX_FEED_TURNS);
   store->count = 2 * turns;
   memcpy(store->items, store->staged, store->count * sizeof(IndexItem));
   for (int i = 0; i < store->count; i++) {
@@ -748,7 +748,7 @@ static void prv_text(IndexApp *app, GContext *ctx, const char *text, GColor colo
 static void prv_frame_top(GContext *ctx, GRect rect, uint8_t shade) {
   // A PDC leaves the stroke width at its last command's.
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_context_set_stroke_color(ctx, prv_ink(MIN(shade, 170)));
+  graphics_context_set_stroke_color(ctx, prv_ink(PBL_MIN(shade, 170)));
   graphics_draw_round_rect(ctx, &rect, RADIUS);
   graphics_context_set_stroke_color(ctx, prv_ink(shade));
   graphics_draw_line(ctx, GPoint(rect.origin.x + 7, rect.origin.y),
@@ -787,7 +787,7 @@ static void prv_draw_bubble(IndexApp *app, GContext *ctx, const IndexItem *item,
   }
   const GRect rect = GRect(item->x, y, item->w, item->h);
   prv_frame_top(ctx, rect, item->shade);
-  const GColor border = prv_ink(MIN(item->shade, 170));
+  const GColor border = prv_ink(PBL_MIN(item->shade, 170));
   if (item->type == IndexItemQuery) {
     prv_draw_tail(ctx, app->query_tail, &app->query_tail_color, border,
                   GPoint(item->x + item->w - 10, y + item->h - 10));
@@ -831,7 +831,7 @@ static void prv_draw_scroll_bar(IndexApp *app, GContext *ctx) {
     return;
   }
   const int16_t track = visible - 20;
-  const int16_t height = MAX(12, track * visible / page);
+  const int16_t height = PBL_MAX(12, track * visible / page);
   const int16_t top = header + 10 + app->offset * (track - height) / max;
   graphics_context_set_fill_color(ctx, GColorDarkGray);
   graphics_fill_round_rect(ctx, &GRect(LEFT + 2, top, 2, height), 1, GCornersAll);
@@ -880,7 +880,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
   if (app->notice[0]) {
     const int16_t width = prv_text_width(IndexItemReply);
     const GSize size = prv_measure(app, app->notice, width);
-    const int lines = MAX(1, (size.h + app->metrics.line_height / 2) / app->metrics.line_height);
+    const int lines = PBL_MAX(1, (size.h + app->metrics.line_height / 2) / app->metrics.line_height);
     const int16_t h = prv_bubble_height(app, lines);
     const GRect rect = GRect(LEFT + MARGIN, DOCK_TOP - h - MARGIN, COLUMN - BUBBLE_INSET, h);
     graphics_context_set_fill_color(ctx, GColorWhite);
@@ -954,7 +954,7 @@ void index_feed_deinit(IndexApp *app) {
   gdraw_command_image_destroy(app->tail);
   gdraw_command_image_destroy(app->query_tail);
   gdraw_command_image_destroy(app->mic);
-  for (size_t i = 0; i < ARRAY_LENGTH(app->icons); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(app->icons); i++) {
     gdraw_command_image_destroy(app->icons[i]);
   }
   layer_deinit(&app->layer);

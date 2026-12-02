@@ -9,11 +9,6 @@
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/data_logging/data_logging_service.h>
-#include <pbl/services/protobuf_log/protobuf_log.h>
-#include <pbl/services/protobuf_log/protobuf_log_private.h>
-#include <pbl/services/protobuf_log/protobuf_log_util.h>
-#include <pbl/services/time.h>
 #include <pbl/util/math.h>
 #include <pbl/util/uuid.h>
 
@@ -21,6 +16,11 @@
 #include <mfg/mfg_serials.h>
 #include <pb.h>
 #include <pb_encode.h>
+#include <pebble/services/data_logging/data_logging_service.h>
+#include <pebble/services/protobuf_log/protobuf_log.h>
+#include <pebble/services/protobuf_log/protobuf_log_private.h>
+#include <pebble/services/protobuf_log/protobuf_log_util.h>
+#include <pebble/services/time.h>
 #include <system/version.h>
 
 // These headers auto-generated from the measurements.proto
@@ -376,7 +376,7 @@ bool protobuf_log_session_add_measurements(ProtobufLogRef session_ref, time_t sa
   PLogSession *session = (PLogSession *)session_ref;
   PBL_ASSERTN(session->config.type == ProtobufLogType_Measurements);
   int32_t offset_sec = sample_utc - session->start_utc;
-  offset_sec = MAX(0, offset_sec);
+  offset_sec = PBL_MAX(0, offset_sec);
 
   // error check
   PBL_ASSERT(num_values == session->config.measurements.num_types, "Wrong number of values passed");

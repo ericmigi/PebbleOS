@@ -3,9 +3,6 @@
 
 #include "peek_layer.h"
 
-#include <pbl/services/evented_timer.h>
-#include <pbl/services/timeline/notification_layout.h>
-#include <pbl/services/timeline/timeline_resources.h>
 #include <pbl/util/math.h>
 #include <pbl/util/trig.h>
 
@@ -14,6 +11,9 @@
 #include <applib/ui/kino/kino_reel/transform.h>
 #include <applib/ui/kino/kino_reel/unfold.h>
 #include <kernel/ui/kernel_ui.h>
+#include <pebble/services/evented_timer.h>
+#include <pebble/services/timeline/notification_layout.h>
+#include <pebble/services/timeline/timeline_resources.h>
 #include <shell/system_theme.h>
 
 //! Title text vertically centered position
@@ -64,7 +64,7 @@ static void prv_layout_text(PeekLayer *peek_layer) {
 
   GPoint cursor = {
     (layer_bounds.size.w - subtitle_size.w) / 2,
-    -(subtitle_size.h + MAX(number_size.h, title_size.h)) / 2
+    -(subtitle_size.h + PBL_MAX(number_size.h, title_size.h)) / 2
   };
   const int font_height_fuzz = 5; // Replace with font descenders
   layer_set_frame((Layer *)&peek_layer->subtitle.text_layer,

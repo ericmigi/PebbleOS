@@ -107,12 +107,12 @@ extern const struct pbl_device_class pbl_clk_controller_class;
  * @param _parent Parent device, or NULL.
  * @param _ops Driver operations.
  */
-#define PBL_CLK_CONTROLLER_INIT(sym, _name, _init, _parent, _ops)                                 \
-  {                                                                                               \
-    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, _init, _parent, nullptr, &pbl_clk_controller_class), \
-    .ops = (_ops),                                                                                \
-    .use_counts = sym##_clk_use_counts,                                                           \
-    .num_clks = sizeof(sym##_clk_use_counts),                                                     \
+#define PBL_CLK_CONTROLLER_INIT(sym, _name, _init, _parent, _ops)                        \
+  {                                                                                      \
+    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, _init, _parent, &pbl_clk_controller_class), \
+    .ops = (_ops),                                                                       \
+    .use_counts = sym##_clk_use_counts,                                                  \
+    .num_clks = sizeof(sym##_clk_use_counts),                                            \
   }
 
 /** @brief A clock, as used by a consumer. */
@@ -130,6 +130,39 @@ struct pbl_clk {
  * @param _id Clock number, from the controller's binding header.
  */
 #define PBL_CLK(_ctrl, _id) {.ctrl = (_ctrl), .id = (_id)}
+
+/** @brief Initializer for a struct pbl_clk without a clock. */
+#define PBL_CLK_NONE PBL_CLK(nullptr, 0)
+
+/**
+ * @brief Check whether a clock reference has a clock.
+ *
+ * @param clk Clock.
+ * @return false for @ref PBL_CLK_NONE.
+ */
+static inline bool pbl_clk_is_connected(const struct pbl_clk *clk) {
+  return clk->ctrl != nullptr;
+}
+
+/**
+ * @brief Bring up the controller of a clock, for a user that runs before the devices are
+ * initialized.
+ *
+ * @param clk Clock.
+ * @return 0, or @c -ENODEV if the controller failed to come up.
+ */
+int pbl_clk_init(const struct pbl_clk *clk);
+
+/**
+ * @brief Check whether two clock references name the same clock.
+ *
+ * @param a Clock.
+ * @param b Clock.
+ * @return True if both are the same clock of the same controller.
+ */
+static inline bool pbl_clk_eq(const struct pbl_clk *a, const struct pbl_clk *b) {
+  return a->ctrl == b->ctrl && a->id == b->id;
+}
 
 /** @brief Parent and rate a clock is set to when its controller comes up. */
 struct pbl_clk_assigned {

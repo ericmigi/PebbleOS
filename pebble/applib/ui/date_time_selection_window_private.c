@@ -6,9 +6,10 @@
 #include <stdio.h>
 
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/clock.h>
 #include <pbl/util/math.h>
 #include <pbl/util/time.h>
+
+#include <pebble/services/clock.h>
 
 static const int MIN_SELECTABLE_YEAR = 2010;
 static const int MAX_SELECTABLE_YEAR = 2037; // Work around Y2038 problem
@@ -44,13 +45,13 @@ int date_time_selection_truncate_date(int year, int month, int day) {
 
   // pbl_time_days_in_month expects Jan == 1, but this function expects Jan == 0
   int max_days = pbl_time_days_in_month(month + 1, is_leap_year);
-  return MIN(day, max_days);
+  return PBL_MIN(day, max_days);
 }
 
 int date_time_selection_step_year(int year, int delta) {
   year += delta;
-  return CLIP(year, MIN_SELECTABLE_YEAR - PBL_TM_YEAR_ORIGIN,
-              MAX_SELECTABLE_YEAR - PBL_TM_YEAR_ORIGIN);
+  return PBL_CLAMP(year, MIN_SELECTABLE_YEAR - PBL_TM_YEAR_ORIGIN,
+                   MAX_SELECTABLE_YEAR - PBL_TM_YEAR_ORIGIN);
 }
 
 char *date_time_selection_get_text(TimeData *data, TimeInputIndex index, char *buf) {

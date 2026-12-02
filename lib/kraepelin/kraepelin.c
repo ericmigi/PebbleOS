@@ -77,6 +77,7 @@ Pebble App project.
 // For each minute, take a weighted integral of the N minutes before and after it.
 #define KALG_SLEEP_HALF_WIDTH   4
 #define KALG_SLEEP_FILTER_WIDTH (2 * KALG_SLEEP_HALF_WIDTH + 1)
+static_assert(KALG_SLEEP_HALF_WIDTH == PBL_KRAEPELIN_SLEEP_SCORE_LAG_M);
 
 // 2^7 = 128 elements > 125 to allow fft
 #define KALG_FFT_WIDTH 128
@@ -155,6 +156,13 @@ typedef struct {
   struct pbl_kraepelin_sleep_stats summary_stats;
   time_t last_sample_utc;
 } KAlgSleepActivityState;
+
+// Verdict of an external sleep classifier, which then replaces the sleep score
+typedef enum {
+  KAlgSleepMinuteVerdict_None,
+  KAlgSleepMinuteVerdict_Asleep,
+  KAlgSleepMinuteVerdict_Awake,
+} KAlgSleepMinuteVerdict;
 
 // Params used for sleep detection
 typedef struct {
@@ -339,6 +347,9 @@ struct pbl_kraepelin {
   time_t last_activity_update_utc;
 
   bool disable_activity_session_tracking; // If true don't automatically track activities
+
+  // Verdict of pbl_kraepelin_set_sleep_minute() for the next minute scored
+  KAlgSleepMinuteVerdict sleep_minute_verdict;
 };
 
 // ----------------------------------------------------------------------------------------
@@ -592,7 +603,7 @@ static void prv_text_graph(const char *type_str, int16_t *d, int16_t start, int1
   // Find the max value
   int16_t max_value = 0;
   for (int16_t i = start; i <= end; i++) {
-    max_value = MAX(max_value, abs(d[i]));
+    max_value = PBL_MAX(max_value, abs(d[i]));
   }
 
   // Create a string of stars for the bar graph
@@ -609,7 +620,7 @@ static void prv_text_graph(const char *type_str, int16_t *d, int16_t start, int1
     if (max_value > 0) {
       num_stars = k_max_stars * abs(d[i]) / max_value;
     }
-    num_stars = MIN(num_stars, k_max_stars);
+    num_stars = PBL_MIN(num_stars, k_max_stars);
     stars_str[num_stars] = 0;
     KALG_LOG("%s: %3" PRIi16 ": mag: %+3" PRIi16 ": %s", type_str, i, d[i], stars_str);
     stars_str[num_stars] = '*';
@@ -1071,7 +1082,7 @@ static uint16_t prv_calc_steps_in_epoch(struct pbl_kraepelin *state, int16_t num
     const char *names[] = {"steps", "freq", "vmc", "score_0", "score_hf", "score_lf", "total"};
     int32_t values[] = {return_steps, max_mag_hz, real_vmc_5s, score_0,
                         score_hf,     score_lf,   total_energy};
-    state->stats_cb(ARRAY_LENGTH(names), names, values);
+    state->stats_cb(PBL_ARRAY_SIZE(names), names, values);
   }
 
   // Update state
@@ -1212,7 +1223,7 @@ bool pbl_kraepelin_init(struct pbl_kraepelin *state, const struct pbl_kraepelin_
                         pbl_kraepelin_stats_cb_t stats_cb) {
   static const struct pbl_kraepelin_params default_params = PBL_KRAEPELIN_PARAMS_DEFAULT;
 
-  UTIL_ASSERT(state != nullptr);
+  PBL_UTIL_ASSERT(state != nullptr);
   if (params == nullptr) {
     params = &default_params;
   }
@@ -1228,8 +1239,8 @@ bool pbl_kraepelin_init(struct pbl_kraepelin *state, const struct pbl_kraepelin_
   state->not_worn_params.min_worn_vmc = params->not_worn_min_worn_vmc;
   state->not_worn_params.max_low_vmc_run_m = params->not_worn_max_low_vmc_run_m;
 
-  UTIL_ASSERT((state->sleep_params.max_wake_minutes_early + KALG_SLEEP_HALF_WIDTH + 1) ==
-              PBL_KRAEPELIN_MAX_UNCERTAIN_SLEEP_M);
+  PBL_UTIL_ASSERT((state->sleep_params.max_wake_minutes_early + KALG_SLEEP_HALF_WIDTH + 1) ==
+                  PBL_KRAEPELIN_MAX_UNCERTAIN_SLEEP_M);
   return true;
 }
 
@@ -1237,7 +1248,7 @@ bool pbl_kraepelin_init(struct pbl_kraepelin *state, const struct pbl_kraepelin_
 uint32_t pbl_kraepelin_analyze_samples(struct pbl_kraepelin *state,
                                        const struct pbl_kraepelin_sample *data,
                                        uint32_t num_samples, uint32_t *consumed_samples) {
-  UTIL_ASSERT(state != nullptr);
+  PBL_UTIL_ASSERT(state != nullptr);
   uint32_t new_steps = 0;
   *consumed_samples = 0;
 
@@ -1267,7 +1278,7 @@ uint32_t pbl_kraepelin_analyze_samples(struct pbl_kraepelin *state,
 // ------------------------------------------------------------------------------------
 void pbl_kraepelin_minute_stats(struct pbl_kraepelin *state, uint16_t *vmc, uint8_t *orientation,
                                 bool *still) {
-  UTIL_ASSERT(state != nullptr);
+  PBL_UTIL_ASSERT(state != nullptr);
   // -----------------------------------------
   // Compute the orientation
   // We want to fit the encoding into a byte, so
@@ -1287,7 +1298,7 @@ void pbl_kraepelin_minute_stats(struct pbl_kraepelin *state, uint16_t *vmc, uint
 
   uint32_t real_vmc = prv_real_counts_from_raw(prv_calc_raw_vmc(state->summary_pim));
   // Clip to a max of uint16_t
-  *vmc = MIN(real_vmc, UINT16_MAX);
+  *vmc = PBL_MIN(real_vmc, UINT16_MAX);
 
   // If we have a way of reliably distinguishing sleep from complete stillness (watch not being
   // worn), we will set this flag.
@@ -1303,7 +1314,7 @@ void pbl_kraepelin_minute_stats(struct pbl_kraepelin *state, uint16_t *vmc, uint
 
 // ------------------------------------------------------------------------------------
 uint32_t pbl_kraepelin_analyze_finish_epoch(struct pbl_kraepelin *state) {
-  UTIL_ASSERT(state != nullptr);
+  PBL_UTIL_ASSERT(state != nullptr);
   uint32_t new_steps = 0;
 
   if (state->num_samples) {
@@ -1412,8 +1423,8 @@ static bool prv_not_worn_during_session(struct pbl_kraepelin *alg_state, time_t 
         state->potential_not_worn_start[i] + (state->potential_not_worn_len_m[i] * PBL_SEC_PER_MIN);
 
     // If this sleep session overlaps a very long section of potential not worn, it is not-worn
-    time_t overlap_start = MAX(state->potential_not_worn_start[i], session_start_utc);
-    time_t overlap_end = MIN(not_worn_end, session_end);
+    time_t overlap_start = PBL_MAX(state->potential_not_worn_start[i], session_start_utc);
+    time_t overlap_end = PBL_MIN(not_worn_end, session_end);
     if ((overlap_end - overlap_start) >= (k_min_not_worn_len_m * PBL_SEC_PER_MIN)) {
       return true;
     }
@@ -1445,7 +1456,7 @@ static void prv_deep_sleep_register_sessions(struct pbl_kraepelin *alg_state, ti
 
   KALG_LOG("DS: time: %s, rcv %s", prv_log_time(alg_state, sample_time),
            ongoing ? "register" : (abort ? "abort" : "end"));
-  UTIL_ASSERT(state->sleep_start_time != KALG_START_TIME_NONE);
+  PBL_UTIL_ASSERT(state->sleep_start_time != KALG_START_TIME_NONE);
 
   // Register/delete previous sessions we captured
   for (uint8_t i = 0; i < state->num_sessions; i++) {
@@ -1496,7 +1507,7 @@ static void prv_deep_sleep_update(struct pbl_kraepelin *alg_state, time_t sample
     case KAlgDeepSleepAction_Start:
       KALG_LOG("DS: time: %s, rcv start of new sleep", prv_log_time(alg_state, sample_time));
       // Start of a new sleep session
-      UTIL_ASSERT(state->sleep_start_time == KALG_START_TIME_NONE);
+      PBL_UTIL_ASSERT(state->sleep_start_time == KALG_START_TIME_NONE);
       *state = (KAlgDeepSleepActivityState){
         .sleep_start_time = sample_time,
       };
@@ -1565,18 +1576,18 @@ static void prv_deep_sleep_update(struct pbl_kraepelin *alg_state, time_t sample
     if ((state->non_deep_score_count > 0) && (last_deep_run_size < params->min_deep_score_count)) {
       // We reached the end of it last_deep_run_size minutes ago
       end_time = sample_time - (last_deep_run_size * PBL_SEC_PER_MIN);
-      uint16_t len_m = MAX((end_time - start_time) / PBL_SEC_PER_MIN, 0);
+      uint16_t len_m = PBL_MAX((end_time - start_time) / PBL_SEC_PER_MIN, 0);
       KALG_LOG("Detected deep sleep of %" PRIu16 " minutes starting at %s ", len_m,
                prv_log_time(alg_state, start_time));
 
       // Store the session we just found as a complete one now that we have the end
-      if (state->num_sessions < ARRAY_LENGTH(state->start_delta_sec)) {
-        uint16_t delta_sec = MAX(start_time - state->sleep_start_time, 0);
+      if (state->num_sessions < PBL_ARRAY_SIZE(state->start_delta_sec)) {
+        uint16_t delta_sec = PBL_MAX(start_time - state->sleep_start_time, 0);
         state->start_delta_sec[state->num_sessions] = delta_sec;
         state->len_m[state->num_sessions] = len_m;
         state->num_sessions++;
       } else {
-        UTIL_LOG("No more room for another deep sleep session");
+        PBL_UTIL_LOG("No more room for another deep sleep session");
       }
       // Wait for another session
       state->deep_start_time = KALG_START_TIME_NONE;
@@ -1603,7 +1614,7 @@ static bool prv_sleep_activity_update_stats(struct pbl_kraepelin *alg_state, tim
   KAlgSleepActivityState *state = &alg_state->sleep_state;
 
   // Add this data to our history
-  const unsigned int history_capacity = ARRAY_LENGTH(state->minute_history);
+  const unsigned int history_capacity = PBL_ARRAY_SIZE(state->minute_history);
   if (state->num_history_entries >= history_capacity) {
     memmove(state->minute_history, state->minute_history + 1,
             (history_capacity - 1) * sizeof(KAlgSleepMinute));
@@ -1627,7 +1638,11 @@ static bool prv_sleep_activity_update_stats(struct pbl_kraepelin *alg_state, tim
   // The minute we are computing the score for *starts* at KALG_SLEEP_HALF_WIDTH + 1
   time_t sample_utc = utc_now - ((KALG_SLEEP_HALF_WIDTH + 1) * PBL_SEC_PER_MIN);
   uint32_t score = prv_compute_sleep_score(state->minute_history, KALG_SLEEP_HALF_WIDTH);
-  bool is_sleep_minute = ((score <= params->max_sleep_minute_score) && !not_worn);
+  bool is_sleep_minute = (score <= params->max_sleep_minute_score);
+  if (alg_state->sleep_minute_verdict != KAlgSleepMinuteVerdict_None) {
+    is_sleep_minute = (alg_state->sleep_minute_verdict == KAlgSleepMinuteVerdict_Asleep);
+  }
+  is_sleep_minute = is_sleep_minute && !not_worn;
 
   // ----------------------------------------------------------------------------------
   // Update stats
@@ -1643,7 +1658,7 @@ static bool prv_sleep_activity_update_stats(struct pbl_kraepelin *alg_state, tim
     state->current_stats.num_non_zero_minutes++;
   }
   if (state->current_stats.start_time != KALG_START_TIME_NONE) {
-    state->current_stats.vmc_sum += MIN(params->vmc_clip, vmc);
+    state->current_stats.vmc_sum += PBL_MIN(params->vmc_clip, vmc);
   }
 
   state->last_sample_utc = sample_utc;
@@ -1700,7 +1715,9 @@ static void prv_sleep_activity_update_session_state(
     }
 
   } else {
-    // We have detected a bedtime, see if we should wake yet.
+    // We have detected a bedtime, see if we should wake yet. The VMC and score checks belong to
+    // the sleep score: an external classifier decides alone.
+    const bool check_vmc = (alg_state->sleep_minute_verdict == KAlgSleepMinuteVerdict_None);
     uint32_t wake_minutes_threshold =
         (minutes_since_sleep_started < params->max_wake_minute_early_offset)
             ? params->max_wake_minutes_early
@@ -1718,17 +1735,18 @@ static void prv_sleep_activity_update_session_state(
       *sleep_end_time =
           sample_utc - (state->current_stats.consecutive_awake_minutes * PBL_SEC_PER_MIN);
 
-    } else if (vmc > params->force_wake_minute_vmc) {
+    } else if (check_vmc && (vmc > params->force_wake_minute_vmc)) {
       // VMC for this minute is way too high
       *sleep_end_time = sample_utc;
       KALG_LOG("Cycle ended because VMC was too high for this minute");
 
-    } else if (score > params->force_wake_minute_score) {
+    } else if (check_vmc && (score > params->force_wake_minute_score)) {
       // Score for this minute is way too high
       *sleep_end_time = sample_utc;
       KALG_LOG("Cycle ended because score was too high for this minute");
 
-    } else if ((minutes_since_sleep_started > params->min_sleep_len_for_active_pct_check) &&
+    } else if (check_vmc &&
+               (minutes_since_sleep_started > params->min_sleep_len_for_active_pct_check) &&
                (pct_non_zero > params->max_active_minutes_pct)) {
       // Too high a percent of awake minutes
       // If the percentage of non-zero minutes is too high, reject this cycle.
@@ -1736,7 +1754,8 @@ static void prv_sleep_activity_update_session_state(
       *reject_session = true;
       KALG_LOG("Cycle rejected because too many non-zero minutes (%d pct)", pct_non_zero);
 
-    } else if ((minutes_since_sleep_started > params->min_sleep_len_for_active_pct_check) &&
+    } else if (check_vmc &&
+               (minutes_since_sleep_started > params->min_sleep_len_for_active_pct_check) &&
                (avg_vmc > params->max_avg_vmc)) {
       // Too high an average VMC, reject this cycle
       // If the percentage of non-zero minutes is too high, reject this cycle.
@@ -1898,7 +1917,7 @@ static const KAlgActivityAttributes *prv_get_step_activity_attributes(
     {130, 255}, // PBL_KRAEPELIN_ACTIVITY_RUN
   };
 
-  UTIL_ASSERT(activity < PBL_KRAEPELIN_ACTIVITY_COUNT);
+  PBL_UTIL_ASSERT(activity < PBL_KRAEPELIN_ACTIVITY_COUNT);
   return &k_attributes[activity];
 }
 
@@ -1913,7 +1932,7 @@ static void prv_end_step_activity(KAlgStepActivityState *state, time_t utc_now,
 
   int32_t duration_secs =
       utc_now - state->start_time - (state->inactive_minute_count * PBL_SEC_PER_MIN);
-  duration_secs = MAX(0, duration_secs);
+  duration_secs = PBL_MAX(0, duration_secs);
   if ((uint32_t)duration_secs >= KALG_MIN_STEP_ACTIVITY_SECS) {
     KALG_LOG("Ending activity %d: steps: %" PRIu16 ", rest_cal: %" PRIu32
              ", "
@@ -1973,7 +1992,7 @@ static void prv_step_activity_update(struct pbl_kraepelin *alg_state, KAlgStepAc
     state->active_calories += active_calories;
     state->distance_mm += distance_mm;
 
-    UTIL_ASSERT(state->start_time < utc_now);
+    PBL_UTIL_ASSERT(state->start_time < utc_now);
     uint32_t duration_secs = utc_now - state->start_time;
 
     // If we've reached the minimum activity length, register/update it
@@ -2027,7 +2046,7 @@ void pbl_kraepelin_activities_update(struct pbl_kraepelin *state, time_t utc_now
   // state
   if ((utc_now < state->last_activity_update_utc) ||
       (utc_now > (state->last_activity_update_utc + (5 * PBL_SEC_PER_MIN)))) {
-    UTIL_LOG("Resetting state due to time travel");
+    PBL_UTIL_LOG("Resetting state due to time travel");
     prv_reset_state(state, sessions_cb, context);
   };
   state->last_activity_update_utc = utc_now;
@@ -2047,6 +2066,13 @@ void pbl_kraepelin_activities_update(struct pbl_kraepelin *state, time_t utc_now
     prv_sleep_activity_update(state, utc_now, vmc, orientation, definitely_not_worn, shutting_down,
                               sessions_cb, context);
   }
+  state->sleep_minute_verdict = KAlgSleepMinuteVerdict_None;
+}
+
+// ---------------------------------------------------------------------------------------
+void pbl_kraepelin_set_sleep_minute(struct pbl_kraepelin *state, bool asleep) {
+  state->sleep_minute_verdict =
+      asleep ? KAlgSleepMinuteVerdict_Asleep : KAlgSleepMinuteVerdict_Awake;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2063,7 +2089,7 @@ time_t pbl_kraepelin_activity_last_processed_time(struct pbl_kraepelin *state,
     case PBL_KRAEPELIN_ACTIVITY_COUNT:
       break;
   }
-  UTIL_ASSERT(false);
+  PBL_UTIL_ASSERT(false);
   return 0;
 }
 
@@ -2071,7 +2097,8 @@ time_t pbl_kraepelin_activity_last_processed_time(struct pbl_kraepelin *state,
 void pbl_kraepelin_get_step_activity(struct pbl_kraepelin *alg_state,
                                      enum pbl_kraepelin_activity activity,
                                      struct pbl_kraepelin_step_activity *step_activity) {
-  UTIL_ASSERT(activity == PBL_KRAEPELIN_ACTIVITY_WALK || activity == PBL_KRAEPELIN_ACTIVITY_RUN);
+  PBL_UTIL_ASSERT(activity == PBL_KRAEPELIN_ACTIVITY_WALK ||
+                  activity == PBL_KRAEPELIN_ACTIVITY_RUN);
   const KAlgStepActivityState *state =
       (activity == PBL_KRAEPELIN_ACTIVITY_WALK) ? &alg_state->walk_state : &alg_state->run_state;
 

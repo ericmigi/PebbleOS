@@ -14,15 +14,15 @@
  * @ingroup drivers
  * @brief Common core of every hardware device: controllers, buses and the peripherals on them.
  *
- * A device class embeds struct pbl_device, a driver embeds the class struct, and container_of()
+ * A device class embeds struct pbl_device, a driver embeds the class struct, and PBL_CONTAINER_OF()
  * walks back out. Devices are const and live in flash; the only RAM is the state they point to.
  *
  * Instances are defined with the @c PBL_<DRIVER>_DEFINE() macro of their driver, built from
  * PBL_DEVICE_STATE_DEFINE(), PBL_DEVICE_INIT() and PBL_DEVICE_REGISTER(). The kernel brings
  * every registered device up before main(), dependencies first, whatever their order in the
- * table: a device's parent and deps are initialized before it, as are the devices its devicetree
- * node refers to, listed by PBL_DEVICE_DEPENDS(). A driver's init calls pbl_device_init() on
- * any other device it uses.
+ * table: a device's parent is initialized before it, as are the devices listed next to it with
+ * PBL_DEVICE_DEPENDS(), which the devicetree writes for what a node refers to. A driver's init
+ * calls pbl_device_init() on any other device it uses.
  *
  * An init returning @c -ENODEV means the device is not present: that is not logged as an error.
  *
@@ -37,16 +37,17 @@
  * };
  *
  * static int prv_foo_init(const struct pbl_device *dev) {
- *   const struct foo *foo = container_of(dev, const struct foo, dev);
+ *   const struct foo *foo = PBL_CONTAINER_OF(dev, const struct foo, dev);
  *   return prv_probe(foo->addr) ? 0 : -ENODEV;
  * }
  *
  * PBL_DEVICE_STATE_DEFINE(s_foo);
  * static const struct foo s_foo = {
- *   .dev = PBL_DEVICE_INIT(s_foo, "foo", prv_foo_init, &s_bus.dev, PBL_DEVICE_DEPS(&s_ldo.dev)),
+ *   .dev = PBL_DEVICE_INIT(s_foo, "foo", prv_foo_init, &s_bus.dev),
  *   .addr = 0x18,
  * };
  * PBL_DEVICE_REGISTER(s_foo, &s_foo.dev);
+ * PBL_DEVICE_DEPENDS(s_foo, &s_foo.dev, &s_ldo.dev);
  * @endcode
  * @{
  */
@@ -65,10 +66,10 @@ enum pbl_device_status {
 
 /** @brief Runtime state of a device. */
 struct pbl_device_state {
+  /** Result of the initialization, 0 or a negative errno. */
+  int16_t res;
   /** One of @ref pbl_device_status. */
   uint8_t status;
-  /** Result of the initialization. */
-  int res;
 };
 
 /** @brief A device class. */
@@ -87,14 +88,14 @@ struct pbl_device_class {
 
 /** @brief A hardware device. */
 struct pbl_device {
+#ifdef CONFIG_DEVICE_NAMES
   /** Name, for logs. */
   const char *name;
+#endif
   /** Optional. Returns 0, @c -ENODEV if the device is not present, or another negative errno. */
   int (*init)(const struct pbl_device *dev);
   /** Optional. Bus or multi-function device the device sits on, initialized first. */
   const struct pbl_device *parent;
-  /** Optional, NULL-terminated. Further devices initialized first. */
-  const struct pbl_device *const *deps;
   /** Optional. Class of the device. */
   const struct pbl_device_class *cls;
   /** Runtime state. */
@@ -120,7 +121,7 @@ struct pbl_mem_region {
  */
 #define PBL_MEM_REGION(_base, _size) {.base = (_base), .size = (_size)}
 
-/** @brief Static dependency list for struct pbl_device::deps. */
+/** @brief Static NULL-terminated list of devices. */
 #define PBL_DEVICE_DEPS(...) ((const struct pbl_device *const[]){__VA_ARGS__, nullptr})
 
 /**
@@ -129,6 +130,14 @@ struct pbl_mem_region {
  * @param sym Symbol of the device instance.
  */
 #define PBL_DEVICE_STATE_DEFINE(sym) static struct pbl_device_state sym##_device_state
+
+/** @cond INTERNAL_HIDDEN */
+#ifdef CONFIG_DEVICE_NAMES
+#define PBL_DEVICE__NAME(_name) .name = (_name),
+#else
+#define PBL_DEVICE__NAME(_name)
+#endif
+/** @endcond */
 
 /**
  * @brief Initializer for the struct pbl_device of device instance @p sym, in class @p _cls.
@@ -139,17 +148,14 @@ struct pbl_mem_region {
  * @param _name Name.
  * @param _init Init function, or NULL.
  * @param _parent Parent device, or NULL.
- * @param _deps Dependencies from PBL_DEVICE_DEPS(), or NULL.
  * @param _cls Class.
  */
-#define PBL_DEVICE_INIT_CLASS(sym, _name, _init, _parent, _deps, _cls) \
-  {                                                                    \
-    .name = (_name),                                                   \
-    .init = (_init),                                                   \
-    .parent = (_parent),                                               \
-    .deps = (_deps),                                                   \
-    .cls = (_cls),                                                     \
-    .state = &sym##_device_state,                                      \
+#define PBL_DEVICE_INIT_CLASS(sym, _name, _init, _parent, _cls) \
+  {                                                             \
+    PBL_DEVICE__NAME(_name).init = (_init),                     \
+    .parent = (_parent),                                        \
+    .cls = (_cls),                                              \
+    .state = &sym##_device_state,                               \
   }
 
 /**
@@ -159,16 +165,9 @@ struct pbl_mem_region {
  * @param _name Name.
  * @param _init Init function, or NULL.
  * @param _parent Parent device, or NULL.
- * @param _deps Dependencies from PBL_DEVICE_DEPS(), or NULL.
  */
-#define PBL_DEVICE_INIT(sym, _name, _init, _parent, _deps) \
-  PBL_DEVICE_INIT_CLASS(sym, _name, _init, _parent, _deps, nullptr)
-
-#ifdef PBL_NO_LINKER_SCRIPT
-#define PBL_DEVICE_TABLE_SECTION PBL_UNSORTED_SECTION(pbl_devices)
-#else
-#define PBL_DEVICE_TABLE_SECTION PBL_SECTION(".pbl_devices")
-#endif
+#define PBL_DEVICE_INIT(sym, _name, _init, _parent) \
+  PBL_DEVICE_INIT_CLASS(sym, _name, _init, _parent, nullptr)
 
 /**
  * @brief Add a device to the table pbl_device_init_all() walks.
@@ -176,10 +175,11 @@ struct pbl_mem_region {
  * @param sym Symbol of the device instance.
  * @param dev Pointer to its struct pbl_device.
  */
-#define PBL_DEVICE_REGISTER(sym, dev) \
-  static const struct pbl_device *const sym##_device_entry PBL_USED PBL_DEVICE_TABLE_SECTION = (dev)
+#define PBL_DEVICE_REGISTER(sym, dev)                                            \
+  static const struct pbl_device *const sym##_device_entry PBL_ITERABLE_SECTION( \
+      const struct pbl_device *const, devices, #sym) = (dev)
 
-/** @brief Devices that device @c dev needs, on top of its parent and deps. */
+/** @brief Devices that device @c dev needs, on top of its parent. */
 struct pbl_device_depends {
   /** Device. */
   const struct pbl_device *dev;
@@ -187,25 +187,22 @@ struct pbl_device_depends {
   const struct pbl_device *const *deps;
 };
 
-#ifdef PBL_NO_LINKER_SCRIPT
-#define PBL_DEVICE_DEPENDS_SECTION PBL_UNSORTED_SECTION(pbl_dev_deps)
-#else
-#define PBL_DEVICE_DEPENDS_SECTION PBL_SECTION(".pbl_dev_deps")
-#endif
-
 /**
  * @brief List devices a device needs, without touching its definition.
  *
- * pbl_device_init() initializes them first, as struct pbl_device::deps. The list is constant
- * and takes no RAM. The instances of a devicetree get theirs from what their node refers to.
+ * pbl_device_init() initializes them first. The list is constant and takes no RAM. The instances of
+ * a devicetree get theirs from what their node refers to.
  *
  * @param sym Symbol of the device instance.
  * @param _dev Pointer to its struct pbl_device.
  * @param ... Pointers to the struct pbl_device of each device it needs.
  */
-#define PBL_DEVICE_DEPENDS(sym, _dev, ...)                             \
-  static const struct pbl_device_depends sym##_device_depends PBL_USED \
-      PBL_DEVICE_DEPENDS_SECTION = {.dev = (_dev), .deps = PBL_DEVICE_DEPS(__VA_ARGS__)}
+#define PBL_DEVICE_DEPENDS(sym, _dev, ...)                                          \
+  static const struct pbl_device_depends sym##_device_depends PBL_ITERABLE_SECTION( \
+      const struct pbl_device_depends, dev_deps, #sym) = {                          \
+    .dev = (_dev),                                                                  \
+    .deps = PBL_DEVICE_DEPS(__VA_ARGS__),                                           \
+  }
 
 /**
  * @brief Give an instance a second name with the type of its class, for code that does not know
@@ -250,7 +247,23 @@ struct pbl_device_depends {
   const type sym##_inst =
 
 /**
- * @brief Initialize a device, its parent and deps first, with those of PBL_DEVICE_DEPENDS().
+ * @brief Start the definition of a registered instance of a device in no class, followed by its
+ * initializer.
+ *
+ * As PBL_DEVICE_INSTANCE(), for a driver struct whose first member is its struct pbl_device,
+ * @c dev: @c sym is that struct pbl_device.
+ *
+ * @param sym Symbol of the instance.
+ * @param type Type of the instance.
+ */
+#define PBL_DEVICE_INSTANCE_DEV(sym, type)                         \
+  extern const type sym##_inst;                                    \
+  PBL_DEVICE_REGISTER(sym##_inst, &sym##_inst.dev);                \
+  PBL_DEVICE_ALIAS(sym, sym##_inst, type, struct pbl_device, dev); \
+  const type sym##_inst =
+
+/**
+ * @brief Initialize a device, its parent and the devices of its PBL_DEVICE_DEPENDS() first.
  *
  * A no-op once the device is ready or has failed. A dependency cycle asserts.
  *
@@ -286,26 +299,39 @@ int pbl_device_init_all(void);
  */
 int pbl_device_init_children(const struct pbl_device *parent);
 
-/**
- * @brief Get the next registered device of a class.
- *
- * @param cls Class.
- * @param prev Previous device, or NULL for the first one.
- * @return Device, or NULL after the last one.
- */
-const struct pbl_device *pbl_device_class_next(const struct pbl_device_class *cls,
-                                               const struct pbl_device *prev);
+/** @cond INTERNAL_HIDDEN */
+PBL_ITERABLE_SECTION_DECLARE(const struct pbl_device *const, devices);
+/** @endcond */
 
 /**
  * @brief Iterate over the registered devices of a class.
  *
- * @param cls Class.
- * @param dev Loop variable, a const struct pbl_device pointer.
+ * @param _cls Class.
+ * @param _dev Loop variable, a const struct pbl_device pointer, NULL after the loop.
  */
-#define PBL_DEVICE_CLASS_FOREACH(cls, dev)                              \
-  for ((dev) = pbl_device_class_next((cls), nullptr); (dev) != nullptr; \
-       (dev) = pbl_device_class_next((cls), (dev)))
+#define PBL_DEVICE_CLASS_FOREACH(_cls, _dev)                                                 \
+  for (const struct pbl_device *const *pbl_device__it = PBL_ITERABLE_SECTION_START(devices); \
+       ((_dev) = (pbl_device__it < PBL_ITERABLE_SECTION_END(devices)) ? *pbl_device__it      \
+                                                                      : nullptr) != nullptr; \
+       pbl_device__it++)                                                                     \
+    if ((_dev)->cls != (_cls)) {                                                             \
+    } else
 
+/**
+ * @brief Get the name of a device.
+ *
+ * @param dev Device.
+ * @return Its name, or "?" without @c CONFIG_DEVICE_NAMES.
+ */
+static inline const char *pbl_device_name(const struct pbl_device *dev) {
+#ifdef CONFIG_DEVICE_NAMES
+  return dev->name;
+#else
+  return "?";
+#endif
+}
+
+#ifdef CONFIG_DEVICE_NAMES
 /**
  * @brief Find a registered device of a class by name.
  *
@@ -314,5 +340,6 @@ const struct pbl_device *pbl_device_class_next(const struct pbl_device_class *cl
  * @return Device, or NULL if there is none.
  */
 const struct pbl_device *pbl_device_find(const struct pbl_device_class *cls, const char *name);
+#endif
 
 /** @} */

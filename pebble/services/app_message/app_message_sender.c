@@ -4,27 +4,30 @@
 #include <pbl/analytics/analytics.h>
 #include <pbl/logging/logging.h>
 #include <pbl/pp/send.h>
-#include <pbl/services/app_message/app_message_sender.h>
-#include <pbl/services/app_session.h>
 #include <pbl/util/byteorder.h>
 #include <pbl/util/math.h>
 #include <pbl/util/testing.h>
 
 #include <applib/app_message/app_message_internal.h>
 #include <applib/app_outbox.h>
+#include <pebble/services/app_message/app_message_sender.h>
+#include <pebble/services/app_session.h>
 #include <process_management/app_install_manager.h>
 #include <process_management/app_manager.h>
 
 PBL_LOG_MODULE_DEFINE(service_app_message, CONFIG_SERVICE_APP_MESSAGE_LOG_LEVEL);
+
+#define FAST_LINK_TIMEOUT_S 10
+
+static struct pbl_bt_responsiveness_req s_response_time_req;
 
 // -------------------------------------------------------------------------------------------------
 // Misc helpers:
 
 static void prv_request_fast_connection(struct pbl_pp_session *session) {
   // TODO: use a heuristic to decide whether to put the connection in fast mode
-  pbl_pp_session_set_responsiveness(session, PBL_BT_CONSUMER_PP_APP_MESSAGE,
-                                    PBL_BT_RESPONSE_TIME_MIN,
-                                    PBL_BT_MIN_LATENCY_MODE_TIMEOUT_APP_MESSAGE_SECS, nullptr);
+  pbl_pp_session_set_responsiveness(session, &s_response_time_req, PBL_BT_RESPONSE_TIME_MIN,
+                                    FAST_LINK_TIMEOUT_S);
 }
 
 static AppOutboxMessage *prv_outbox_message_from_app_message_send_job(
@@ -96,7 +99,7 @@ static size_t prv_send_job_impl_copy(const struct pbl_pp_send_job *send_job, siz
 
   const size_t length_available = prv_get_length(app_message_send_job);
   const size_t length_after_offset = (length_available - start_offset);
-  const size_t length_to_copy = MIN(length_after_offset, length);
+  const size_t length_to_copy = PBL_MIN(length_after_offset, length);
 
   size_t length_remaining = length_to_copy;
   while (length_remaining) {
@@ -105,7 +108,7 @@ static size_t prv_send_job_impl_copy(const struct pbl_pp_send_job *send_job, siz
     size_t part_length = prv_get_read_pointer(
         app_message_send_job, app_message_send_job->consumed_length + start_offset + data_out_pos,
         &part_data);
-    part_length = MIN(part_length, length_remaining);
+    part_length = PBL_MIN(part_length, length_remaining);
     memcpy(data_out + data_out_pos, part_data, part_length);
     length_remaining -= part_length;
   }

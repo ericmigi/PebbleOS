@@ -12,10 +12,11 @@
 #include <pbl/kernel/delay.h>
 #include <pbl/logging/logging.h>
 #include <pbl/util/bits.h>
+#include <pbl/util/byteorder.h>
 #include <pbl/util/misc.h>
 #include <pbl/util/size.h>
 
-PBL_LOG_MODULE_DEFINE(driver_vibe_aw86225, CONFIG_DRIVER_VIBE_LOG_LEVEL);
+PBL_LOG_MODULE_DECLARE(driver_vibe, CONFIG_DRIVER_VIBE_LOG_LEVEL);
 
 #define AW862XX_REG_SRST      (0x00)
 #define AW862XX_REG_PLAYCFG2  (0x07)
@@ -117,11 +118,11 @@ static const uint8_t s_sine_cycle[] = {
   0x83, 0x87, 0x8d, 0x95, 0x9e, 0xa9, 0xb5, 0xc3, 0xd1, 0xe0, 0xf0,
 };
 
-static const struct pbl_aw86225 *prv_get(const struct pbl_vibe *vibe) {
-  return container_of(vibe, const struct pbl_aw86225, vibe);
+static const struct pbl_vibe_aw86225 *prv_get(const struct pbl_vibe *vibe) {
+  return PBL_CONTAINER_OF(vibe, const struct pbl_vibe_aw86225, vibe);
 }
 
-static int prv_read_register(const struct pbl_aw86225 *dev, uint8_t reg, uint8_t *val) {
+static int prv_read_register(const struct pbl_vibe_aw86225 *dev, uint8_t reg, uint8_t *val) {
   int ret;
 
   ret = pbl_i2c_reg_read_byte(&dev->i2c, reg, val);
@@ -129,8 +130,8 @@ static int prv_read_register(const struct pbl_aw86225 *dev, uint8_t reg, uint8_t
   return ret;
 }
 
-static int prv_write_register_block(const struct pbl_aw86225 *dev, uint8_t reg, const uint8_t *data,
-                                    size_t length) {
+static int prv_write_register_block(const struct pbl_vibe_aw86225 *dev, uint8_t reg,
+                                    const uint8_t *data, size_t length) {
   int ret;
 
   ret = pbl_i2c_burst_write(&dev->i2c, reg, data, length);
@@ -138,11 +139,12 @@ static int prv_write_register_block(const struct pbl_aw86225 *dev, uint8_t reg, 
   return ret;
 }
 
-static int prv_write_register(const struct pbl_aw86225 *dev, uint8_t reg, uint8_t val) {
+static int prv_write_register(const struct pbl_vibe_aw86225 *dev, uint8_t reg, uint8_t val) {
   return prv_write_register_block(dev, reg, &val, 1);
 }
 
-static int prv_update_bits(const struct pbl_aw86225 *dev, uint8_t reg, uint8_t mask, uint8_t val) {
+static int prv_update_bits(const struct pbl_vibe_aw86225 *dev, uint8_t reg, uint8_t mask,
+                           uint8_t val) {
   uint8_t reg_val;
   int ret;
 
@@ -154,12 +156,12 @@ static int prv_update_bits(const struct pbl_aw86225 *dev, uint8_t reg, uint8_t m
   return prv_write_register(dev, reg, (reg_val & ~mask) | (val & mask));
 }
 
-static int prv_set_raminit(const struct pbl_aw86225 *dev, bool enable) {
+static int prv_set_raminit(const struct pbl_vibe_aw86225 *dev, bool enable) {
   return prv_update_bits(dev, AW862XX_REG_SYSCTRL1, AW862XX_SYSCTRL1_RAMINIT,
                          enable ? AW862XX_SYSCTRL1_RAMINIT : 0U);
 }
 
-static int prv_is_standby(const struct pbl_aw86225 *dev, bool *standby) {
+static int prv_is_standby(const struct pbl_vibe_aw86225 *dev, bool *standby) {
   uint8_t val;
   int ret;
 
@@ -173,7 +175,7 @@ static int prv_is_standby(const struct pbl_aw86225 *dev, bool *standby) {
   return 0;
 }
 
-static int prv_wait_for_standby(const struct pbl_aw86225 *dev, unsigned int retries,
+static int prv_wait_for_standby(const struct pbl_vibe_aw86225 *dev, unsigned int retries,
                                 uint32_t poll_ms) {
   bool standby;
   int ret;
@@ -194,7 +196,7 @@ static int prv_wait_for_standby(const struct pbl_aw86225 *dev, unsigned int retr
   return -ETIMEDOUT;
 }
 
-static int prv_stop_command(const struct pbl_aw86225 *dev) {
+static int prv_stop_command(const struct pbl_vibe_aw86225 *dev) {
   int ret;
 
   ret = prv_set_raminit(dev, true);
@@ -219,7 +221,7 @@ static int prv_stop_command(const struct pbl_aw86225 *dev) {
 
 //! The waveform is an infinite hardware loop, so a stop that silently fails leaves the motor
 //! running: only report success once the chip is in standby.
-static int prv_stop_playback(const struct pbl_aw86225 *dev) {
+static int prv_stop_playback(const struct pbl_vibe_aw86225 *dev) {
   bool standby;
   int ret;
 
@@ -250,7 +252,7 @@ static int prv_stop_playback(const struct pbl_aw86225 *dev) {
   return standby ? 0 : -ETIMEDOUT;
 }
 
-static uint8_t prv_gain_for_strength(const struct pbl_aw86225 *dev, uint8_t strength) {
+static uint8_t prv_gain_for_strength(const struct pbl_vibe_aw86225 *dev, uint8_t strength) {
   const uint32_t vbat_mv =
       (dev->state->vbat_mv != 0U) ? dev->state->vbat_mv : AW862XX_VBAT_REFER_MV;
   uint32_t gain =
@@ -263,7 +265,7 @@ static uint8_t prv_gain_for_strength(const struct pbl_aw86225 *dev, uint8_t stre
   return gain;
 }
 
-static int prv_read_vbat_code(const struct pbl_aw86225 *dev, uint32_t *code) {
+static int prv_read_vbat_code(const struct pbl_vibe_aw86225 *dev, uint32_t *code) {
   uint8_t hi;
   uint8_t lo;
   int ret;
@@ -291,7 +293,7 @@ static int prv_read_vbat_code(const struct pbl_aw86225 *dev, uint32_t *code) {
 }
 
 //! Playback must be stopped.
-static int prv_update_vbat(const struct pbl_aw86225 *dev) {
+static int prv_update_vbat(const struct pbl_vibe_aw86225 *dev) {
   uint32_t vbat_mv;
   uint32_t code = 0U;
   int ret;
@@ -327,9 +329,9 @@ static int prv_update_vbat(const struct pbl_aw86225 *dev) {
 
 //! With the gain compensated to AW862XX_VBAT_REFER_MV a full-scale sample
 //! nominally drives that voltage; the measured output gain corrects it.
-static void prv_scale_cycle(const struct pbl_aw86225 *dev, uint8_t *dst) {
+static void prv_scale_cycle(const struct pbl_vibe_aw86225 *dev, uint8_t *dst) {
   const int32_t peak_mv = dev->rated_mv * AW862XX_RMS_TO_PEAK_MILLI / 1000U;
-  const int32_t full_scale_mv = PBL_AW86225_FULL_SCALE_MV(dev->gain_percent);
+  const int32_t full_scale_mv = PBL_VIBE_AW86225_FULL_SCALE_MV(dev->gain_percent);
 
   for (size_t i = 0; i < sizeof(s_sine_cycle); ++i) {
     int32_t sample = (int8_t)s_sine_cycle[i] * peak_mv;
@@ -339,21 +341,24 @@ static void prv_scale_cycle(const struct pbl_aw86225 *dev, uint8_t *dst) {
   }
 }
 
-static int prv_write_ram_image(const struct pbl_aw86225 *dev) {
+static int prv_write_ram_image(const struct pbl_vibe_aw86225 *dev) {
   const uint16_t base = AW862XX_RAM_BASE_ADDR;
   const uint16_t start = base + AW862XX_RAM_HEADER_LEN;
   const uint16_t end = start + sizeof(s_sine_cycle) - 1;
-  const uint8_t addr[] = {base >> 8, base & 0xFF};
   const uint8_t fifo[] = {
     (((base >> 1) >> 4) & 0xF0) | (((base - (base >> 2)) >> 8) & 0x0F),
     (base >> 1) & 0xFF,
     (base - (base >> 2)) & 0xFF,
   };
   uint8_t image[AW862XX_RAM_HEADER_LEN + sizeof(s_sine_cycle)] = {
-    AW862XX_RAM_HEADER_VERSION, start >> 8, start & 0xFF, end >> 8, end & 0xFF,
+    AW862XX_RAM_HEADER_VERSION,
   };
+  uint8_t addr[2];
   int ret;
 
+  pbl_put_be16(base, addr);
+  pbl_put_be16(start, &image[1]);
+  pbl_put_be16(end, &image[3]);
   prv_scale_cycle(dev, &image[AW862XX_RAM_HEADER_LEN]);
 
   ret = prv_update_bits(dev, AW862XX_REG_RTPCFG1, AW862XX_RTPCFG1_ADDRH_MASK,
@@ -380,7 +385,7 @@ static int prv_write_ram_image(const struct pbl_aw86225 *dev) {
   return prv_write_register_block(dev, AW862XX_REG_RAMDATA, image, sizeof(image));
 }
 
-static int prv_load_ram_image(const struct pbl_aw86225 *dev) {
+static int prv_load_ram_image(const struct pbl_vibe_aw86225 *dev) {
   int ret;
   int ret_raminit;
 
@@ -402,7 +407,7 @@ static int prv_load_ram_image(const struct pbl_aw86225 *dev) {
 
 //! GAIN_CHANGEABLE lets PLAYCFG2 writes take effect mid-playback; otherwise
 //! the gain is latched at GO.
-static int prv_config_ram_playback(const struct pbl_aw86225 *dev) {
+static int prv_config_ram_playback(const struct pbl_vibe_aw86225 *dev) {
   int ret;
 
   ret =
@@ -434,7 +439,7 @@ static int prv_config_ram_playback(const struct pbl_aw86225 *dev) {
     {AW862XX_REG_PLAYCFG2, prv_gain_for_strength(dev, dev->state->strength)},
   };
 
-  for (size_t i = 0; i < ARRAY_LENGTH(regs); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(regs); i++) {
     ret = prv_write_register(dev, regs[i][0], regs[i][1]);
     if (ret != 0) {
       return ret;
@@ -444,12 +449,12 @@ static int prv_config_ram_playback(const struct pbl_aw86225 *dev) {
   return 0;
 }
 
-static int prv_set_trim(const struct pbl_aw86225 *dev, uint8_t trim) {
+static int prv_set_trim(const struct pbl_vibe_aw86225 *dev, uint8_t trim) {
   return prv_update_bits(dev, AW862XX_REG_TRIMCFG3, AW862XX_TRIMCFG3_TRIM_LRA_MASK,
                          PBL_FIELD_PREP(AW862XX_TRIMCFG3_TRIM_LRA_MASK, trim));
 }
 
-static int prv_start_f0_detection(const struct pbl_aw86225 *dev) {
+static int prv_start_f0_detection(const struct pbl_vibe_aw86225 *dev) {
   int ret;
 
   ret = prv_update_bits(dev, AW862XX_REG_PLAYCFG3,
@@ -481,7 +486,7 @@ static int prv_start_f0_detection(const struct pbl_aw86225 *dev) {
     {AW862XX_REG_PLAYCFG4, AW862XX_PLAYCFG4_GO},
   };
 
-  for (size_t i = 0; i < ARRAY_LENGTH(regs); i++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(regs); i++) {
     ret = prv_write_register(dev, regs[i][0], regs[i][1]);
     if (ret != 0) {
       return ret;
@@ -491,7 +496,8 @@ static int prv_start_f0_detection(const struct pbl_aw86225 *dev) {
   return 0;
 }
 
-static int prv_read_f0_period(const struct pbl_aw86225 *dev, uint8_t reg_hi, uint16_t *period) {
+static int prv_read_f0_period(const struct pbl_vibe_aw86225 *dev, uint8_t reg_hi,
+                              uint16_t *period) {
   uint8_t hi;
   uint8_t lo;
   int ret;
@@ -511,7 +517,7 @@ static int prv_read_f0_period(const struct pbl_aw86225 *dev, uint8_t reg_hi, uin
   return 0;
 }
 
-static int prv_measure_f0(const struct pbl_aw86225 *dev, int *f0) {
+static int prv_measure_f0(const struct pbl_vibe_aw86225 *dev, int *f0) {
   uint16_t period;
   int ret;
 
@@ -545,7 +551,7 @@ static int prv_measure_f0(const struct pbl_aw86225 *dev, int *f0) {
   return 0;
 }
 
-static int prv_detect_f0(const struct pbl_aw86225 *dev, int *f0) {
+static int prv_detect_f0(const struct pbl_vibe_aw86225 *dev, int *f0) {
   int ret;
   int ret_restore;
 
@@ -566,14 +572,14 @@ static int prv_detect_f0(const struct pbl_aw86225 *dev, int *f0) {
 //! TRIM_LRA is a 6-bit two's complement step count shifting the clock by
 //! AW862XX_F0_CALI_LSB_PERMYRIAD per step; reject stored values outside the
 //! LRA's F0 tolerance so a bad calibration cannot detune the drive.
-static bool prv_trim_in_range(const struct pbl_aw86225 *dev, uint8_t trim) {
+static bool prv_trim_in_range(const struct pbl_vibe_aw86225 *dev, uint8_t trim) {
   int steps = (trim < 32) ? (int)trim : (int)trim - 64;
   int offset_hz = (int)dev->f0_hz * steps * AW862XX_F0_CALI_LSB_PERMYRIAD / 10000;
 
   return (offset_hz >= -(int)dev->f0_tolerance_hz) && (offset_hz <= (int)dev->f0_tolerance_hz);
 }
 
-static int prv_probe(const struct pbl_aw86225 *dev) {
+static int prv_probe(const struct pbl_vibe_aw86225 *dev) {
   uint8_t chip_id;
   int ret;
 
@@ -610,15 +616,10 @@ static int prv_probe(const struct pbl_aw86225 *dev) {
 }
 
 static int prv_init(const struct pbl_vibe *vibe) {
-  const struct pbl_aw86225 *dev = prv_get(vibe);
+  const struct pbl_vibe_aw86225 *dev = prv_get(vibe);
   int ret;
 
   if (dev->supply != nullptr) {
-    ret = pbl_device_init(&dev->supply->dev);
-    if (ret != 0) {
-      return ret;
-    }
-
     ret = pbl_regulator_enable(dev->supply);
     if (ret != 0) {
       return ret;
@@ -634,7 +635,7 @@ static int prv_init(const struct pbl_vibe *vibe) {
 }
 
 static int prv_start(const struct pbl_vibe *vibe, int8_t strength) {
-  const struct pbl_aw86225 *dev = prv_get(vibe);
+  const struct pbl_vibe_aw86225 *dev = prv_get(vibe);
   int ret;
 
   if (strength < 0) {
@@ -674,7 +675,7 @@ static int prv_start(const struct pbl_vibe *vibe, int8_t strength) {
 }
 
 static int prv_stop(const struct pbl_vibe *vibe) {
-  const struct pbl_aw86225 *dev = prv_get(vibe);
+  const struct pbl_vibe_aw86225 *dev = prv_get(vibe);
   int ret;
 
   ret = prv_stop_playback(dev);
@@ -689,7 +690,7 @@ static int prv_stop(const struct pbl_vibe *vibe) {
 
 // Refer to DG_AW862XX_Software_Design_Guide_CN_V1.1
 static int prv_calibrate(const struct pbl_vibe *vibe, uint8_t *cali) {
-  const struct pbl_aw86225 *dev = prv_get(vibe);
+  const struct pbl_vibe_aw86225 *dev = prv_get(vibe);
   const int f0_min = (int)dev->f0_hz - (int)dev->f0_tolerance_hz;
   const int f0_max = (int)dev->f0_hz + (int)dev->f0_tolerance_hz;
   int f0 = 0;
@@ -740,7 +741,7 @@ static int prv_calibrate(const struct pbl_vibe *vibe, uint8_t *cali) {
 }
 
 static int prv_set_calibration(const struct pbl_vibe *vibe, uint8_t cali) {
-  const struct pbl_aw86225 *dev = prv_get(vibe);
+  const struct pbl_vibe_aw86225 *dev = prv_get(vibe);
   const uint8_t trim = PBL_FIELD_GET(AW862XX_TRIMCFG3_TRIM_LRA_MASK, cali);
   int ret;
 
@@ -762,7 +763,7 @@ static int prv_set_calibration(const struct pbl_vibe *vibe, uint8_t cali) {
   return 0;
 }
 
-const struct pbl_vibe_ops pbl_aw86225_ops = {
+const struct pbl_vibe_ops pbl_vibe_aw86225_ops = {
   .init = prv_init,
   .start = prv_start,
   .stop = prv_stop,

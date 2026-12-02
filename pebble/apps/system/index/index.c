@@ -10,7 +10,7 @@
 
 #include "index_private.h"
 
-#include <pbl/services/index_ring.h>
+#include <pebble/services/index_ring.h>
 
 #include <string.h>
 

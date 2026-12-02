@@ -5,6 +5,7 @@
 
 #include <pbl/analytics/analytics.h>
 #include <pbl/drivers/accel.h>
+#include <pbl/drivers/imu/units.h>
 #include <pbl/drivers/vibe.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/fatal.h>
@@ -13,15 +14,14 @@
 #include <pbl/kernel/syscall.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/mcu/interrupts.h>
-#include <pbl/services/accel_manager.h>
-#include <pbl/services/event_service.h>
-#include <pbl/services/imu/units.h>
-#include <pbl/services/vibe_pattern.h>
+#include <pbl/util/byteorder.h>
 #include <pbl/util/math.h>
 #include <pbl/util/shared_cbuf.h>
 
 #include <kernel/events.h>
+#include <pebble/services/accel_manager.h>
+#include <pebble/services/event_service.h>
+#include <pebble/services/vibe_pattern.h>
 #include <syscall/syscall.h>
 
 PBL_LOG_MODULE_DEFINE(service_accel_manager, CONFIG_SERVICE_ACCEL_MANAGER_LOG_LEVEL);
@@ -80,7 +80,7 @@ static uint8_t s_double_tap_subscribers_count = 0;
 static struct pbl_shared_cbuf s_buffer;
 //! Storage for s_buffer, sized to hold ~2 batches plus headroom, with a floor
 //! that keeps buffering room for high-rate app subscribers.
-static uint8_t s_buffer_storage[MAX(200, 2 * CONFIG_SERVICE_ACCEL_MANAGER_BATCH_SAMPLES + 50) *
+static uint8_t s_buffer_storage[PBL_MAX(200, 2 * CONFIG_SERVICE_ACCEL_MANAGER_BATCH_SAMPLES + 50) *
                                 sizeof(AccelManagerBufferData)];
 
 static uint64_t s_last_empty_timestamp_ms = 0;
@@ -174,12 +174,12 @@ static uint32_t prv_get_sample_interval_info(uint32_t *lowest_interval_us,
 
   AccelManagerState *state = (AccelManagerState *)s_data_subscribers;
   while (state) {
-    *lowest_interval_us = MIN(state->sampling_interval_us, *lowest_interval_us);
-    *max_n_samples = MAX(state->samples_per_update, *max_n_samples);
+    *lowest_interval_us = PBL_MIN(state->sampling_interval_us, *lowest_interval_us);
+    *max_n_samples = PBL_MAX(state->samples_per_update, *max_n_samples);
 
     if (state->samples_per_update > 0) {
       uint32_t us_per_update = state->samples_per_update * state->sampling_interval_us;
-      lowest_us_per_update = MIN(lowest_us_per_update, us_per_update);
+      lowest_us_per_update = PBL_MIN(lowest_us_per_update, us_per_update);
     }
     state = (AccelManagerState *)state->list_node.next;
   }
@@ -190,7 +190,7 @@ static uint32_t prv_get_sample_interval_info(uint32_t *lowest_interval_us,
   }
 
   uint32_t num_samples = lowest_us_per_update / (*lowest_interval_us);
-  num_samples = MIN(num_samples, pbl_accel_get_max_num_samples(ACCEL));
+  num_samples = PBL_MIN(num_samples, pbl_accel_get_max_num_samples(ACCEL));
 
   return num_samples;
 }
@@ -397,7 +397,7 @@ void accel_manager_init(void) {
 #endif
 }
 
-static void prv_copy_accel_sample_to_accel_data(AccelDriverSample const *accel_sample,
+static void prv_copy_accel_sample_to_accel_data(const struct pbl_accel_sample *accel_sample,
                                                 AccelData *accel_data) {
   *accel_data = (AccelData){
     .x = accel_sample->x,
@@ -408,7 +408,7 @@ static void prv_copy_accel_sample_to_accel_data(AccelDriverSample const *accel_s
   };
 }
 
-static void prv_update_last_accel_data(AccelDriverSample const *data) {
+static void prv_update_last_accel_data(const struct pbl_accel_sample *data) {
   prv_copy_accel_sample_to_accel_data(data, &s_last_accel_data);
 }
 
@@ -417,7 +417,7 @@ PBL_SYSCALL(int, sys_accel_manager_peek, (OUT, AccelData *, accel_data)) {
 
   pbl_accel_lock(ACCEL);
 
-  AccelDriverSample data;
+  struct pbl_accel_sample data;
   int result = pbl_accel_peek(ACCEL, &data);
   if (result == 0 /* success */) {
     prv_copy_accel_sample_to_accel_data(&data, accel_data);
@@ -746,8 +746,7 @@ static bool prv_shared_buffer_empty(void) {
 }
 
 static int16_t prv_scale_raw_axis(const uint8_t *sample, const AccelRawBatch *batch, uint8_t axis) {
-  const uint8_t *p = sample + batch->axis[axis].offset;
-  int16_t raw = (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8U));
+  int16_t raw = (int16_t)pbl_get_le16(sample + batch->axis[axis].offset);
   int32_t mg = (int32_t)raw * batch->scale_num / batch->scale_den;
   return (int16_t)(batch->axis[axis].sign * mg);
 }
@@ -760,7 +759,7 @@ static void prv_samples_cb(const struct pbl_accel *accel, const AccelRawBatch *b
 
   // The most recent sample is the last one in the batch.
   const uint8_t *last = batch->data + (batch->num_samples - 1) * batch->stride;
-  AccelDriverSample last_sample = {
+  struct pbl_accel_sample last_sample = {
     .x = prv_scale_raw_axis(last, batch, AXIS_X),
     .y = prv_scale_raw_axis(last, batch, AXIS_Y),
     .z = prv_scale_raw_axis(last, batch, AXIS_Z),

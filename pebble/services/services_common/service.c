@@ -7,24 +7,24 @@
 //! I'll slowly move initialization routines into here as we continue to refactor services.
 //! For now this will just be woefully incomplete.
 
+#include <pbl/bluetooth/prf_store.h>
 #include <pbl/cron/cron.h>
-#include <pbl/services/accel_manager.h>
-#include <pbl/services/app_session.h>
-#include <pbl/services/bluetooth/bluetooth_persistent_storage.h>
-#include <pbl/services/firmware_update.h>
-#include <pbl/services/hrm/hrm_manager.h>
-#include <pbl/services/light.h>
-#include <pbl/services/poll_remote.h>
-#include <pbl/services/put_bytes/put_bytes.h>
-#include <pbl/services/runlevel_impl.h>
-#include <pbl/services/services_common.h>
-#include <pbl/services/shared_prf_storage/shared_prf_storage.h>
-#include <pbl/services/touch/touch.h>
-#include <pbl/services/vibe_pattern.h>
 #include <pbl/util/size.h>
 
 #include <kernel/remote_input.h>
 #include <mfg/mfg_info.h>
+#include <pebble/services/accel_manager.h>
+#include <pebble/services/app_session.h>
+#include <pebble/services/bluetooth/bonding.h>
+#include <pebble/services/firmware_update.h>
+#include <pebble/services/hrm/hrm_manager.h>
+#include <pebble/services/light.h>
+#include <pebble/services/poll_remote.h>
+#include <pebble/services/put_bytes/put_bytes.h>
+#include <pebble/services/runlevel_impl.h>
+#include <pebble/services/services_common.h>
+#include <pebble/services/touch/touch.h>
+#include <pebble/services/vibe_pattern.h>
 
 void services_common_init(void) {
   firmware_update_init();
@@ -35,8 +35,8 @@ void services_common_init(void) {
 
   pbl_cron_init();
 
-  shared_prf_storage_init();
-  bt_persistent_storage_init();
+  pbl_bt_prf_store_init();
+  bt_bonding_init();
 
 #if !defined(CONFIG_RECOVERY_FW)
   app_session_capabilities_init();
@@ -81,7 +81,7 @@ static struct ServiceRunLevelSetting s_runlevel_settings[] = {
 };
 
 void services_common_set_runlevel(RunLevel runlevel) {
-  for (size_t i = 0; i < ARRAY_LENGTH(s_runlevel_settings); ++i) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_runlevel_settings); ++i) {
     struct ServiceRunLevelSetting *service = &s_runlevel_settings[i];
     service->set_enable_fn(((1 << runlevel) & service->enable_mask) != 0);
   }

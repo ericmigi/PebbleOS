@@ -7,10 +7,11 @@
 #include <pbl/kernel/heap.h>
 #include <pbl/kernel/malloc.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/imaging.h>
+#include <pbl/util/math.h>
 
 #include <applib/graphics/gtypes.h>
 #include <clar.h>
+#include <pebble/services/imaging.h>
 #include <stubs_pbl_malloc.h>
 
 // Stubs & Fakes
@@ -24,15 +25,15 @@
 uint16_t gbitmap_format_get_row_size_bytes(int16_t width, GBitmapFormat format) {
   switch (format) {
     case GBitmapFormat1Bit:
-      return ((width + 31) / 32) * 4;
+      return PBL_DIV_ROUND_UP(width, 32) * 4;
     case GBitmapFormat8Bit:
       return width;
     case GBitmapFormat4BitPalette:
-      return (width * 4 + 7) / 8;
+      return PBL_DIV_ROUND_UP(width * 4, 8);
     case GBitmapFormat2BitPalette:
-      return (width * 2 + 7) / 8;
+      return PBL_DIV_ROUND_UP(width * 2, 8);
     case GBitmapFormat1BitPalette:
-      return (width + 7) / 8;
+      return PBL_DIV_ROUND_UP(width, 8);
     default:
       return 0;
   }
@@ -62,9 +63,7 @@ void pbl_heap_stats(struct pbl_heap *heap, unsigned int *used, unsigned int *fre
 
 static void prv_free_last_bitmap(void) {
   if (s_last_bitmap) {
-    pbl_free(s_last_bitmap->addr);
-    pbl_free(s_last_bitmap->palette);
-    pbl_free(s_last_bitmap);
+    imaging_image_destroy(s_last_bitmap);
     s_last_bitmap = nullptr;
   }
 }
@@ -156,7 +155,7 @@ static struct fake_transport *s_transport;
 
 void test_imaging__initialize(void) {
   fake_comm_session_init();
-  s_transport = fake_transport_create(PBL_PP_DESTINATION_SYSTEM, nullptr, nullptr);
+  s_transport = fake_transport_create(PBL_PP_DESTINATION_SYSTEM, nullptr);
   fake_transport_set_connected(s_transport, true);
   imaging_register_handler(ImagingImageTypeAlbumArt, prv_art_handler);
   imaging_register_transfer_handlers(ImagingImageTypeAlbumArt, prv_will_receive_handler,
@@ -452,4 +451,27 @@ void test_imaging__unsupported_latches_per_type(void) {
   cl_assert_equal_i(s_notif_deliveries, 1);
   cl_assert(!imaging_is_type_supported(ImagingImageTypeNotification));
   cl_assert(imaging_is_type_supported(ImagingImageTypeAlbumArt));
+}
+
+void test_imaging__concurrent_transfers_of_different_types(void) {
+  uint8_t buf[64];
+  size_t len =
+      prv_build_response(buf, 7, ImagingResponseFlagFirst, 0, 2, 4, 2, ImagingFormat4BitPalette,
+                         s_palette, sizeof(s_palette), s_pixels, 2);
+  prv_receive(buf, len);
+  // A notification image arrives in the middle of the album art
+  len = prv_build_response(
+      buf, 9,
+      prv_typed(ImagingImageTypeNotification, ImagingResponseFlagFirst | ImagingResponseFlagLast),
+      0, sizeof(s_pixels), 4, 2, ImagingFormat4BitPalette, s_palette, sizeof(s_palette), s_pixels,
+      sizeof(s_pixels));
+  prv_receive(buf, len);
+  cl_assert_equal_i(s_notif_deliveries, 1);
+
+  len = prv_build_response(buf, 7, ImagingResponseFlagLast, 2, 2, 0, 0, 0, nullptr, 0, s_pixels + 2,
+                           2);
+  prv_receive(buf, len);
+  cl_assert_equal_i(s_failures, 0);
+  cl_assert_equal_i(s_deliveries, 1);
+  cl_assert(memcmp(s_last_bitmap->addr, s_pixels, sizeof(s_pixels)) == 0);
 }

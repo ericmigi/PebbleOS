@@ -8,10 +8,6 @@
 #include <string.h>
 
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/imaging.h>
-#include <pbl/services/music.h>
-#include <pbl/services/vibes/vibe_score.h>
 #include <pbl/util/math.h>
 #include <pbl/util/trig.h>
 #include <pbl/util/units.h>
@@ -24,10 +20,15 @@
 #include <applib/fonts/fonts.h>
 #include <applib/preferred_content_size.h>
 #include <applib/tick_timer_service.h>
+#include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/property_animation.h>
 #include <applib/ui/ui.h>
 #include <kernel/ui/system_icons.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/imaging.h>
+#include <pebble/services/music.h>
+#include <pebble/services/vibes/vibe_score.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
@@ -190,6 +191,9 @@ static const MusicAppSizeConfig *const s_music_size_configs[NumPreferredContentS
   [PreferredContentSizeExtraLarge] = &s_music_size_config_large,
 };
 
+static bool prv_bar_on_right(void);
+static int16_t prv_content_origin_x(void);
+
 static const MusicAppSizeConfig *prv_config(void) {
   return s_music_size_configs[PreferredContentSizeDefault];
 }
@@ -204,35 +208,36 @@ static int prv_text_layer_width(void) {
 
 static GRect prv_artist_rect(void) {
   const MusicAppSizeConfig *config = prv_config();
-  return GRect(config->horizontal_margin, config->artist_field.origin_y, prv_text_layer_width(),
-               config->artist_field.size_h);
+  return GRect(prv_content_origin_x() + config->horizontal_margin, config->artist_field.origin_y,
+               prv_text_layer_width(), config->artist_field.size_h);
 }
 
 static GRect prv_title_rect(void) {
   const MusicAppSizeConfig *config = prv_config();
-  return GRect(config->horizontal_margin, config->title_field.origin_y, prv_text_layer_width(),
-               config->title_field.size_h);
+  return GRect(prv_content_origin_x() + config->horizontal_margin, config->title_field.origin_y,
+               prv_text_layer_width(), config->title_field.size_h);
 }
 
 static GRect prv_time_rect(void) {
   const MusicAppSizeConfig *config = prv_config();
-  return GRect(config->horizontal_margin, config->time_field.origin_y, prv_content_width(),
-               config->time_field.size_h);
+  return GRect(prv_content_origin_x() + config->horizontal_margin, config->time_field.origin_y,
+               prv_content_width(), config->time_field.size_h);
 }
 
 static GRect prv_cassette_rect(void) {
   const MusicAppSizeConfig *config = prv_config();
   const int16_t cassette_x =
       config->horizontal_margin +
-      PBL_IF_RECT_ELSE(0, prv_content_width() - config->cassette_rect.size.w);
+      PBL_IF_RECT_ELSE(0,
+                       prv_bar_on_right() ? prv_content_width() - config->cassette_rect.size.w : 0);
   return GRect(cassette_x, config->cassette_rect.origin.y, config->cassette_rect.size.w,
                config->cassette_rect.size.h);
 }
 
 static GRect prv_track_rect(void) {
   const MusicAppSizeConfig *config = prv_config();
-  return GRect(config->horizontal_margin, config->track_field.origin_y, prv_content_width(),
-               config->track_field.size_h);
+  return GRect(prv_content_origin_x() + config->horizontal_margin, config->track_field.origin_y,
+               prv_content_width(), config->track_field.size_h);
 }
 
 static const ButtonId BUTTON_FORWARD = BUTTON_ID_DOWN;
@@ -349,6 +354,16 @@ typedef struct {
   bool temporarily_show_progress;
   AppTimer *temporarily_show_progress_timer;
 } MusicAppData;
+
+// Follow the attached action bar's side so a preference change can't split content from the bar.
+static bool prv_bar_on_right(void) {
+  MusicAppData *data = app_state_get_user_data();
+  return data ? action_bar_layer_side_is_right(&data->action_bar) : action_bar_layer_is_on_right();
+}
+
+static int16_t prv_content_origin_x(void) {
+  return prv_bar_on_right() ? 0 : ACTION_BAR_WIDTH;
+}
 
 //! True when the screen uses the media layout (backdrop + centred stack) rather than the stock
 //! layout. Always on for the unified round layout; on rect only while art is showing.
@@ -1023,7 +1038,8 @@ static void prv_update_track_progress(MusicAppData *data) {
   } else {
     unsigned int percent = 0;
     if (data->track_length > 0) {
-      percent = MIN((unsigned int)(((uint64_t)data->track_pos * 100) / data->track_length), 100);
+      percent =
+          PBL_MIN((unsigned int)(((uint64_t)data->track_pos * 100) / data->track_length), 100);
     }
     progress_layer_set_progress(&data->track_pos_bar, percent);
     prv_copy_time_period(data->position_buffer, sizeof(data->position_buffer), data->track_pos);
@@ -1087,7 +1103,7 @@ static GRect prv_album_art_rect(void) {
   // Rect: a square band from the top down to just above the times row. Round: the cover fills the
   // whole display (it is already fetched at the full width) and the circle masks it.
   const int16_t art_h = PBL_IF_RECT_ELSE(prv_config()->time_field.origin_y - 2, PBL_DISPLAY_HEIGHT);
-  return GRect(0, 0, prv_art_width(), art_h);
+  return GRect(PBL_IF_RECT_ELSE(prv_content_origin_x(), 0), 0, prv_art_width(), art_h);
 }
 
 // In album-art mode the track title moves down beside the tape (to the tape's right on rect
@@ -1099,8 +1115,9 @@ static GRect prv_art_title_rect(void) {
   const MusicAppSizeConfig *config = prv_config();
   const GRect tape = prv_cassette_rect();
   // Clear the tape frame plus a gap: the widest state icon (volume) fills the whole frame.
-  const int16_t x = tape.origin.x + tape.size.w + 2;
-  const int16_t right = PBL_DISPLAY_WIDTH - ACTION_BAR_WIDTH - 7;
+  const int16_t content_x = prv_content_origin_x();
+  const int16_t x = content_x + tape.origin.x + tape.size.w + 2;
+  const int16_t right = content_x + PBL_DISPLAY_WIDTH - ACTION_BAR_WIDTH - 7;
   // Single line, vertically centred in the band between the progress bar and the bottom of screen,
   // nudged up slightly since the glyph sits a touch low within the line box.
   const int16_t bar_bottom = config->track_field.origin_y + config->track_field.size_h;
@@ -1113,7 +1130,7 @@ static GRect prv_art_title_rect(void) {
   const int16_t radius = PBL_DISPLAY_WIDTH / 2;
   const int32_t dy = (y + h - 2) - radius;
   const int16_t half_chord = integer_sqrt((int64_t)radius * radius - (int64_t)dy * dy);
-  const int16_t x = MAX(radius - half_chord + 4, ART_ROUND_TEXT_MARGIN);
+  const int16_t x = PBL_MAX(radius - half_chord + 4, ART_ROUND_TEXT_MARGIN);
   const int16_t right = PBL_DISPLAY_WIDTH - x;
 #endif
   return GRect(x, y, right - x, h);
@@ -1125,7 +1142,7 @@ static GRect prv_art_artist_rect(void) {
 #if PBL_RECT
   const int16_t content_w = PBL_DISPLAY_WIDTH - ACTION_BAR_WIDTH;
   const int16_t art_bottom = prv_config()->time_field.origin_y - 2;
-  return GRect(0, art_bottom - 26, content_w, 26);
+  return GRect(prv_content_origin_x(), art_bottom - 26, content_w, 26);
 #else
   return GRect(ART_ROUND_TEXT_MARGIN, ART_ROUND_ARTIST_Y,
                PBL_DISPLAY_WIDTH - 2 * ART_ROUND_TEXT_MARGIN, 30);
@@ -1196,7 +1213,7 @@ static void prv_title_update_proc(Layer *layer, GContext *ctx) {
   // The -4 backs out the glyph box's dead space above the caps so the INK centres in the region
   // (which is itself centred on the display), lining a one-line title up with the action bar's
   // middle icon.
-  const int16_t off = MAX((box.size.h - used.h) / 2 - 4, 0);
+  const int16_t off = PBL_MAX((box.size.h - used.h) / 2 - 4, 0);
   box.origin.y += off;
   box.size.h -= off;
   if (data->has_album_art) {
@@ -1233,17 +1250,26 @@ static void prv_fill_bezel_arc(GContext *ctx, const GRect *bounds, int32_t from_
   if (to_deg <= from_deg) {
     return;
   }
+  if (!prv_bar_on_right()) {
+    const int32_t mirrored_from = 360 - to_deg;
+    to_deg = 360 - from_deg;
+    from_deg = mirrored_from;
+    if (from_deg < 0) {
+      from_deg += 360;
+      to_deg += 360;
+    }
+  }
   // The radial primitive stops half a pixel inside its bounds; overlap the display's clip edge.
   const GRect ring_bounds = grect_inset(*bounds, GEdgeInsets(-1));
   const uint16_t thickness = ART_ROUND_RING_THICKNESS + 1;
   if (to_deg <= 360) {
     graphics_fill_radial(ctx, ring_bounds, GOvalScaleModeFitCircle, thickness,
-                         DEG_TO_TRIGANGLE(from_deg), DEG_TO_TRIGANGLE(to_deg));
+                         PBL_DEG_TO_TRIGANGLE(from_deg), PBL_DEG_TO_TRIGANGLE(to_deg));
   } else {
     graphics_fill_radial(ctx, ring_bounds, GOvalScaleModeFitCircle, thickness,
-                         DEG_TO_TRIGANGLE(from_deg), TRIG_MAX_ANGLE);
+                         PBL_DEG_TO_TRIGANGLE(from_deg), TRIG_MAX_ANGLE);
     graphics_fill_radial(ctx, ring_bounds, GOvalScaleModeFitCircle, thickness, 0,
-                         DEG_TO_TRIGANGLE(to_deg - 360));
+                         PBL_DEG_TO_TRIGANGLE(to_deg - 360));
   }
 }
 
@@ -1261,7 +1287,7 @@ static void prv_draw_round_progress(GContext *ctx, const GRect *bounds) {
     const int32_t sweep = ART_ROUND_ARC_END_DEG - ART_ROUND_ARC_START_DEG;
     const int32_t end =
         ART_ROUND_ARC_START_DEG +
-        MIN((int32_t)(((int64_t)sweep * data->track_pos) / data->track_length), sweep);
+        PBL_MIN((int32_t)(((int64_t)sweep * data->track_pos) / data->track_length), sweep);
     graphics_context_set_fill_color(ctx, GColorRed);
     prv_fill_bezel_arc(ctx, bounds, ART_ROUND_ARC_START_DEG, end);
   }
@@ -1576,8 +1602,8 @@ static void prv_init_ui(Window *window) {
 
   const GSize WINDOW_SIZE = window->layer.bounds.size;
 
-  const GTextAlignment ARTIST_TITLE_TEXT_ALIGNMENT =
-      PBL_IF_RECT_ELSE(GTextAlignmentLeft, GTextAlignmentRight);
+  const GTextAlignment ARTIST_TITLE_TEXT_ALIGNMENT = PBL_IF_RECT_ELSE(
+      GTextAlignmentLeft, prv_bar_on_right() ? GTextAlignmentRight : GTextAlignmentLeft);
 
   const MusicAppSizeConfig *config = prv_config();
 
@@ -1623,15 +1649,17 @@ static void prv_init_ui(Window *window) {
   layer_set_update_proc(&data->title_text_layer.layer, prv_title_update_proc);
 
   const int16_t horizontal_margin = config->horizontal_margin;
-  layer_init(&data->cassette_container, &GRect(0, WINDOW_SIZE.h - horizontal_margin - 24,
-                                               WINDOW_SIZE.w - ACTION_BAR_WIDTH, 24));
+  layer_init(&data->cassette_container,
+             &GRect(prv_content_origin_x(), WINDOW_SIZE.h - horizontal_margin - 24,
+                    WINDOW_SIZE.w - ACTION_BAR_WIDTH, 24));
   layer_add_child(&data->window.layer, &data->cassette_container);
   layer_set_clips(&data->cassette_container, false);
 
   bitmap_layer_init(&data->cassette_layer, &cassette_rect);
   bitmap_layer_set_bitmap(&data->cassette_layer, &data->image_cassette);
   data->cassette_current_icon = &data->image_cassette;
-  const GAlign CASSETTE_LAYER_ALIGNMENT = PBL_IF_RECT_ELSE(GAlignTopLeft, GAlignTopRight);
+  const GAlign CASSETTE_LAYER_ALIGNMENT =
+      PBL_IF_RECT_ELSE(GAlignTopLeft, prv_bar_on_right() ? GAlignTopRight : GAlignTopLeft);
   bitmap_layer_set_alignment(&data->cassette_layer, CASSETTE_LAYER_ALIGNMENT);
   bitmap_layer_set_compositing_mode(&data->cassette_layer, GCompOpSet);
   layer_add_child(&data->cassette_container, &data->cassette_layer.layer);
@@ -1678,6 +1706,7 @@ static void prv_init_ui(Window *window) {
   const int16_t STATUS_BAR_LAYER_WIDTH =
       PBL_IF_RECT_ELSE(WINDOW_SIZE.w - ACTION_BAR_WIDTH, WINDOW_SIZE.w);
   status_layer_frame.size.w = STATUS_BAR_LAYER_WIDTH;
+  status_layer_frame.origin.x = PBL_IF_RECT_ELSE(prv_content_origin_x(), 0);
   layer_set_frame(&status_layer->layer, &status_layer_frame);
   status_bar_layer_set_colors(&data->status_layer, GColorClear, GColorBlack);
   layer_add_child(&data->window.layer, &status_layer->layer);
@@ -1763,6 +1792,9 @@ static void prv_handle_init(void) {
   MusicAppData *data = app_malloc_check(sizeof(MusicAppData));
   *data = (MusicAppData){};
   app_state_set_user_data(data);
+#if MUSIC_ALBUM_ART_SUPPORTED
+  music_album_art_retain();
+#endif
 
   data->event_info = (EventServiceInfo){
     .type = PEBBLE_MEDIA_EVENT,
@@ -1798,9 +1830,6 @@ static void prv_handle_init(void) {
   event_service_client_subscribe(&data->event_info);
   prv_push_window(data);
 
-  // Overall reduce the latency at the expense of some power...
-  music_request_reduced_latency(true);
-
   // Give us a super responsive initial period:
   music_request_low_latency_for_period(5000);
 
@@ -1813,7 +1842,6 @@ static void prv_handle_init(void) {
 static void prv_handle_deinit(void) {
   tick_timer_service_unsubscribe();
   accel_tap_service_unsubscribe();
-  music_request_reduced_latency(false);
 
   MusicAppData *data = app_state_get_user_data();
   event_service_client_unsubscribe(&data->pref_change_event_info);
@@ -1827,6 +1855,9 @@ static void prv_handle_deinit(void) {
   if (data->temporarily_show_progress_timer) {
     app_timer_cancel(data->temporarily_show_progress_timer);
   }
+#if MUSIC_ALBUM_ART_SUPPORTED
+  music_album_art_release();
+#endif
   // Detach the action bar so its touch-nav snapshot does not keep routing taps after the app exits.
   action_bar_layer_remove_from_window(&data->action_bar);
   pbl_i18n_free_all(data);

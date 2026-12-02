@@ -23,8 +23,6 @@
 #include <string.h>
 
 #if NRF52_SERIES
-#include "pbl/soc/nrf/sleep.h"
-
 #include <pbl/drivers/clk/nrf52.h>
 #endif
 
@@ -51,19 +49,6 @@ struct ble_npl_eventq {
 
 struct ble_npl_callout {
   struct pbl_delayed_work work;
-
-  //! whether we have made changes to this timer from ISR state and need
-  //! someone to go sync them back up on the main thread for us
-  bool update_pending;
-
-  //! if we are pending_update, there might have been some ticks between
-  //! when we asked to do work, and when it happens; set an actual target
-  //! time in ticks for the timer, rather than deferring the number of ticks
-  //! to start counting when we actually schedule
-  uint64_t update_target_time_ticks;
-
-  //! event to be pushed for update from ISR
-  struct ble_npl_event update_ev;
 
   struct ble_npl_eventq *evq;
   struct ble_npl_event ev;
@@ -216,11 +201,11 @@ static inline ble_npl_error_t ble_npl_time_ticks_to_ms(ble_npl_time_t ticks, uin
 }
 
 static inline ble_npl_time_t ble_npl_time_ms_to_ticks32(uint32_t ms) {
-  return ms;
+  return pbl_ms_to_ticks(ms);
 }
 
 static inline uint32_t ble_npl_time_ticks_to_ms32(ble_npl_time_t ticks) {
-  return ticks;
+  return pbl_ticks_to_ms(ticks);
 }
 
 static inline void ble_npl_time_delay(ble_npl_time_t ticks) {
@@ -248,19 +233,11 @@ static inline bool ble_npl_hw_is_in_critical(void) {
 static const struct pbl_clk ble_npl_hfclk = PBL_CLK(NRF52_CLOCK, NRF52_CLK_HFCLK);
 
 static inline void nrf52_clock_hfxo_request(void) {
-  /* Any time NimBLE wants to turn on the HFXO, we are also going to have
-   * pretty stringent wake latency requirements, so we must not do expensive
-   * and slow things like waking the NOR flash up from DPD on interrupts.
-   * So, we disable full sleep at the same time as actually enabling the
-   * HFXO.
-   */
-  soc_nrf_sleep_full_block();
   (void)pbl_clk_enable(&ble_npl_hfclk);
 }
 
 static inline void nrf52_clock_hfxo_release(void) {
   (void)pbl_clk_disable(&ble_npl_hfclk);
-  soc_nrf_sleep_full_release();
 }
 
 #endif

@@ -121,7 +121,7 @@ static bool prv_registry_contains_node(TouchNavState *state, const TouchNavWidge
   const TouchNavWidgetNode *const heads[] = {
     state->menu_head, state->swap_head, state->scroll_head
   };
-  for (unsigned i = 0; i < ARRAY_LENGTH(heads); i++) {
+  for (unsigned i = 0; i < PBL_ARRAY_SIZE(heads); i++) {
     for (const TouchNavWidgetNode *n = heads[i]; n; n = n->next) {
       if (n == node) {
         return true;
@@ -135,7 +135,7 @@ static bool prv_registry_contains_layer(TouchNavState *state, const struct Layer
   const TouchNavWidgetNode *const heads[] = {
     state->menu_head, state->scroll_head, state->swap_head
   };
-  for (unsigned i = 0; i < ARRAY_LENGTH(heads); i++) {
+  for (unsigned i = 0; i < PBL_ARRAY_SIZE(heads); i++) {
     for (const TouchNavWidgetNode *n = heads[i]; n; n = n->next) {
       if (n->layer == layer) {
         return true;
@@ -195,7 +195,7 @@ ButtonId touch_nav_action_bar_zone_button(const TouchNavActionBar *bar, GPoint p
   // Split the bar vertically into three equal zones with half-open bounds: top = UP, middle =
   // SELECT, bottom = DOWN. zone i maps to icon bit i and to button (BUTTON_ID_UP + i).
   int zone = (point.y - bar->frame.origin.y) * 3 / bar->frame.size.h;
-  zone = CLIP(zone, 0, 2);
+  zone = PBL_CLAMP(zone, 0, 2);
   if (!(bar->icon_mask & (1 << zone))) {
     // The zone has no icon.
     return fallback;
@@ -221,7 +221,7 @@ static TouchNavWidgetNode *prv_resolve_widget_target(TouchNavState *state) {
   }
   TouchNavWidgetNode *const heads[] = {state->menu_head, state->scroll_head, state->swap_head};
   for (struct Layer *layer = state->manager->active_layer; layer; layer = layer->parent) {
-    for (unsigned i = 0; i < ARRAY_LENGTH(heads); i++) {
+    for (unsigned i = 0; i < PBL_ARRAY_SIZE(heads); i++) {
       for (TouchNavWidgetNode *n = heads[i]; n; n = n->next) {
         if (n->layer == layer) {
           return n->ops ? n : nullptr;

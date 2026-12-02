@@ -67,8 +67,19 @@ class Menuconfig(PblCommand):
             srctree=self.topdir,
             BOARD=spec.name,
             BOARD_REVISION=spec.revision or boards.NO_REVISION,
+            BOARD_CORE=spec.core or boards.NO_REVISION,
+            BOARD_VARIANT=spec.variant or boards.NO_REVISION,
             KCONFIG_CONFIG=dotconfig,
             DT_BUILD_DIR=build.join("devicetree"),
+            PYTHONPATH=os.pathsep.join(
+                filter(
+                    None,
+                    [
+                        os.path.join(self.topdir, "tools", "devicetree"),
+                        os.environ.get("PYTHONPATH"),
+                    ],
+                )
+            ),
         )
         if self.dry_run:
             self.inf("[dry-run] menuconfig", dotconfig, color="yellow")

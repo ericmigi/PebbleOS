@@ -2,10 +2,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/timeline/calendar_layout.h>
-#include <pbl/services/timeline/calendar_layout_resources.h>
-#include <pbl/services/timeline/timeline_layout.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
@@ -17,6 +13,10 @@
 #include <applib/graphics/text.h>
 #include <applib/preferred_content_size.h>
 #include <applib/ui/ui.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/timeline/calendar_layout.h>
+#include <pebble/services/timeline/calendar_layout_resources.h>
+#include <pebble/services/timeline/timeline_layout.h>
 #include <process_state/app_state/app_state.h>
 
 //////////////////////////////////////////
@@ -172,7 +172,7 @@ static void prv_set_glance_time_line_round(const TimelineLayout *layout, char *b
     const int max_delimiter_i18n_size = 16;
     const size_t delimiter_size = strnlen(delimiter, max_delimiter_i18n_size);
     strncpy(buffer + pos, delimiter, buffer_size - pos);
-    (buffer + pos)[MIN(delimiter_size, buffer_size - pos - 1)] = '\0';
+    (buffer + pos)[PBL_MIN(delimiter_size, buffer_size - pos - 1)] = '\0';
     pos += delimiter_size;
   }
   prv_format_glance_end_time(layout, buffer + pos, buffer_size - pos);
@@ -262,7 +262,7 @@ static GTextNode *prv_construct_glance_title(const LayoutLayer *layout,
   LayoutNodeTextAttributeConfig title_config =
       *(const LayoutNodeTextAttributeConfig *)config->context;
   const bool has_details =
-      !IS_EMPTY_STRING(attribute_get_string(layout->attributes, AttributeIdLocationName, "")) ||
+      !PBL_IS_EMPTY_STRING(attribute_get_string(layout->attributes, AttributeIdLocationName, "")) ||
       prv_should_draw_recurring((const TimelineLayout *)layout);
   title_config.text.fixed_lines =
       has_details ? CARD_GLANCE_TITLE_LINES_WITH_DETAILS : CARD_GLANCE_TITLE_LINES;
@@ -370,7 +370,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   static const IconLabelContext s_glance_end_icon_label_context = {
     .image = (GDrawCommandImage *)&g_calendar_end_icon,
     .callback = prv_format_glance_end_time,
-    .buffer_size = MAX(TIME_STRING_TIME_LENGTH, TIME_STRING_DATE_LENGTH),
+    .buffer_size = PBL_MAX(TIME_STRING_TIME_LENGTH, TIME_STRING_DATE_LENGTH),
     .one_line = true,
   };
   [[maybe_unused]] static const LayoutNodeConstructorConfig s_glance_end_time_with_icon_config = {
@@ -488,7 +488,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
                                       /* medium */ LayoutVerticalAlignment_Center,
                                       /* large */ LayoutVerticalAlignment_Left,
                                       /* extralarge */ LayoutVerticalAlignment_Left),
-    .container.num_nodes = ARRAY_LENGTH(s_metadata_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(s_metadata_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&s_metadata_config_nodes,
   };
   static const LayoutNodeConfig *const s_horizontal_config_nodes[] = {
@@ -497,7 +497,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   };
   static const LayoutNodeHorizontalConfig s_horizontal_config = {
     .container.extent.node.type = LayoutNodeType_Horizontal,
-    .container.num_nodes = ARRAY_LENGTH(s_horizontal_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(s_horizontal_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&s_horizontal_config_nodes,
   };
 #endif
@@ -531,7 +531,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   };
   static const LayoutNodeVerticalConfig s_vertical_config = {
     .container.extent.node.type = LayoutNodeType_Vertical,
-    .container.num_nodes = ARRAY_LENGTH(s_vertical_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(s_vertical_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&s_vertical_config_nodes,
     .container.extent.offset.y = CARD_MARGIN_TOP,
     .container.extent.margin.h = CARD_MARGIN_TOP + CARD_MARGIN_BOTTOM,

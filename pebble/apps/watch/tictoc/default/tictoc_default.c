@@ -3,7 +3,6 @@
 
 #include <time.h>
 
-#include <pbl/services/clock.h>
 #include <pbl/util/trig.h>
 
 #include <applib/app.h>
@@ -12,6 +11,7 @@
 #include <applib/tick_timer_service.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/ui.h>
+#include <pebble/services/clock.h>
 #include <process_state/app_state/app_state.h>
 
 #if PBL_ROUND
@@ -70,7 +70,7 @@ static void prv_canvas_layer_update_proc(Layer *layer, GContext *ctx) {
   layer_get_unobstructed_bounds(layer, &unobstructed_bounds);
 
   GPoint center = grect_center_point(&unobstructed_bounds);
-  int clock_radius = MIN(unobstructed_bounds.size.h, unobstructed_bounds.size.w) / 2;
+  int clock_radius = PBL_MIN(unobstructed_bounds.size.h, unobstructed_bounds.size.w) / 2;
 
   Time mode_time = data->last_time;
 

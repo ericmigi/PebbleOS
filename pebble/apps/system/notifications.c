@@ -11,12 +11,6 @@
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/fatal.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/blob_db/pin_db.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/notifications/alerts_preferences_private.h>
-#include <pbl/services/notifications/notification_storage.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/notification_layout.h>
 #include <pbl/util/list.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
@@ -35,6 +29,12 @@
 #include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/ui.h>
 #include <kernel/ui/system_icons.h>
+#include <pebble/services/blob_db/pin_db.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/notifications/alerts_preferences_private.h>
+#include <pebble/services/notifications/notification_storage.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/notification_layout.h>
 #include <popups/notifications/notification_window.h>
 #include <process_state/app_state/app_state.h>
 #include <resource/resource_ids.auto.h>
@@ -123,7 +123,7 @@ static void prv_load_notification_storage(NotificationsData *data) {
     {.id = AttributeIdTitle, .cstring = title},
   };
   AttributeList attr_list = {
-    .num_attributes = ARRAY_LENGTH(attributes),
+    .num_attributes = PBL_ARRAY_SIZE(attributes),
     .attributes = attributes,
   };
   notification_storage_iterate_strings_after(data->history.grouping_cutoff, &attr_list,
@@ -174,7 +174,7 @@ static PBL_NOINLINE LoadedNotificationNode *prv_loaded_notification_list_load_it
   // Read the associated pin's app id
   TimelineItem pin;
   if (timeline_resources_is_system(timeline_res_id) ||
-      pin_db_read_item_header(&pin, &notification.header.parent_id) != S_SUCCESS) {
+      pin_db_read_item_header(&pin, &notification.header.parent_id) != 0) {
     pin.header.parent_id = (Uuid)UUID_INVALID;
   }
 
@@ -264,7 +264,7 @@ static int16_t prv_group_window_get_cell_height(MenuLayer *menu_layer, MenuIndex
   const GFont subtitle_font = system_theme_get_font(TextStyleFont_MenuCellSubtitle);
   const GFont caption_font = system_theme_get_font(TextStyleFont_Caption);
   const int16_t saved_height =
-      MAX(0, fonts_get_font_height(subtitle_font) - fonts_get_font_height(caption_font));
+      PBL_MAX(0, fonts_get_font_height(subtitle_font) - fonts_get_font_height(caption_font));
   return menu_cell_basic_cell_height() - saved_height;
 }
 
@@ -284,10 +284,10 @@ static void prv_group_window_draw_row(GContext *ctx, const Layer *cell_layer, Me
 
   TimelineItem *notification = &loaded_node->notification;
   const char *message = attribute_get_string(&notification->attr_list, AttributeIdBody, "");
-  if (IS_EMPTY_STRING(message)) {
+  if (PBL_IS_EMPTY_STRING(message)) {
     message = attribute_get_string(&notification->attr_list, AttributeIdSubtitle, "");
   }
-  if (IS_EMPTY_STRING(message)) {
+  if (PBL_IS_EMPTY_STRING(message)) {
     message = attribute_get_string(&notification->attr_list, AttributeIdTitle, "[Empty]");
   }
 
@@ -528,7 +528,7 @@ static void prv_draw_notification_cell_rect(GContext *ctx, const Layer *cell_lay
   // Temporarily inset the cell layer's bounds from the left so the text doesn't draw over any
   // icon on the left
   Layer *mutable_cell_layer = (Layer *)cell_layer;
-  const int text_left_margin = icon_left_margin + MAX(icon_size.w, ATTRIBUTE_ICON_TINY_SIZE_PX);
+  const int text_left_margin = icon_left_margin + PBL_MAX(icon_size.w, ATTRIBUTE_ICON_TINY_SIZE_PX);
   mutable_cell_layer->bounds =
       grect_inset(cell_layer_bounds, GEdgeInsets(0, 5, 0, text_left_margin));
 
@@ -784,15 +784,15 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
   const char *body = attribute_get_string(&notification->attr_list, AttributeIdBody, "");
 
   // We show the app name if we don't have a custom icon, otherwise we use the title
-  if (!IS_EMPTY_STRING(app_name) && loaded_node->icon_is_default) {
+  if (!PBL_IS_EMPTY_STRING(app_name) && loaded_node->icon_is_default) {
     title = app_name;
   }
 
-  if (!IS_EMPTY_STRING(title) && !IS_EMPTY_STRING(subtitle)) {
+  if (!PBL_IS_EMPTY_STRING(title) && !PBL_IS_EMPTY_STRING(subtitle)) {
     // we got a title & subtitle, we're done
-  } else if (IS_EMPTY_STRING(title) && IS_EMPTY_STRING(subtitle)) {
+  } else if (PBL_IS_EMPTY_STRING(title) && PBL_IS_EMPTY_STRING(subtitle)) {
     // we got neither, use the body
-    if (IS_EMPTY_STRING(body)) {
+    if (PBL_IS_EMPTY_STRING(body)) {
       // we're screwed... empty message
       title = "[Empty]";
     } else {
@@ -800,11 +800,11 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
       title = body;
       subtitle = strchr(body, '\n'); // NULL handled gracefully downstream
     }
-  } else if (IS_EMPTY_STRING(title)) {
+  } else if (PBL_IS_EMPTY_STRING(title)) {
     // no title, but yes subtitle.
     title = subtitle;
     subtitle = body;
-  } else if (IS_EMPTY_STRING(subtitle)) {
+  } else if (PBL_IS_EMPTY_STRING(subtitle)) {
     // no subtitle, but yes title
     subtitle = body;
   } else {
@@ -813,7 +813,7 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
 
   if (notifications_history_row_is_collapsed_group(row)) {
     title = prv_get_group_title(notifications_data, row);
-    subtitle = !IS_EMPTY_STRING(body) ? body : subtitle;
+    subtitle = !PBL_IS_EMPTY_STRING(body) ? body : subtitle;
   }
 
   draw_cell(ctx, cell_layer, title, subtitle, loaded_node->icon);

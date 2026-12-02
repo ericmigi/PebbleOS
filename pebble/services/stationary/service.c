@@ -4,20 +4,20 @@
 #include <stdlib.h>
 
 #include <pbl/analytics/analytics.h>
-#include <pbl/drivers/battery.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/fatal.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/accel_manager.h>
-#include <pbl/services/runlevel.h>
-#include <pbl/services/stationary.h>
 #include <pbl/util/size.h>
 
 #include <applib/accel_service_private.h>
 #include <kernel/event_loop.h>
 #include <kernel/pebble_tasks.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <pebble/services/accel_manager.h>
+#include <pebble/services/battery/battery_charger.h>
+#include <pebble/services/runlevel.h>
+#include <pebble/services/stationary.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
 
@@ -328,7 +328,7 @@ static void prv_handle_action(StationaryAction action) {
     [StationaryStatePeeking] = prv_handle_peeking_action,
     [StationaryStateDisabled] = prv_handle_disabled_action
   };
-  PBL_ASSERTN(s_current_state < ARRAY_LENGTH(prv_action_jump_table));
+  PBL_ASSERTN(s_current_state < PBL_ARRAY_SIZE(prv_action_jump_table));
   prv_action_jump_table[s_current_state](action);
 }
 

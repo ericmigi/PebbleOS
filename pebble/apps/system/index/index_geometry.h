@@ -37,7 +37,7 @@
 #define BUBBLE_RADIUS 18
 #define PILL_RADIUS   12
 // While recording, the system's Listening banner covers the bottom: the pill rises clear of it.
-#define RAISE      MAX(0, BUBBLE_Y + BUBBLE_RADIUS - (HEIGHT - BANNER_HEIGHT) + 1)
+#define RAISE      PBL_MAX(0, BUBBLE_Y + BUBBLE_RADIUS - (HEIGHT - BANNER_HEIGHT) + 1)
 #define MIC_WIDTH  21
 #define MIC_HEIGHT 28
 

@@ -1,9 +1,9 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
+
 #include <pbl/kernel/heap.h>
-#include <pbl/services/blob_db/app_db.h>
-#include <pbl/services/vibe_pattern.h>
 
 #include <applib/app_comm.h>
 #include <applib/graphics/framebuffer.h>
@@ -12,6 +12,8 @@
 #include <clar.h>
 #include <fff.h>
 #include <kernel/util/segment.h>
+#include <pebble/services/blob_db/app_db.h>
+#include <pebble/services/vibe_pattern.h>
 #include <popups/crashed_ui.h>
 #include <process_management/app_install_manager.h>
 #include <process_management/app_manager.h>
@@ -131,9 +133,6 @@ size_t prv_get_stack_guard_size(const PebbleProcessMd *app_md) {
 void _REENT_INIT_PTR(void) {
 }
 
-void app_comm_set_sniff_interval(const SniffInterval interval) {
-}
-
 void app_idle_timeout_start(uint32_t timeout_ms) {
 }
 
@@ -183,12 +182,12 @@ bool app_cache_entry_exists(AppInstallId app_id) {
   return true;
 }
 
-status_t app_cache_remove_entry(AppInstallId app_id) {
-  return S_SUCCESS;
+int app_cache_remove_entry(AppInstallId app_id) {
+  return 0;
 }
 
-status_t app_db_get_app_entry_for_install_id(AppInstallId app_id, AppDBEntry *entry) {
-  return E_DOES_NOT_EXIST;
+int app_db_get_app_entry_for_install_id(AppInstallId app_id, AppDBEntry *entry) {
+  return -ENOENT;
 }
 
 const PebbleProcessMd *app_fetch_ui_get_app_info(void) {
@@ -261,7 +260,7 @@ void reboot_set_slot_of_last_launched_app(uint32_t app_slot) {
 void sys_exit(int status) {
 }
 
-status_t app_cache_app_launched(AppInstallId id) {
+int app_cache_app_launched(AppInstallId id) {
   return 0;
 }
 
@@ -352,7 +351,7 @@ void test_app_manager__initialize(void) {
   s_last_to_app_event = (PebbleEvent){};
   RESET_FAKE(watchface_launch_default);
 
-  stub_control_reg(0x1); // Just leave everything as unprivileged
+  stub_thread_unprivileged(true);
 }
 
 void test_app_manager__start_first(void) {
@@ -419,7 +418,7 @@ void test_app_manager__start_third_party_and_force_close_back_to_first(void) {
 
   // Make the app get stuck in a syscall. This will indicate that the app is running
   // privileged.
-  stub_control_reg(0x0);
+  stub_thread_unprivileged(false);
 
   // Try to close the app.
   app_manager_close_current_app(true /* gracefully */);
@@ -435,7 +434,7 @@ void test_app_manager__start_third_party_and_force_close_back_to_first(void) {
 
   // The trap has been set and eventually the syscall trap finds a good place to kill
   // the app.
-  stub_control_reg(0x1);
+  stub_thread_unprivileged(true);
   app_manager_close_current_app(false /* gracefully */);
 
   // The app should have exited to the root app.
@@ -448,7 +447,7 @@ void test_app_manager__requested_forced_close_launches_the_requested_app(void) {
   s_last_to_app_event = (PebbleEvent){};
 
   // The app is inside a syscall, so it can't be stopped straight away
-  stub_control_reg(0x0);
+  stub_thread_unprivileged(false);
   app_manager_launch_new_app(&(AppLaunchConfig){
     .md = &s_launch_app.common,
     .forcefully = true,
@@ -470,7 +469,7 @@ void test_app_manager__requested_forced_close_launches_the_requested_app(void) {
 void test_app_manager__second_launch_keeps_a_pending_request(void) {
   test_app_manager__start_third_party();
 
-  stub_control_reg(0x0);
+  stub_thread_unprivileged(false);
   app_manager_launch_new_app(&(AppLaunchConfig){
     .md = &s_launch_app.common,
     .forcefully = true,

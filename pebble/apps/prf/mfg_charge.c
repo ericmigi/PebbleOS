@@ -5,7 +5,7 @@
 
 #include <stdio.h>
 
-#include <pbl/drivers/battery.h>
+#include <pbl/drivers/charger.h>
 #include <pbl/logging/logging.h>
 
 #include <applib/app.h>
@@ -57,15 +57,15 @@ static void prv_handle_second_tick(struct pbl_tm *tick_time, TimeUnits units_cha
 
   ChargeTestState next_state = data->test_state;
 
-  BatteryConstants battery_const;
-  int ret = battery_get_constants(&battery_const);
+  struct pbl_charger_measurements battery_const;
+  int ret = pbl_charger_get_measurements(CHARGER, &battery_const);
   if (ret < 0) {
     PBL_LOG_ERR("Skipping bad constants reading");
     return;
   }
 
-  const int charge_mv = battery_const.v_mv;
-  const int32_t temp_mc = battery_const.t_mc;
+  const int charge_mv = battery_const.voltage_mv;
+  const int32_t temp_mc = battery_const.temp_mc;
   const BatteryChargeState charge_state = battery_get_charge_state();
 
   switch (data->test_state) {
@@ -110,16 +110,16 @@ static void prv_handle_second_tick(struct pbl_tm *tick_time, TimeUnits units_cha
 
   data->test_state = next_state;
 
-  sniprintf(data->status_string, sizeof(data->status_string), "CHARGE\n%s",
-            status_text[data->test_state]);
+  snprintf(data->status_string, sizeof(data->status_string), "CHARGE\n%s",
+           status_text[data->test_state]);
   text_layer_set_text(&data->status, data->status_string);
 
   int8_t temp_c = (int8_t)(temp_mc / 1000);
   uint8_t temp_c_frac = ((temp_mc > 0 ? temp_mc : -temp_mc) % 1000) / 10;
-  sniprintf(data->details_string, sizeof(data->details_string),
-            "%umV %" PRId8 ".%02" PRIu8 "C\r\nUSB: %s\r\nCharging: %s", charge_mv, temp_c,
-            temp_c_frac, charge_state.is_plugged ? "yes" : "no",
-            charge_state.is_charging ? "yes" : "no");
+  snprintf(data->details_string, sizeof(data->details_string),
+           "%umV %" PRId8 ".%02" PRIu8 "C\r\nUSB: %s\r\nCharging: %s", charge_mv, temp_c,
+           temp_c_frac, charge_state.is_plugged ? "yes" : "no",
+           charge_state.is_charging ? "yes" : "no");
   text_layer_set_text(&data->details, data->details_string);
 }
 

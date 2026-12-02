@@ -2,8 +2,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/logging/logging.h>
-#include <pbl/services/timeline/attribute_group.h>
-#include <pbl/services/timeline/attributes_actions.h>
+
+#include <pebble/services/timeline/attribute_group.h>
+#include <pebble/services/timeline/attributes_actions.h>
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
 
@@ -100,7 +101,7 @@ bool attributes_actions_deep_copy(AttributeList *src_attr_list, AttributeList *d
 
   if (src_attr_list && dest_attr_list) {
     rv = attribute_list_copy(dest_attr_list, src_attr_list, buffer,
-                             MIN(buffer + attr_list_size, buf_end));
+                             PBL_MIN(buffer + attr_list_size, buf_end));
     if (!rv) {
       PBL_LOG_ERR("Error deep-copying pin attribute list");
       return false;

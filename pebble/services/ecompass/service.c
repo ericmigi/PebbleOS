@@ -6,12 +6,12 @@
 #include <pbl/kernel/syscall.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/ecompass.h>
-#include <pbl/services/event_service.h>
 #include <pbl/util/trig.h>
 
 #include <applib/accel_service.h>
 #include <applib/compass_service.h>
+#include <pebble/services/ecompass.h>
+#include <pebble/services/event_service.h>
 #include <syscall/syscall.h>
 
 PBL_LOG_MODULE_DEFINE(service_ecompass, CONFIG_SERVICE_ECOMPASS_LOG_LEVEL);
@@ -105,7 +105,7 @@ static int32_t prv_correct_for_roll_and_pitch(AccelRawData *accel_data, MagData 
 
   // per freescale AN4249, roll is unstable close to vertical but pitch is ok
   int32_t corr = 0;
-  if (TRIGANGLE_TO_DEG(pitch) > 82) {
+  if (PBL_TRIGANGLE_TO_DEG(pitch) > 82) {
     pitch = TRIG_MAX_ANGLE / 4;
     roll = 0;
   } else if (accel_data->z < 0) {

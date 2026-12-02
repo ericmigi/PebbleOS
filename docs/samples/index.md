@@ -6,38 +6,14 @@ driver class. They live in `samples/`, and are meant to be read, run and
 copied from.
 
 ```{toctree}
-:maxdepth: 1
-:caption: Kernel
+:maxdepth: 2
 
-kernel/threads.md
-kernel/mutex.md
-kernel/semaphore.md
-kernel/msgq.md
-kernel/poll.md
-kernel/timer.md
-kernel/work.md
-kernel/delayed_work.md
-kernel/heap.md
-kernel/time.md
-```
-
-```{toctree}
-:maxdepth: 1
-:caption: Classic synchronization problems
-
-kernel/classic/dining_philosophers.md
-kernel/classic/bounded_buffer.md
-kernel/classic/readers_writers.md
-kernel/classic/sleeping_barber.md
-kernel/classic/priority_inversion.md
-kernel/classic/barrier.md
-```
-
-```{toctree}
-:maxdepth: 1
-:caption: Benchmarks
-
-benchmarks/kernel.md
+kernel/index.md
+subsys/index.md
+drivers/index.md
+third_party/index.md
+rust/index.md
+benchmarks/index.md
 ```
 
 `samples/hello_world` is the smallest one, described in
@@ -90,6 +66,12 @@ Single quotes keep YAML from reading the backslashes.
 | `timeout` | Seconds the sample gets to print them (default: 10) |
 | `boards` | The boards the sample is for, when it needs hardware not all have (default: every board) |
 | `skip` | The boards the sample is not for, when few lack what it needs |
+| `roles` | The roles the sample uses, as in `roles.yml`: it is skipped on boards that give one of them no device, counting its own `roles.yml` and `boards/<board>.roles.yml` |
+| `addons` | The add-ons plugged into the board, from `boards/addons`: their devices and roles count for it. A list for every board, or a mapping of board names to lists |
+| `integration` | The boards that cover the sample, e.g. one per SoC family or per driver it exercises, with the revision of boards that have revisions, as `obelix@pvt`: `pbl samples --integration`, which CI runs, builds and runs it on each of those, and stops at a sample that names none. Name one board per SoC the sample covers; only `hello_world`, the smoke test, names every board, as `*`. A pattern names every board, revision, core and variant that matches it, leaving out those the sample is not for or that lack its roles |
+| `build_only` | Whether `pbl samples --integration` only builds the sample, when running it takes long and its code is checked well enough elsewhere (default: false) |
+
+The entries of `boards`, `skip` and `integration` can be shell patterns, such as `nrf*` or `*`.
 
 ## Writing a sample
 
@@ -97,24 +79,22 @@ Single quotes keep YAML from reading the backslashes.
 samples/<area>/<name>/
   CMakeLists.txt
   sample.yml
-  prj.conf           what it enables, at least the console and logging
+  prj.conf           what it enables, at least the console and its stdout
   boards/<board>.conf
   src/main.c
 ```
 
 - **One subject.** A sample shows one API, in the way it is meant to be
   used, in about a hundred lines. What needs two belongs in two samples.
-- **It ends, and says so.** A sample logs what it does as it goes and
+- **It ends, and says so.** A sample prints what it does as it goes and
   finishes with `Sample done`, the last line of `expect`.
 - **The same output every time.** `expect` only names lines whose order the
   code guarantees, by priorities or by waiting on each other, never by how
   long something happens to take: the emulator's clock can run late and then
   catch up, so two sleeps that end close to each other may end together.
-- **Plain log formats.** The firmware hashes its logs on watches, which
-  takes `%s`, `%d` and the like without widths or padding, so samples keep
-  to those for their code to work there too.
 - **Code to copy.** Errors are checked and returned as in the rest of the
-  tree, and logged before `main()` returns one, so a failing run says why.
+  tree, and printed to `stderr` before `main()` returns one, so a failing
+  run says why.
   What threads share is guarded, even a counter: threads of equal priority
   are time-sliced. Nothing is specific to a board: what differs between
   boards goes in `boards/<board>.conf`.

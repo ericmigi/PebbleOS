@@ -2,10 +2,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/logging/logging.h>
-#include <pbl/services/battery/battery_curve.h>
 #include <pbl/util/math.h>
 #include <pbl/util/ratio.h>
 #include <pbl/util/size.h>
+
+#include <pebble/services/battery/battery_curve.h>
 
 typedef struct VoltagePoint {
   uint8_t percent;
@@ -48,8 +49,8 @@ static const VoltagePoint charge_curve[] = {
   {100, 4260}
 };
 
-static const uint8_t NUM_DISCHARGE_POINTS = ARRAY_LENGTH(discharge_curve);
-static const uint8_t NUM_CHARGE_POINTS = ARRAY_LENGTH(charge_curve);
+static const uint8_t NUM_DISCHARGE_POINTS = PBL_ARRAY_SIZE(discharge_curve);
+static const uint8_t NUM_CHARGE_POINTS = PBL_ARRAY_SIZE(charge_curve);
 
 static int s_battery_compensation_values[BATTERY_CURVE_COMPENSATE_COUNT];
 
@@ -63,7 +64,7 @@ void battery_curve_set_full_voltage(uint16_t voltage) {
   if (s_discharge_full_voltage_default == 0) {
     s_discharge_full_voltage_default = discharge_curve[NUM_DISCHARGE_POINTS - 1].voltage;
   }
-  voltage = MAX(voltage, discharge_curve[NUM_DISCHARGE_POINTS - 2].voltage + 1);
+  voltage = PBL_MAX(voltage, discharge_curve[NUM_DISCHARGE_POINTS - 2].voltage + 1);
   discharge_curve[NUM_DISCHARGE_POINTS - 1].voltage = voltage;
 }
 

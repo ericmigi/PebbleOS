@@ -38,13 +38,13 @@ static const struct pbl_clockevent_ops s_ce_ops = {
 
 PBL_DEVICE_STATE_DEFINE(s_cs);
 static const struct pbl_clocksource s_cs =
-    PBL_CLOCKSOURCE_INIT(s_cs, "cs", prv_cs_init, &s_cs_ops, 32);
+    PBL_CLOCKSOURCE_INIT(s_cs, "cs", prv_cs_init, nullptr, &s_cs_ops, 32);
 PBL_DEVICE_STATE_DEFINE(s_ce);
 static const struct pbl_clockevent s_ce =
-    PBL_CLOCKEVENT_INIT(s_ce, "ce", prv_ce_init, &s_ce_ops, 1, UINT32_MAX);
+    PBL_CLOCKEVENT_INIT(s_ce, "ce", prv_ce_init, nullptr, &s_ce_ops, 1, UINT32_MAX);
 
-const struct pbl_clocksource *const pbl_system_clocksource = &s_cs;
-const struct pbl_clockevent *const pbl_system_clockevent = &s_ce;
+const struct pbl_clocksource *const SYSTEM_CLOCKSOURCE = &s_cs;
+const struct pbl_clockevent *const SYSTEM_CLOCKEVENT = &s_ce;
 
 static int prv_cs_init(const struct pbl_device *dev) {
   pbl_clocksource_set_hz(&s_cs, PBL_TICK_HZ * CYCLES_PER_TICK);
@@ -66,10 +66,6 @@ const struct pbl_idle_state pbl_soc_idle_states[] = {
   {.name = "test", .min_ticks = 1, .exit_ticks = 0, .enter = prv_enter},
 };
 const size_t pbl_soc_num_idle_states = 1;
-
-int pbl_soc_idle_state_limit(void) {
-  return 0;
-}
 
 uint64_t sched_uptime_ticks(void) {
   return s_ticks;
@@ -106,14 +102,14 @@ void test_timekeeping__initialize(void) {
 
 void test_timekeeping__waking_up_with_a_timer_due_raises_the_event_at_once(void) {
   s_timer_due_on_wake = true;
-  timekeeping_idle(1U);
+  idle_enter(1U);
   cl_assert_equal_i(s_ticks, 1);
   cl_assert_equal_i(s_last_delta, 1);
 }
 
 void test_timekeeping__waking_up_with_no_timer_due_raises_the_next_tick(void) {
   s_timer_due_on_wake = false;
-  timekeeping_idle(1U);
+  idle_enter(1U);
   cl_assert_equal_i(s_ticks, 1);
   cl_assert_equal_i(s_last_delta, CYCLES_PER_TICK);
 }

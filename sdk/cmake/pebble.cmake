@@ -74,7 +74,6 @@ function(_pebble_platform p)
     return()
   endif()
   set(build ${CMAKE_BINARY_DIR})
-  set(sdk ${PEBBLE_${p}_SDK_DIR})
 
   add_library(pebble_${p} INTERFACE)
   target_compile_options(pebble_${p} INTERFACE
@@ -94,7 +93,7 @@ function(_pebble_platform p)
     $<$<BOOL:${PEBBLE_${p}_OWN_TIME_H}>:_TIME_H_;time_t=long>
   )
   target_include_directories(pebble_${p} INTERFACE
-    ${sdk}/include
+    ${PEBBLE_${p}_SDK_INCLUDE}
     ${build}/${p}
     ${build}/include
     ${PEBBLE_${p}_PACKAGE_INCLUDES}
@@ -108,7 +107,7 @@ function(_pebble_platform p)
   )
   # Packages call each other and the SDK in whatever order they like.
   target_link_libraries(pebble_${p} INTERFACE
-    -Wl,--start-group ${sdk}/lib/libpebble.a ${PEBBLE_${p}_PACKAGE_ARCHIVES} -Wl,--end-group
+    -Wl,--start-group ${PEBBLE_${p}_SDK_LIB}/libpebble.a ${PEBBLE_${p}_PACKAGE_ARCHIVES} -Wl,--end-group
   )
 
   set(outputs ${build}/${p}/src/resource_ids.auto.h ${build}/${p}/src/resource_ids.auto.c
@@ -116,7 +115,8 @@ function(_pebble_platform p)
   if(PEBBLE_PROJECT_TYPE STREQUAL "package")
     list(APPEND outputs ${build}/${p}/package_resources.json)
   else()
-    list(APPEND outputs ${build}/${p}/app_resources.pbpack)
+    list(APPEND outputs ${build}/${p}/app_resources.pbpack
+                        ${build}/${p}/resource_packs.json)
   endif()
   add_custom_command(
     OUTPUT ${outputs}
@@ -285,8 +285,8 @@ endfunction()
 function(_pebble_finalize)
   set(build ${CMAKE_BINARY_DIR})
   set(timestamp ${build}/pebble/timestamp)
-  # inject_metadata runs the binutils by name.
-  get_filename_component(toolchain_bin ${CMAKE_C_COMPILER} DIRECTORY)
+  # inject_metadata runs the binutils of the toolchain the compiler is from.
+  string(REGEX REPLACE "gcc$" "" cross_compile ${CMAKE_C_COMPILER})
 
   if(PEBBLE_PROJECT_TYPE STREQUAL "package")
     if(NOT TARGET package)
@@ -364,12 +364,12 @@ function(_pebble_finalize)
                 --elf $<TARGET_FILE:${kind}_${p}> --output ${bin}
                 --timestamp ${timestamp} ${has_js} ${has_worker} ${extra}
                 --objcopy ${CMAKE_OBJCOPY}
-                --toolchain-bin ${toolchain_bin}
+                --cross-compile ${cross_compile}
         DEPENDS ${kind}_${p} ${resources} ${_PEBBLE_TOOL}
         COMMENT "Generating ${p} ${kind} binary"
         VERBATIM
       )
-      list(APPEND bundle_depends ${bin} ${resources})
+      list(APPEND bundle_depends ${bin} ${resources} ${build}/${p}/resource_packs.json)
     endforeach()
     list(APPEND manifest "\"${p}\": {${entry}}")
   endforeach()

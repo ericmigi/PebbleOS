@@ -3,6 +3,7 @@
 
 #include "action_bar_layer.h"
 
+#include "action_bar_layer_private.h"
 #include "animation.h"
 #include "animation_timing.h"
 
@@ -15,7 +16,14 @@
 #include <applib/graphics/graphics.h>
 #include <applib/pbl_std/pbl_std.h>
 #include <applib/ui/window_private.h>
+#include <kernel/pebble_tasks.h>
+#include <process_management/pebble_process_md.h>
 #include <process_management/process_manager.h>
+
+#ifdef CONFIG_ORIENTATION_MANAGER
+#include <shell/prefs_syscalls.h>
+#include <syscall/syscall.h>
+#endif
 
 #ifdef CONFIG_TOUCH
 #include <syscall/syscall.h>
@@ -33,6 +41,86 @@ const uint32_t MILLISECONDS_PER_FRAME = 1000 / 30;
 static int prv_width(void) {
   const PlatformType platform = process_manager_current_platform();
   return _ACTION_BAR_WIDTH(platform);
+}
+
+#ifdef CONFIG_ORIENTATION_MANAGER
+// System and kernel UI always follow orientation; third-party bars only when opted in.
+static bool prv_follows_orientation(const ActionBarLayer *action_bar) {
+  const PebbleTask task = pebble_task_get_current();
+  if (task != PebbleTask_App && task != PebbleTask_Worker) {
+    return true;
+  }
+  if (sys_process_manager_get_current_process_sdk_type() == ProcessAppSDKType_System) {
+    return true;
+  }
+  return action_bar && action_bar->follows_orientation;
+}
+#endif
+
+static bool prv_preferred_side_is_right(const ActionBarLayer *action_bar) {
+#ifdef CONFIG_ORIENTATION_MANAGER
+  if (sys_display_orientation_is_left() && prv_follows_orientation(action_bar)) {
+    return false;
+  }
+#endif
+  return true;
+}
+
+static GRect prv_inset_bounds(GRect bounds, bool bar_on_right) {
+  const int16_t width = prv_width();
+  bounds.size.w -= width;
+  if (!bar_on_right) {
+    bounds.origin.x += width;
+  }
+  return bounds;
+}
+
+bool action_bar_layer_is_on_right(void) {
+  return prv_preferred_side_is_right(nullptr);
+}
+
+bool action_bar_layer_side_is_right(const ActionBarLayer *action_bar) {
+  return action_bar->window ? !action_bar->on_left : prv_preferred_side_is_right(action_bar);
+}
+
+int16_t action_bar_layer_get_content_origin_x(void) {
+  return action_bar_layer_is_on_right() ? 0 : prv_width();
+}
+
+GRect action_bar_layer_preferred_inset_bounds(GRect bounds) {
+  return prv_inset_bounds(bounds, action_bar_layer_is_on_right());
+}
+
+GRect action_bar_layer_centered_content_bounds(GRect bounds) {
+#if PBL_ROUND
+  const int16_t width = prv_width();
+  bounds.origin.x += width;
+  bounds.size.w -= 2 * width;
+  return bounds;
+#else
+  return action_bar_layer_preferred_inset_bounds(bounds);
+#endif
+}
+
+int16_t action_bar_layer_centered_origin_x(int16_t width) {
+  const int16_t x = (PBL_DISPLAY_WIDTH - width) / 2;
+  return action_bar_layer_is_on_right() ? x : (PBL_DISPLAY_WIDTH - x - width);
+}
+
+GEdgeInsets action_bar_layer_content_insets(int16_t other_margin) {
+  const int16_t bar_margin = prv_width() + other_margin;
+  if (action_bar_layer_is_on_right()) {
+    return GEdgeInsets(0, bar_margin, 0, other_margin);
+  }
+  return GEdgeInsets(0, other_margin, 0, bar_margin);
+}
+
+bool action_bar_layer_is_on_left(const ActionBarLayer *action_bar) {
+  return !action_bar_layer_side_is_right(action_bar);
+}
+
+GRect action_bar_layer_inset_bounds(const ActionBarLayer *action_bar, GRect bounds) {
+  return prv_inset_bounds(bounds, action_bar_layer_side_is_right(action_bar));
 }
 
 static int prv_vertical_icon_margin(void) {
@@ -143,13 +231,18 @@ static GPoint prv_offset_since_time(int64_t time_ms, int64_t duration_ms, GPoint
 
 static GPoint prv_get_button_press_offset(ActionBarLayer *action_bar, uint8_t button_index) {
   const int16_t animation_offset = prv_press_animation_offset();
-  const GPoint offset[5] = {
+  GPoint offset[5] = {
     GPointZero,
     GPoint(-animation_offset, 0),
     GPoint(0, -animation_offset),
     GPoint(animation_offset, 0),
     GPoint(0, animation_offset),
   };
+  // MoveLeft is "toward content" when the bar is on the right; flip when it is on the left.
+  if (!action_bar_layer_side_is_right(action_bar)) {
+    offset[ActionBarLayerIconPressAnimationMoveLeft].x = animation_offset;
+    offset[ActionBarLayerIconPressAnimationMoveRight].x = -animation_offset;
+  }
   return offset[action_bar->animation[button_index]];
 }
 
@@ -163,7 +256,8 @@ void prv_draw_background_round(ActionBarLayer *action_bar, GContext *ctx, GColor
   const uint32_t action_bar_circle_diameter = PBL_DISPLAY_HEIGHT * 19 / 9;
   GRect action_bar_circle_frame =
       (GRect){.size = GSize(action_bar_circle_diameter, action_bar_circle_diameter)};
-  grect_align(&action_bar_circle_frame, &action_bar->layer.bounds, GAlignLeft, false /* clips */);
+  const GAlign align = action_bar_layer_side_is_right(action_bar) ? GAlignLeft : GAlignRight;
+  grect_align(&action_bar_circle_frame, &action_bar->layer.bounds, align, false /* clips */);
   graphics_fill_oval(ctx, action_bar_circle_frame, GOvalScaleModeFitCircle);
 }
 
@@ -217,8 +311,8 @@ void action_bar_update_proc(Layer *layer, GContext *ctx) {
       const bool clip = true;
       grect_align(&icon_rect, &rect, GAlignCenter, clip);
 #if PBL_ROUND
-      // Offset needed because the new curvature of the action bar makes the icons look off-center
-      const int32_t icon_horizontal_offset = -2;
+      // Offset needed because the curvature of the action bar makes the icons look off-center
+      const int32_t icon_horizontal_offset = action_bar_layer_side_is_right(action_bar) ? -2 : 2;
       icon_rect.origin.x += icon_horizontal_offset;
 #endif
       icon_rect.origin.x += offset.x;
@@ -397,19 +491,37 @@ void action_bar_layer_set_icon_press_animation(ActionBarLayer *action_bar, Butto
   action_bar->animation[button_id - 1] = animation;
 }
 
-void action_bar_layer_add_to_window(ActionBarLayer *action_bar, struct Window *window) {
-  const GRect *window_bounds = &window->layer.bounds;
+static void prv_place_in_window(ActionBarLayer *action_bar) {
+  const GRect *window_bounds = &action_bar->window->layer.bounds;
   const int16_t width = prv_width();
   GRect rect = GRect(0, 0, width, window_bounds->size.h);
   layer_set_bounds(&action_bar->layer, &rect);
-  rect.origin.x = window_bounds->size.w - width;
+  action_bar->on_left = !prv_preferred_side_is_right(action_bar);
+  rect.origin.x = action_bar->on_left ? 0 : (window_bounds->size.w - width);
   layer_set_frame(&action_bar->layer, &rect);
+}
+
+void action_bar_layer_add_to_window(ActionBarLayer *action_bar, struct Window *window) {
+  action_bar->window = window;
+  prv_place_in_window(action_bar);
   layer_add_child(&window->layer, &action_bar->layer);
 
-  action_bar->window = window;
   action_bar_update_click_config_provider(action_bar);
   // Publish the bar geometry + icon mask so taps on it are zoned to UP/SELECT/DOWN.
   prv_publish_touch_nav_snapshot(action_bar);
+}
+
+void action_bar_layer_set_follows_orientation(ActionBarLayer *action_bar, bool follow) {
+  action_bar->follows_orientation = follow;
+  if (!action_bar->window) {
+    return;
+  }
+  const bool was_on_left = action_bar->on_left;
+  prv_place_in_window(action_bar);
+  if (action_bar->on_left != was_on_left) {
+    layer_mark_dirty(&action_bar->layer);
+    prv_publish_touch_nav_snapshot(action_bar);
+  }
 }
 
 void action_bar_layer_remove_from_window(ActionBarLayer *action_bar) {

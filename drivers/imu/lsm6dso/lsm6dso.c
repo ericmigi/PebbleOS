@@ -10,17 +10,18 @@
 #include <pbl/drivers/gpio.h>
 #include <pbl/drivers/i2c.h>
 #include <pbl/drivers/imu/lsm6dso/lsm6dso.h>
+#include <pbl/drivers/imu/units.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/imu/units.h>
 #include <pbl/util/bits.h>
+#include <pbl/util/byteorder.h>
 #include <pbl/util/math.h>
 #include <pbl/util/misc.h>
 #include <pbl/util/size.h>
 
-PBL_LOG_MODULE_DEFINE(driver_accel_lsm6dso, CONFIG_DRIVER_IMU_LOG_LEVEL);
+PBL_LOG_MODULE_DECLARE(driver_accel, CONFIG_DRIVER_IMU_LOG_LEVEL);
 
 // The single instance, for interrupt and timer contexts
 static const struct pbl_lsm6dso *s_dev;
@@ -198,7 +199,7 @@ static bool prv_lsm6dso_read_fifo(uint16_t samples) {
      .flags = PBL_I2C_MSG_READ | PBL_I2C_MSG_DMA_SAFE},
   };
 
-  return pbl_i2c_transfer(&s_dev->i2c, msgs, ARRAY_LENGTH(msgs)) == 0;
+  return pbl_i2c_transfer(&s_dev->i2c, msgs, PBL_ARRAY_SIZE(msgs)) == 0;
 }
 
 static uint8_t prv_fs_bits(void) {
@@ -217,7 +218,7 @@ static uint8_t prv_fs_bits(void) {
 }
 
 static int16_t prv_raw_to_s16(const uint8_t *raw) {
-  return (int16_t)((uint16_t)raw[0] | ((uint16_t)raw[1] << 8U));
+  return (int16_t)pbl_get_le16(raw);
 }
 
 static int16_t prv_axis_raw_mg(IMUCoordinateAxis axis, const uint8_t *raw) {
@@ -237,7 +238,7 @@ static int16_t prv_axis_raw_mg(IMUCoordinateAxis axis, const uint8_t *raw) {
   return val;
 }
 
-static void prv_raw_to_mg(const uint8_t *raw, AccelDriverSample *sample) {
+static void prv_raw_to_mg(const uint8_t *raw, struct pbl_accel_sample *sample) {
   sample->x = prv_axis_raw_mg(AXIS_X, raw);
   sample->y = prv_axis_raw_mg(AXIS_Y, raw);
   sample->z = prv_axis_raw_mg(AXIS_Z, raw);
@@ -304,7 +305,7 @@ static bool prv_lsm6dso_enable_fifo(uint16_t num_samples) {
   }
 
   // Watermark threshold WTM[8:0]: low 8 bits in FIFO_CTRL1, MSB in FIFO_CTRL2
-  wtm = MIN(num_samples, LSM6DSO_FIFO_WTM_MAX);
+  wtm = PBL_MIN(num_samples, LSM6DSO_FIFO_WTM_MAX);
 
   val = PBL_FIELD_GET(PBL_GENMASK(7, 0), wtm);
   ret = prv_lsm6dso_write(LSM6DSO_FIFO_CTRL1, &val, 1);
@@ -354,7 +355,7 @@ static void prv_lsm6dso_drain_fifo(void) {
     }
 
     samples = (PBL_FIELD_GET(LSM6DSO_FIFO_STATUS2_DIFF_HI_MASK, status[1]) << 8U) | status[0];
-    samples = MIN(samples, LSM6DSO_FIFO_SIZE);
+    samples = PBL_MIN(samples, LSM6DSO_FIFO_SIZE);
     if (samples == 0U) {
       return;
     }
@@ -390,7 +391,7 @@ static void prv_lsm6dso_dispatch_shake(uint8_t wake_up_src) {
     }
 
     v = prv_axis_raw_mg(a, raw);
-    if (!found || ABS(v) > ABS(val)) {
+    if (!found || PBL_ABS(v) > PBL_ABS(val)) {
       axis = a;
       val = v;
       found = true;
@@ -405,15 +406,15 @@ static void prv_lsm6dso_dispatch_shake(uint8_t wake_up_src) {
 }
 
 //! INT1 servicing pass kind, logged by the no-action diagnostic
-typedef enum {
-  Lsm6dsoInt1PassInitial = 0,
-  Lsm6dsoInt1PassRequeue = 1,
-  Lsm6dsoInt1PassRetry = 2,
-} Lsm6dsoInt1Pass;
+enum int1_pass {
+  INT1_PASS_INITIAL = 0,
+  INT1_PASS_REQUEUE = 1,
+  INT1_PASS_RETRY = 2,
+};
 
 //! Single INT1 servicing pass; returns true if any INT source was handled.
 //! fifo_progress is set when FIFO data was consumed (samples or overrun).
-static bool prv_lsm6dso_service_int1(Lsm6dsoInt1Pass pass, bool *fifo_progress) {
+static bool prv_lsm6dso_service_int1(enum int1_pass pass, bool *fifo_progress) {
   bool ret;
   uint8_t fifo_status[2] = {0U, 0U};
   uint8_t wake_up_src = 0U;
@@ -522,8 +523,7 @@ static void prv_lsm6dso_int1_work_handler(void) {
   bool fifo_progress = false;
   // Best-effort pass tagging: an ISR enqueue racing a pending requeue gets
   // labeled as a requeue; diagnostic only
-  Lsm6dsoInt1Pass pass =
-      s_dev->state->int1_requeued ? Lsm6dsoInt1PassRequeue : Lsm6dsoInt1PassInitial;
+  enum int1_pass pass = s_dev->state->int1_requeued ? INT1_PASS_REQUEUE : INT1_PASS_INITIAL;
   bool action_taken;
 
   s_dev->state->int1_requeued = false;
@@ -551,7 +551,7 @@ static void prv_lsm6dso_int1_work_handler(void) {
   // Retry the servicing pass once (a latched wake-up or a fresh FIFO
   // threshold is visible on re-read) and only recover if the pad is still
   // high with nothing serviced.
-  action_taken = prv_lsm6dso_service_int1(Lsm6dsoInt1PassRetry, &fifo_progress);
+  action_taken = prv_lsm6dso_service_int1(INT1_PASS_RETRY, &fifo_progress);
   if (fifo_progress) {
     s_dev->state->int1_requeued = true;
     prv_queue_work(prv_lsm6dso_int1_work_handler);
@@ -717,7 +717,7 @@ static uint32_t prv_ms_since_last_fifo_read(void) {
 }
 
 static uint32_t prv_stall_threshold_ms(void) {
-  return MAX(LSM6DSO_STALL_MARGIN * s_dev->state->int1_period_ms, LSM6DSO_STALL_MIN_MS);
+  return PBL_MAX(LSM6DSO_STALL_MARGIN * s_dev->state->int1_period_ms, LSM6DSO_STALL_MIN_MS);
 }
 
 //! Arm/disarm the INT1 stall watchdog to match the active INT1 sources.
@@ -731,7 +731,7 @@ static void prv_update_int1_watchdog(void) {
     s_dev->state->int1_period_ms =
         (s_dev->state->sampling_interval_us * s_dev->state->num_samples) / 1000;
     pbl_wallclock_work_start(&pbl_sys_workq_high, &s_dev->state->int1_wdt_timer, 1,
-                             MAX(DIVIDE_CEIL(s_dev->state->int1_period_ms, 1000UL), 1U));
+                             PBL_MAX(PBL_DIV_ROUND_UP(s_dev->state->int1_period_ms, 1000UL), 1U));
   } else if (s_dev->state->shake_detection_enabled) {
     pbl_wallclock_work_start(&pbl_sys_workq_high, &s_dev->state->int1_wdt_timer, 1,
                              LSM6DSO_SHAKE_WDT_PERIOD_S);
@@ -798,7 +798,7 @@ static int prv_init(const struct pbl_accel *accel) {
   int err;
   uint8_t val;
 
-  s_dev = container_of(accel, const struct pbl_lsm6dso, accel);
+  s_dev = PBL_CONTAINER_OF(accel, const struct pbl_lsm6dso, accel);
 
   // Check device ID
   ret = prv_lsm6dso_read(LSM6DSO_WHO_AM_I, &val, 1);
@@ -1007,7 +1007,7 @@ static bool prv_data_ready(bool *read_ok) {
   return !*read_ok || (status & LSM6DSO_STATUS_REG_XLDA) != 0U;
 }
 
-static int prv_peek(const struct pbl_accel *accel, AccelDriverSample *data) {
+static int prv_peek(const struct pbl_accel *accel, struct pbl_accel_sample *data) {
   int err = 0;
   bool ret;
   uint8_t ctrl1;

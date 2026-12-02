@@ -68,19 +68,19 @@ struct pbl_nvmem {
  * @param sym Memory symbol, with its PBL_DEVICE_STATE_DEFINE().
  * @param _name Device name.
  * @param _init Device init function, or NULL.
- * @param _deps Device dependencies from PBL_DEVICE_DEPS(), or NULL.
+ * @param _parent Parent device, or NULL.
  * @param _ops Operations.
  * @param _size Size in bytes.
  * @param _word_size Minimum read size in bytes.
  * @param _stride Minimum read alignment in bytes.
  */
-#define PBL_NVMEM_INIT(sym, _name, _init, _deps, _ops, _size, _word_size, _stride)     \
-  {                                                                                    \
-    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, _init, nullptr, _deps, &pbl_nvmem_class), \
-    .ops = (_ops),                                                                     \
-    .size = (_size),                                                                   \
-    .word_size = (_word_size),                                                         \
-    .stride = (_stride),                                                               \
+#define PBL_NVMEM_INIT(sym, _name, _init, _parent, _ops, _size, _word_size, _stride) \
+  {                                                                                  \
+    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, _init, _parent, &pbl_nvmem_class),      \
+    .ops = (_ops),                                                                   \
+    .size = (_size),                                                                 \
+    .word_size = (_word_size),                                                       \
+    .stride = (_stride),                                                             \
   }
 
 /** @brief A data item in a memory, as used by a consumer. */
@@ -108,6 +108,16 @@ struct pbl_nvmem_cell {
   }
 
 /**
+ * @brief Check whether a cell reference has a cell.
+ *
+ * @param cell Cell.
+ * @return false for a cell without a memory.
+ */
+static inline bool pbl_nvmem_cell_is_connected(const struct pbl_nvmem_cell *cell) {
+  return cell->nvmem != nullptr;
+}
+
+/**
  * @brief Read a cell.
  *
  * @param cell Cell.
@@ -117,6 +127,14 @@ struct pbl_nvmem_cell {
  *         cell does not fit the memory's geometry, or a negative errno from the provider.
  */
 int pbl_nvmem_cell_read(const struct pbl_nvmem_cell *cell, void *buf, size_t len);
+
+/**
+ * @brief Get the size of a cell.
+ *
+ * @param cell Cell.
+ * @return Size of the cell, in bytes.
+ */
+size_t pbl_nvmem_cell_get_size(const struct pbl_nvmem_cell *cell);
 
 /**
  * @brief Read raw bytes from a memory.

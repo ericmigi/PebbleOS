@@ -9,10 +9,6 @@
 #include <pbl/pp/send.h>
 #include <pbl/pp/session.h>
 #include <pbl/pp/transport.h>
-#include <pbl/services/data_logging/data_logging_service.h>
-#include <pbl/services/data_logging/dls_list.h>
-#include <pbl/services/data_logging/dls_private.h>
-#include <pbl/services/data_logging/dls_storage.h>
 #include <pbl/task_wdt/task_wdt.h>
 #include <pbl/util/list.h>
 #include <pbl/util/math.h>
@@ -22,6 +18,10 @@
 
 #include <applib/data_logging.h>
 #include <clar.h>
+#include <pebble/services/data_logging/data_logging_service.h>
+#include <pebble/services/data_logging/dls_list.h>
+#include <pebble/services/data_logging/dls_private.h>
+#include <pebble/services/data_logging/dls_storage.h>
 #include <process_management/pebble_process_md.h>
 
 // Stubs
@@ -63,7 +63,7 @@ static uint32_t prv_flash_ops(void) {
 
 void pbl_task_wdt_feed_self(void) {
   uint32_t ops = prv_flash_ops();
-  s_max_flash_ops_between_feeds = MAX(s_max_flash_ops_between_feeds, ops - s_flash_ops_at_feed);
+  s_max_flash_ops_between_feeds = PBL_MAX(s_max_flash_ops_between_feeds, ops - s_flash_ops_at_feed);
   s_flash_ops_at_feed = ops;
 }
 
@@ -130,7 +130,7 @@ static void prv_data_log_chain(DataLoggingSessionRef logging_session, uint8_t *b
       // Must be unbuffered
       chunk_size = item_size;
     } else {
-      chunk_size = MIN(num_bytes, DLS_SESSION_MAX_BUFFERED_ITEM_SIZE);
+      chunk_size = PBL_MIN(num_bytes, DLS_SESSION_MAX_BUFFERED_ITEM_SIZE);
       chunk_size -= (chunk_size % item_size);
     }
     PBL_ASSERTN(chunk_size <= num_bytes);
@@ -192,7 +192,7 @@ void test_data_logging__initialize(void) {
   //                                         PBL_PP_DESTINATION_SYSTEM);
   fake_comm_session_init();
   struct fake_transport *transport =
-      fake_transport_create(PBL_PP_DESTINATION_SYSTEM, nullptr, prv_transport_sent_data_cb);
+      fake_transport_create(PBL_PP_DESTINATION_SYSTEM, prv_transport_sent_data_cb);
   s_session = fake_transport_set_connected(transport, true /* connected */);
 }
 
@@ -400,7 +400,7 @@ void test_data_logging__interleave(void) {
     did_some = false;
     for (int i = 0; i < 10; i++) {
       unsigned int nb = rand() % 300;
-      nb = MIN(nb, bytes_left[i]);
+      nb = PBL_MIN(nb, bytes_left[i]);
       if (!nb) {
         continue;
       }
@@ -469,8 +469,9 @@ void test_data_logging__invalid_session_garbage(void) {
   uint32_t data[] = {1, 2, 3};
 
   // Make sure logging to bogus sessions does the right thing.
-  cl_assert_equal_i(data_logging_log(0, data, ARRAY_LENGTH(data)), DATA_LOGGING_INVALID_PARAMS);
-  cl_assert_equal_i(data_logging_log(&data, data, ARRAY_LENGTH(data)), DATA_LOGGING_INVALID_PARAMS);
+  cl_assert_equal_i(data_logging_log(0, data, PBL_ARRAY_SIZE(data)), DATA_LOGGING_INVALID_PARAMS);
+  cl_assert_equal_i(data_logging_log(&data, data, PBL_ARRAY_SIZE(data)),
+                    DATA_LOGGING_INVALID_PARAMS);
 
   // Make sure closing invalid sessions doesn't crash. It's defined to be a no-op
   data_logging_finish(0);
@@ -490,7 +491,7 @@ void test_data_logging__invalid_session_use_after_close(void) {
   fake_sys_work_callbacks_invoke_pending();
 
   // Log to the session after it's closed.
-  cl_assert_equal_i(data_logging_log(session, data, ARRAY_LENGTH(data)),
+  cl_assert_equal_i(data_logging_log(session, data, PBL_ARRAY_SIZE(data)),
                     DATA_LOGGING_INVALID_PARAMS);
 
   // Finish the session again without a crash.
@@ -508,7 +509,7 @@ void test_data_logging__invalid_params(void) {
 
   // Log to the session after it's closed.
   cl_assert_equal_i(data_logging_log(session, nullptr, 4), DATA_LOGGING_INVALID_PARAMS);
-  cl_assert_equal_i(data_logging_log(nullptr, data, ARRAY_LENGTH(data)),
+  cl_assert_equal_i(data_logging_log(nullptr, data, PBL_ARRAY_SIZE(data)),
                     DATA_LOGGING_INVALID_PARAMS);
 
   // Finish the session without a crash

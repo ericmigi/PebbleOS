@@ -4,8 +4,6 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/logging/logging.h>
 #include <pbl/profiler/profiler.h>
-#include <pbl/services/compositor/compositor.h>
-#include <pbl/services/compositor/compositor_display.h>
 #include <pbl/util/math.h>
 #include <pbl/util/testing.h>
 
@@ -20,6 +18,8 @@
 #include <kernel/pebble_tasks.h>
 #include <kernel/ui/kernel_ui.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <pebble/services/compositor/compositor.h>
+#include <pebble/services/compositor/compositor_display.h>
 #include <popups/timeline/peek.h>
 #include <process_management/app_manager.h>
 #include <process_management/process_manager.h>
@@ -148,9 +148,9 @@ void compositor_app_framebuffer_fill_callback(GContext *ctx, int16_t y, Fixed_S1
   const int16_t fb_width = app_framebuffer.bounds.size.w;
   const int16_t fb_height = app_framebuffer.bounds.size.h;
 
-  const int16_t x1 = CLIP(x_range_begin.integer - offset->x, 0, fb_width);
-  const int16_t clipped_y = CLIP(y - offset->y, 0, fb_height);
-  const int16_t x2 = CLIP(x_range_end.integer - offset->x, 0, fb_width);
+  const int16_t x1 = PBL_CLAMP(x_range_begin.integer - offset->x, 0, fb_width);
+  const int16_t clipped_y = PBL_CLAMP(y - offset->y, 0, fb_height);
+  const int16_t x2 = PBL_CLAMP(x_range_end.integer - offset->x, 0, fb_width);
 
   compositor_scaled_app_fb_copy(GRect(x1, clipped_y, x2 - x1, 1), true /* copy_relative_to_origin */
   );
@@ -230,8 +230,8 @@ static bool prv_narrow_to_changed_rows(GRect *rect) {
   for (int16_t y = rect->origin.y; y < grect_get_max_y(rect); y++) {
     const GBitmapDataRowInfo app_row = gbitmap_get_data_row_info(&app_bitmap, y);
     const GBitmapDataRowInfo sys_row = gbitmap_get_data_row_info(&sys_bitmap, y);
-    const int16_t x0 = MAX(rect->origin.x, app_row.min_x);
-    const int16_t x1 = MIN(x_max, app_row.max_x);
+    const int16_t x0 = PBL_MAX(rect->origin.x, app_row.min_x);
+    const int16_t x1 = PBL_MIN(x_max, app_row.max_x);
     if (x0 > x1) {
       continue;
     }
@@ -316,7 +316,8 @@ void compositor_render_app(void) {
 
   // Fill entire framebuffer with black first to avoid artifacts
   GBitmap dest_bitmap = compositor_get_framebuffer_as_bitmap();
-  memset(dest_bitmap.addr, GColorBlack.argb, framebuffer_get_size_bytes(&s_framebuffer));
+  memset(dest_bitmap.addr, PBL_IF_COLOR_ELSE(GColorBlack.argb, 0),
+         framebuffer_get_size_bytes(&s_framebuffer));
 
   prv_scaled_app_fb_copy(GRect(0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT),
                          false /* copy_relative_to_origin */, 0 /* offset_y */, &fit);
@@ -752,6 +753,27 @@ static bool prv_app_frame_fit_is_verbatim(const AppFrameFit *fit) {
   return fit->matches_display && !fit->squish_for_peek && !fit->shift_for_peek;
 }
 
+GRect compositor_get_scaled_app_frame(GSize app_size) {
+  const GSize display_size = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
+#if defined(CONFIG_PLATFORM_EMERY) || defined(CONFIG_PLATFORM_GABBRO)
+  // On these two displays apps of the legacy sizes fill the display, as they always have. No
+  // other display stretches an app.
+  if (gsize_equal(&app_size, &GSize(LEGACY_2X_DISP_COLS, LEGACY_2X_DISP_ROWS)) ||
+      gsize_equal(&app_size, &GSize(LEGACY_3X_DISP_COLS, LEGACY_3X_DISP_ROWS))) {
+    return (GRect){GPointZero, display_size};
+  }
+#endif
+  if ((app_size.w <= 0) || (app_size.h <= 0)) {
+    return (GRect){GPointZero, display_size};
+  }
+  // As wide as the display, unless that makes it too high
+  GSize size = GSize(display_size.w, ((int32_t)app_size.h * display_size.w) / app_size.w);
+  if (size.h > display_size.h) {
+    size = GSize(((int32_t)app_size.w * display_size.h) / app_size.h, display_size.h);
+  }
+  return GRect((display_size.w - size.w) / 2, (display_size.h - size.h) / 2, size.w, size.h);
+}
+
 void compositor_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_to_origin) {
   compositor_scaled_app_fb_copy_offset(update_rect, copy_relative_to_origin, 0 /* offset_y */);
 }
@@ -760,6 +782,30 @@ void compositor_scaled_app_fb_copy_offset(const GRect update_rect, bool copy_rel
                                           int16_t offset_y) {
   const AppFrameFit fit = prv_get_app_frame_fit();
   prv_scaled_app_fb_copy(update_rect, copy_relative_to_origin, offset_y, &fit);
+}
+
+//! Set the pixels [start_x, end_x) of a row of the system framebuffer to black.
+static void prv_fill_row_black(GBitmap *bitmap, int16_t y, int16_t start_x, int16_t end_x) {
+  const GBitmapDataRowInfo row_info = gbitmap_get_data_row_info(bitmap, y);
+  start_x = PBL_MAX(start_x, row_info.min_x);
+  end_x = PBL_MIN(end_x, row_info.max_x + 1);
+  if (end_x <= start_x) {
+    return;
+  }
+#if PBL_COLOR
+  memset(&row_info.data[start_x], GColorBlack.argb, end_x - start_x);
+#else
+  for (int16_t x = start_x; x < end_x;) {
+    if ((x % 8 == 0) && (end_x - x >= 8)) {
+      const int16_t num_bytes = (end_x - x) / 8;
+      memset(&row_info.data[x / 8], 0, num_bytes);
+      x += num_bytes * 8;
+    } else {
+      row_info.data[x / 8] &= ~(1 << (x % 8));
+      x++;
+    }
+  }
+#endif
 }
 
 static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_to_origin,
@@ -775,11 +821,10 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
     return;
   }
 
-#if PBL_COLOR
   const int16_t app_width = src_bitmap.bounds.size.w;
   const int16_t app_height = src_bitmap.bounds.size.h;
 
-#if defined(CONFIG_APP_SCALING) && !defined(CONFIG_RECOVERY_FW)
+#if PBL_COLOR && defined(CONFIG_APP_SCALING) && !defined(CONFIG_RECOVERY_FW)
   const int16_t disp_width = dst_bitmap.bounds.size.w;
   const int16_t disp_height = dst_bitmap.bounds.size.h;
   // Check if we should use scaling mode for legacy apps
@@ -790,19 +835,22 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
   if (should_scale_app) {
     const bool bilinear = (render_mode == LegacyAppRenderMode_ScalingBilinear);
     const bool shift_scaled_watchface_for_peek = fit->shift_for_peek && !fit->squish_for_peek;
+    // A smaller app keeps its aspect ratio, with black bars beside or above and below it, but
+    // for legacy apps on Emery and Gabbro. A watchface the user asked to squish above the peek
+    // is stretched.
     const GRect scale_to = fit->squish_for_peek
                                ? GRect(0, 0, disp_width, timeline_peek_get_origin_y())
-                               : GRect(0, 0, disp_width, disp_height);
+                               : compositor_get_scaled_app_frame(src_bitmap.bounds.size);
 
     if (shift_scaled_watchface_for_peek) {
-      int16_t first_row = CLIP(update_rect.origin.y, 0, PBL_DISPLAY_HEIGHT - 1);
+      int16_t first_row = PBL_CLAMP(update_rect.origin.y, 0, PBL_DISPLAY_HEIGHT - 1);
       int16_t last_row =
-          CLIP(update_rect.origin.y + update_rect.size.h, first_row, PBL_DISPLAY_HEIGHT);
+          PBL_CLAMP(update_rect.origin.y + update_rect.size.h, first_row, PBL_DISPLAY_HEIGHT);
       for (int16_t y = first_row; y < last_row; y++) {
         GBitmapDataRowInfo dst_row_info = gbitmap_get_data_row_info(&dst_bitmap, y);
-        const int16_t start_x = MAX(update_rect.origin.x, dst_row_info.min_x);
+        const int16_t start_x = PBL_MAX(update_rect.origin.x, dst_row_info.min_x);
         const int16_t end_x =
-            MIN(update_rect.origin.x + update_rect.size.w, dst_row_info.max_x + 1);
+            PBL_MIN(update_rect.origin.x + update_rect.size.w, dst_row_info.max_x + 1);
         if (end_x > start_x) {
           memset(&dst_row_info.data[start_x], GColorBlack.argb, end_x - start_x);
         }
@@ -813,7 +861,7 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
     // This gives us sub-pixel precision for better scaling
     const uint32_t scale_x = ((uint32_t)app_width << 16) / scale_to.size.w;
     const uint32_t scale_y = ((uint32_t)app_height << 16) / scale_to.size.h;
-    const int16_t app_shift_y = timeline_peek_get_origin_y() - scale_to.size.h;
+    const int16_t app_shift_y = timeline_peek_get_origin_y() - disp_height;
 
     for (int16_t dst_y = 0; dst_y < update_rect.size.h; dst_y++) {
       const int16_t dst_y_offset = dst_y + update_rect.origin.y + offset_y;
@@ -825,17 +873,27 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
         continue;
       }
 
-      uint16_t dst_y_coord;
+      // The row within scale_to
+      int16_t dst_y_coord;
       if (fit->squish_for_peek) {
         dst_y_coord = dst_y_offset - scale_to.origin.y;
-      } else if (shift_scaled_watchface_for_peek) {
-        const int16_t shifted_y = dst_y_offset - app_shift_y;
-        if (shifted_y < 0 || shifted_y >= scale_to.size.h) {
+      } else {
+        if (shift_scaled_watchface_for_peek) {
+          dst_y_coord = dst_y_offset - app_shift_y;
+          if (dst_y_coord < 0 || dst_y_coord >= disp_height) {
+            continue;
+          }
+        } else {
+          dst_y_coord =
+              copy_relative_to_origin ? PBL_CLAMP(dst_y_offset, 0, disp_height - 1) : dst_y;
+        }
+        dst_y_coord -= scale_to.origin.y;
+        if (dst_y_coord < 0 || dst_y_coord >= scale_to.size.h) {
+          // The bar above or below the app
+          prv_fill_row_black(&dst_bitmap, dst_y_offset, update_rect.origin.x,
+                             update_rect.origin.x + update_rect.size.w);
           continue;
         }
-        dst_y_coord = shifted_y;
-      } else {
-        dst_y_coord = copy_relative_to_origin ? CLIP(dst_y_offset, 0, disp_height - 1) : dst_y;
       }
       const uint32_t src_y_fixed = (uint32_t)dst_y_coord * scale_y;
       const int16_t src_y = src_y_fixed >> 16;
@@ -847,7 +905,7 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
       GBitmapDataRowInfo src_row_info = gbitmap_get_data_row_info(&src_bitmap, src_y);
 
       // For bilinear, also get the next row (clamped to bounds)
-      const int16_t src_y1 = MIN(src_y + 1, app_height - 1);
+      const int16_t src_y1 = PBL_MIN(src_y + 1, app_height - 1);
       GBitmapDataRowInfo src_row_info_next;
       if (bilinear && src_y1 != src_y) {
         src_row_info_next = gbitmap_get_data_row_info(&src_bitmap, src_y1);
@@ -870,10 +928,17 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
           continue;
         }
 
-        const uint16_t dst_x_coord = fit->squish_for_peek ? (dst_x_offset - scale_to.origin.x)
-                                     : copy_relative_to_origin
-                                         ? CLIP(dst_x_offset, 0, disp_width - 1)
-                                         : dst_x;
+        // The column within scale_to
+        const int16_t dst_x_coord =
+            (fit->squish_for_peek      ? dst_x_offset
+             : copy_relative_to_origin ? PBL_CLAMP(dst_x_offset, 0, disp_width - 1)
+                                       : dst_x) -
+            scale_to.origin.x;
+        if (dst_x_coord < 0 || dst_x_coord >= scale_to.size.w) {
+          // The bar beside the app
+          dst_line[dst_x_offset] = GColorBlack.argb;
+          continue;
+        }
         const uint32_t src_x_fixed = (uint32_t)dst_x_coord * scale_x;
         const int16_t src_x = src_x_fixed >> 16;
 
@@ -886,7 +951,7 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
           dst_line[dst_x_offset] = src_row_info.data[src_x];
         } else {
           // Bilinear interpolation on ARGB2222 pixels
-          const int16_t src_x1 = MIN(src_x + 1, app_width - 1);
+          const int16_t src_x1 = PBL_MIN(src_x + 1, app_width - 1);
 
           // Sample 2x2 neighborhood
           const uint8_t p00 = src_row_info.data[src_x];
@@ -933,13 +998,14 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
     const GRect shifted_region = GRect(app_offset_x, app_offset_y, app_width, app_height);
     const GRect unobstructed_region = GRect(0, 0, disp_width, timeline_peek_get_origin_y());
 
-    int16_t first_row = CLIP(update_rect.origin.y, 0, PBL_DISPLAY_HEIGHT - 1);
+    int16_t first_row = PBL_CLAMP(update_rect.origin.y, 0, PBL_DISPLAY_HEIGHT - 1);
     int16_t last_row =
-        CLIP(update_rect.origin.y + update_rect.size.h, first_row, PBL_DISPLAY_HEIGHT);
+        PBL_CLAMP(update_rect.origin.y + update_rect.size.h, first_row, PBL_DISPLAY_HEIGHT);
     for (int16_t y = first_row; y < last_row; y++) {
       GBitmapDataRowInfo dst_row_info = gbitmap_get_data_row_info(&dst_bitmap, y);
-      const int16_t start_x = MAX(update_rect.origin.x, dst_row_info.min_x);
-      const int16_t end_x = MIN(update_rect.origin.x + update_rect.size.w, dst_row_info.max_x + 1);
+      const int16_t start_x = PBL_MAX(update_rect.origin.x, dst_row_info.min_x);
+      const int16_t end_x =
+          PBL_MIN(update_rect.origin.x + update_rect.size.w, dst_row_info.max_x + 1);
       if (end_x > start_x) {
         memset(&dst_row_info.data[start_x], GColorBlack.argb, end_x - start_x);
       }
@@ -960,24 +1026,21 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
   } else
 #endif
   {
-    // Original bezel mode - center with black bezel
+    // Bezel mode: centered in a black bezel. The app is as wide or as high as the display when
+    // only the other direction is smaller.
     const int16_t bezel_width = (PBL_DISPLAY_WIDTH - app_width) / 2;
     const int16_t bezel_height = (PBL_DISPLAY_HEIGHT - app_height) / 2;
     const int16_t app_peek_offset_y = timeline_peek_get_origin_y() - app_height;
-    const int16_t app_offset_y = CLIP(app_peek_offset_y, 0, bezel_height);
-    PBL_ASSERTN((bezel_width > 0) && (bezel_height > 0));
+    const int16_t app_offset_y = PBL_CLAMP(app_peek_offset_y, 0, bezel_height);
+    PBL_ASSERTN((bezel_width >= 0) && (bezel_height >= 0));
 
-    // memset the entire region to be updated to black
-    int16_t first_row = CLIP(update_rect.origin.y, 0, PBL_DISPLAY_HEIGHT - 1);
+    // set the entire region to be updated to black
+    int16_t first_row = PBL_CLAMP(update_rect.origin.y, 0, PBL_DISPLAY_HEIGHT - 1);
     int16_t last_row =
-        CLIP(update_rect.origin.y + update_rect.size.h, first_row, PBL_DISPLAY_HEIGHT);
+        PBL_CLAMP(update_rect.origin.y + update_rect.size.h, first_row, PBL_DISPLAY_HEIGHT);
     for (int16_t y = first_row; y < last_row; y++) {
-      GBitmapDataRowInfo dst_row_info = gbitmap_get_data_row_info(&dst_bitmap, y);
-      const int16_t start_x = MAX(update_rect.origin.x, dst_row_info.min_x);
-      const int16_t end_x = MIN(update_rect.origin.x + update_rect.size.w, dst_row_info.max_x + 1);
-      if (end_x > start_x) {
-        memset(&dst_row_info.data[start_x], GColorBlack.argb, end_x - start_x);
-      }
+      prv_fill_row_black(&dst_bitmap, y, update_rect.origin.x,
+                         update_rect.origin.x + update_rect.size.w);
     }
 
     // bitblt the region of the app framebuffer into the display framebuffer
@@ -1005,5 +1068,4 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
       bitblt_bitmap_into_bitmap(&dst_bitmap, &sub_bitmap, dst_offset, GCompOpAssign, GColorWhite);
     }
   }
-#endif
 }

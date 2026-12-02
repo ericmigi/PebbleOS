@@ -37,15 +37,8 @@
  * @{
  */
 
-/** @cond INTERNAL_HIDDEN */
-#ifndef CONFIG_ALS_BITS
-// Fallback for builds without Kconfig, e.g. unit tests.
-#define CONFIG_ALS_BITS 12
-#endif
-/** @endcond */
-
 /** @brief Upper bound of the raw light level scale (@c CONFIG_ALS_BITS bits). */
-static const uint32_t PBL_ALS_LEVEL_MAX = (1U << CONFIG_ALS_BITS);
+#define PBL_ALS_LEVEL_MAX (1U << CONFIG_ALS_BITS)
 
 struct pbl_als;
 
@@ -110,6 +103,10 @@ extern const struct pbl_als *const ALS;
   PBL_DEVICE_STATE_DEFINE(sym);   \
   static struct pbl_als_state sym##_als_state = {.lock = PBL_MUTEX_INITIALIZER}
 
+/** @cond INTERNAL_HIDDEN */
+extern const struct pbl_device_class pbl_als_class;
+/** @endcond */
+
 /**
  * @brief Initialize a struct pbl_als.
  *
@@ -119,12 +116,12 @@ extern const struct pbl_als *const ALS;
  * @param _ops Driver operations.
  * @param _scale Lux calibration, or NULL.
  */
-#define PBL_ALS_INIT(sym, _name, _parent, _ops, _scale)                     \
-  {                                                                         \
-    .dev = PBL_DEVICE_INIT(sym, _name, pbl_als_dev_init, _parent, nullptr), \
-    .ops = (_ops),                                                          \
-    .state = &sym##_als_state,                                              \
-    .scale = (_scale),                                                      \
+#define PBL_ALS_INIT(sym, _name, _parent, _ops, _scale)                                  \
+  {                                                                                      \
+    .dev = PBL_DEVICE_INIT_CLASS(sym, _name, pbl_als_dev_init, _parent, &pbl_als_class), \
+    .ops = (_ops),                                                                       \
+    .state = &sym##_als_state,                                                           \
+    .scale = (_scale),                                                                   \
   }
 
 /** @cond INTERNAL_HIDDEN */

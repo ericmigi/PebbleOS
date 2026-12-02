@@ -3,12 +3,12 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
-#include <pbl/services/timeline/layout_node.h>
-#include <pbl/services/timeline/timeline_layout.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
 
 #include <applib/applib_malloc.auto.h>
+#include <pebble/services/timeline/layout_node.h>
+#include <pebble/services/timeline/timeline_layout.h>
 
 static GTextNodeText *prv_create_text_node_buffer(const char *str) {
   const size_t str_length = str ? (strlen(str) + 1) : 0;
@@ -22,7 +22,7 @@ static GTextNodeText *prv_create_text_node_buffer(const char *str) {
 static GTextNodeText *prv_create_text_node_attribute(const LayoutLayer *layout,
                                                      AttributeId attr_id) {
   const char *attr_str = attribute_get_string(layout->attributes, attr_id, "");
-  if (IS_EMPTY_STRING(attr_str) && attr_id != AttributeIdUnused) {
+  if (PBL_IS_EMPTY_STRING(attr_str) && attr_id != AttributeIdUnused) {
     return nullptr;
   }
   GTextNodeText *text_node = graphics_text_node_create_text(0);
@@ -98,7 +98,7 @@ static GTextNodeText *prv_create_text_buffer_node_from_config(
     const LayoutLayer *layout, const LayoutNodeTextBufferConfig *config) {
   GTextNodeText *text_node = nullptr;
   const char *str = config->use_i18n ? pbl_i18n_get(config->str, layout) : config->str;
-  if (!IS_EMPTY_STRING(str)) {
+  if (!PBL_IS_EMPTY_STRING(str)) {
     text_node = prv_create_text_node_buffer(str);
     prv_set_text_node_text_parameters_from_config(text_node, layout, &config->text);
   }
@@ -322,7 +322,7 @@ static GTextNode *prv_metric_constructor(const LayoutLayer *layout,
   };
   const LayoutNodeVerticalConfig vertical_config = {
     .container.extent.node.type = LayoutNodeType_Vertical,
-    .container.num_nodes = ARRAY_LENGTH(vertical_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(vertical_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&vertical_config_nodes,
   };
 #if PBL_RECT
@@ -332,7 +332,7 @@ static GTextNode *prv_metric_constructor(const LayoutLayer *layout,
   };
   const LayoutNodeHorizontalConfig horizontal_config = {
     .container.extent.node.type = LayoutNodeType_Horizontal,
-    .container.num_nodes = ARRAY_LENGTH(horizontal_config_nodes),
+    .container.num_nodes = PBL_ARRAY_SIZE(horizontal_config_nodes),
     .container.nodes = (LayoutNodeConfig **)&horizontal_config_nodes,
   };
 #endif

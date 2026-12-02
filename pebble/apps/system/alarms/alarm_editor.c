@@ -7,8 +7,6 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
-#include <pbl/services/activity/activity.h>
-#include <pbl/services/alarms/alarm.h>
 #include <pbl/util/size.h>
 #include <pbl/util/units.h>
 
@@ -19,6 +17,8 @@
 #include <applib/ui/time_selection_window.h>
 #include <applib/ui/ui.h>
 #include <apps/system/settings/option_menu.h>
+#include <pebble/services/activity/activity.h>
+#include <pebble/services/alarms/alarm.h>
 #include <popups/health_tracking_ui.h>
 #include <shell/prefs.h>
 
@@ -262,7 +262,7 @@ static void prv_setup_type_menu_window(AlarmEditorData *data) {
   };
   const char *title = pbl_i18n_get("New Alarm", data);
   OptionMenu *option_menu = settings_option_menu_create(
-      title, OptionMenuContentType_Default, 0, &callbacks, ARRAY_LENGTH(s_type_labels),
+      title, OptionMenuContentType_Default, 0, &callbacks, PBL_ARRAY_SIZE(s_type_labels),
       false /* icons_enabled */, s_type_labels, data);
   PBL_ASSERTN(option_menu);
   data->alarm_type_menu = option_menu;

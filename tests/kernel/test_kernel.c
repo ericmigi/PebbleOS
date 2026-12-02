@@ -13,6 +13,7 @@
 #include <pbl/kernel/kernel.h>
 #include <pbl/util/size.h>
 
+#include <arch.h>
 #include <clar.h>
 #include <kernel_test.h>
 
@@ -55,6 +56,8 @@ static struct pbl_thread *prv_spawn(int i, const char *name, pbl_prio_t prio, vo
 }
 
 void test_kernel__initialize(void) {
+  // What the boot does before the kernel runs, as giving the cycle counter its rate
+  arch_early_init();
   s_trace[0] = '\0';
   memset(s_threads, 0, sizeof(s_threads));
 }
@@ -1119,7 +1122,7 @@ static void prv_periodic_fn(struct pbl_work *work) {
   if (s_periodic_busy > 0U) {
     pbl_thread_sleep(PBL_TICKS(s_periodic_busy));
   }
-  if (s_periodic_runs < (int)ARRAY_LENGTH(s_periodic_at)) {
+  if (s_periodic_runs < (int)PBL_ARRAY_SIZE(s_periodic_at)) {
     pbl_delayed_work_schedule_next(&s_dwork, 10);
   }
 }

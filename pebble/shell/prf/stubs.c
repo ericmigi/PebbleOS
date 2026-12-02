@@ -7,13 +7,15 @@
 //! to exist because systems that were common to both PRF and normal firmware wouldn't try to
 //! use something that only exists in normal, but we're not quite there yet.
 
-#include <pbl/services/light.h>
-#include <pbl/services/notifications/alerts_private.h>
-#include <pbl/services/notifications/do_not_disturb.h>
-#include <pbl/services/persist.h>
+#include <errno.h>
+
 #include <pbl/util/uuid.h>
 
 #include <kernel/events.h>
+#include <pebble/services/light.h>
+#include <pebble/services/notifications/alerts_private.h>
+#include <pebble/services/notifications/do_not_disturb.h>
+#include <pebble/services/persist.h>
 #include <popups/crashed_ui.h>
 #include <popups/mic_banner.h>
 #include <popups/notifications/notification_window.h>
@@ -80,8 +82,8 @@ struct pbl_settings_file *persist_service_lock_and_get_store(const Uuid *uuid) {
   return nullptr;
 }
 
-status_t persist_service_delete_file(const Uuid *uuid) {
-  return E_INVALID_OPERATION;
+int persist_service_delete_file(const Uuid *uuid) {
+  return -ENOTSUP;
 }
 
 void wakeup_enable(bool enable) {
@@ -91,28 +93,28 @@ bool phone_call_is_using_ANCS(void) {
   return true;
 }
 
-#include <pbl/services/app_cache.h>
-#include <pbl/services/blob_db/app_db.h>
-#include <pbl/services/blob_db/pin_db.h>
+#include <pebble/services/app_cache.h>
+#include <pebble/services/blob_db/app_db.h>
+#include <pebble/services/blob_db/pin_db.h>
 
-status_t pin_db_delete_with_parent(const TimelineItemId *parent_id) {
-  return E_INVALID_OPERATION;
+int pin_db_delete_with_parent(const TimelineItemId *parent_id) {
+  return -ENOTSUP;
 }
 
-status_t app_cache_add_entry(AppInstallId app_id, uint32_t total_size) {
-  return E_INVALID_OPERATION;
+int app_cache_add_entry(AppInstallId app_id, uint32_t total_size) {
+  return -ENOTSUP;
 }
 
-status_t app_cache_remove_entry(AppInstallId id) {
-  return E_INVALID_OPERATION;
+int app_cache_remove_entry(AppInstallId id) {
+  return -ENOTSUP;
 }
 
-status_t app_db_insert(const uint8_t *key, int key_len, const uint8_t *val, int val_len) {
-  return E_INVALID_OPERATION;
+int app_db_insert(const uint8_t *key, int key_len, const uint8_t *val, int val_len) {
+  return -ENOTSUP;
 }
 
-status_t app_db_delete(const uint8_t *key, int key_len) {
-  return E_INVALID_OPERATION;
+int app_db_delete(const uint8_t *key, int key_len) {
+  return -ENOTSUP;
 }
 
 AppInstallId app_db_check_next_unique_id(void) {
@@ -126,8 +128,8 @@ AppInstallId app_db_get_install_id_for_uuid(const Uuid *uuid) {
   return 0;
 }
 
-status_t app_db_get_app_entry_for_install_id(AppInstallId app_id, AppDBEntry *entry) {
-  return E_INVALID_OPERATION;
+int app_db_get_app_entry_for_install_id(AppInstallId app_id, AppDBEntry *entry) {
+  return -ENOTSUP;
 }
 
 bool app_db_exists_install_id(AppInstallId app_id) {
@@ -147,10 +149,11 @@ void *process_loader_load(const PebbleProcessMd *app_md, PebbleTask task,
   return app_md->main_func;
 }
 
-#include <pbl/services/process_management/app_storage.h>
+#include <pebble/services/process_management/app_storage.h>
 AppStorageGetAppInfoResult app_storage_get_process_info(PebbleProcessInfo *app_info,
-                                                        uint8_t *build_id_out, AppInstallId app_id,
-                                                        PebbleTask task) {
+                                                        uint8_t *build_id_out,
+                                                        PebblePlatformInfo *platform_info_out,
+                                                        AppInstallId app_id, PebbleTask task) {
   return GET_APP_INFO_COULD_NOT_READ_FORMAT;
 }
 
@@ -239,13 +242,6 @@ bool touch_navigation_menu_is_enabled(void) {
 void touch_set_navigation_menu_enabled(bool enable) {
 }
 
-bool bt_persistent_storage_get_airplane_mode_enabled(void) {
-  return false;
-}
-
-void bt_persistent_storage_set_airplane_mode_enabled(bool *state) {
-}
-
 uint32_t backlight_get_timeout_ms(void) {
   return DEFAULT_BACKLIGHT_TIMEOUT_MS;
 }
@@ -327,6 +323,15 @@ void shell_prefs_get_dark_mode_schedule(DarkModeSchedule *schedule_out) {
 
 void shell_prefs_set_dark_mode_schedule(const DarkModeSchedule *schedule) {
 }
+
+#ifdef CONFIG_ORIENTATION_MANAGER
+bool display_orientation_is_left(void) {
+  return false;
+}
+
+void display_orientation_set_left(bool left) {
+}
+#endif
 
 FontInfo *fonts_get_system_emoji_font_for_size(unsigned int font_height) {
   return nullptr;

@@ -5,11 +5,10 @@
 // Bluetooth RF calibration, run by the HCPU before the LCPU boots: LO, EDR LO and TX DC/power
 // calibration tables written to the RF controller memory, then the PHY and RF settings.
 
-#include "sf32lb52_priv.h"
+#include "sf32lb_priv.h"
 
 #include <stdint.h>
 
-#include <pbl/drivers/nvmem/sf32lb52.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/malloc.h>
@@ -71,14 +70,10 @@
 #define CMD_RD_DCCAL2 0x8000
 #define CMD_END       0xf000
 
-// Factory RF calibration, efuse bank 1
-#define RF_CAL_OFFSET 32U
-#define RF_CAL_SIZE   20U
+// The factory calibration record, the RF calibration in its first 20 bytes
+#define RF_CAL_SIZE 32U
 
-static struct pbl_rproc_sf32lb52__rf s_rf;
-
-static const struct pbl_nvmem_cell s_rf_cal_cell =
-    PBL_NVMEM_CELL(SF32LB52_EFUSE, RF_CAL_OFFSET, RF_CAL_SIZE);
+static struct pbl_rproc_sf32lb__rf s_rf;
 
 static void prv_or(uintptr_t addr, uint32_t val) {
   pbl_writel(pbl_readl(addr) | val, addr);
@@ -96,7 +91,7 @@ static int8_t bt_rf_get_absolute_pwr_cal(uint8_t *edr_cal_flag, uint8_t *pa_bm_c
                                          uint8_t *dac_lsb_cnt_cal) {
   uint8_t cal[RF_CAL_SIZE];
 
-  if (pbl_nvmem_cell_read(&s_rf_cal_cell, cal, sizeof(cal)) != 0) {
+  if (pbl_nvmem_cell_read(s_rf.cal, cal, sizeof(cal)) != 0) {
     *edr_cal_flag = 0U;
     return 1;
   }
@@ -1889,7 +1884,7 @@ static uint32_t bt_rfc_txdc_cal(uint32_t rslt_start_addr, uint8_t cal_power_enab
 
   prv_and(RFC(TRF_EDR_REG1), ~BT_RFC_TRF_EDR_REG1_BRF_TRF_EDR_TMXBUF_IBLD_LV_MASK);
 
-  for (i = 0; i < ARRAY_LENGTH(g_cos_bw); i++)
+  for (i = 0; i < PBL_ARRAY_SIZE(g_cos_bw); i++)
     pbl_writel(g_cos_bw[i], PHY(RCOS_CFG0) + i * 4U);
 
   uint32_t reg_addr = rslt_start_addr;
@@ -2299,7 +2294,7 @@ static void prv_reset_rf(void) {
   prv_and(LPRCC(RSTR1), ~LPSYS_RCC_RSTR1_RFC);
 }
 
-uint32_t pbl_rproc_sf32lb52__rf_cal(const struct pbl_rproc_sf32lb52__rf *rf) {
+uint32_t pbl_rproc_sf32lb__rf_cal(const struct pbl_rproc_sf32lb__rf *rf) {
   uint32_t addr;
 
   s_rf = *rf;

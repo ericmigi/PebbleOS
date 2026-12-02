@@ -25,9 +25,6 @@ accel:
 als:
   symbol: SIM_ALS
   include: pbl/drivers/als/sim.h
-touch:
-  symbol: SDL_TOUCH
-  include: pbl/drivers/touch/sdl.h
 vibe:
   symbol: SIM_VIBE
   include: pbl/drivers/vibe/sim.h
@@ -40,3 +37,15 @@ die_temp:
 rtc:
   symbol: POSIX_RTC
   include: pbl/drivers/rtc/posix.h
+charger:
+  symbol: SIM_CHARGER
+  include: pbl/drivers/charger/sim.h
+rng:
+  symbol: POSIX_RNG
+  include: pbl/drivers/rng/posix.h
+system_clocksource:
+  symbol: POSIX_CLOCKSOURCE
+  include: pbl/drivers/timer/posix.h
+system_clockevent:
+  symbol: POSIX_CLOCKEVENT
+  include: pbl/drivers/timer/posix.h

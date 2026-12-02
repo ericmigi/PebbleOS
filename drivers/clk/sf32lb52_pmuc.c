@@ -5,7 +5,7 @@
 
 #include <pbl/devicetree.h>
 #include <pbl/drivers/clk/cal.h>
-#include <pbl/drivers/clk/sf32lb.h>
+#include <pbl/drivers/clk/sf32lb52_pmuc.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/mmio.h>
 #include <pbl/logging/logging.h>
@@ -20,7 +20,7 @@
 #include <hardware/sf32lb52_pmuc.h>
 #include <lpsys.h>
 
-PBL_LOG_MODULE_DEFINE(clk_sf32lb52_pmuc, CONFIG_CLK_SF32LB52_PMUC_LOG_LEVEL);
+PBL_LOG_MODULE_DECLARE(driver_clk, CONFIG_DRIVER_CLK_LOG_LEVEL);
 
 #define LRC32_HZ 32000U
 // At about 32 kHz, it starts within a few periods
@@ -59,25 +59,10 @@ static const struct pbl_freq_track_params s_params = {
   .max_rejects = 3U,
 };
 
-struct pbl_clk_sf32lb52_pmuc {
-  struct pbl_clk_controller ctrl;
-  uintptr_t base;
-  uintptr_t rcc;
-  // LRC10 calibration: the counter of the Bluetooth controller, LPSYS and the lock shared with
-  // the LCPU
-  uintptr_t bt_mac;
-  uintptr_t lpsys_aon;
-  uintptr_t lpsys_rcc;
-  uintptr_t lock;
-  struct pbl_clk hxt48;
-  struct pbl_clk lxt32;
-  const struct pbl_clk_assigned *assigned;
-};
-
 static const struct pbl_clk_cal_ops s_cal_ops;
 
-static struct pbl_clk_cal s_cal = PBL_CLK_CAL_INIT(
-    &s_cal_ops, &s_params, PBL_CLK(SF32LB52_PMUC, SF32LB52_CLK_LRC10), GATE_CYCLES, PERIOD_MS);
+PBL_CLK_CAL_DEFINE(s_cal, &s_cal_ops, &s_params, PBL_CLK(SF32LB52_PMUC, SF32LB52_CLK_LRC10),
+                   GATE_CYCLES, PERIOD_MS);
 
 static const struct pbl_clk_sf32lb52_pmuc *s_pmuc;
 static bool s_hxt48_requested;
@@ -100,11 +85,11 @@ static int prv_acquire(void) {
   uintptr_t csr_addr = s_pmuc->lpsys_rcc + SF32LB52_LPSYS_RCC_CSR_OFFSET;
   int ret;
 
-  soc_sf32lb52_lpsys_wake();
+  soc_sf32lb_lpsys_wake();
 
   // Reading the register takes the mutex if it is free.
   if ((pbl_readl(s_pmuc->lock + SF32LB52_MAILBOX_C1EXR_OFFSET) & MAILBOX_CxEXR_EX) == 0U) {
-    soc_sf32lb52_lpsys_release();
+    soc_sf32lb_lpsys_release();
     return -EBUSY;
   }
 
@@ -131,7 +116,7 @@ static int prv_acquire(void) {
     prv_acr_modify(LPSYS_AON_ACR_HXT48_REQ, 0U);
   }
   prv_unlock();
-  soc_sf32lb52_lpsys_release();
+  soc_sf32lb_lpsys_release();
   return ret;
 }
 
@@ -140,7 +125,7 @@ static void prv_release(void) {
     prv_acr_modify(LPSYS_AON_ACR_HXT48_REQ, 0U);
   }
   prv_unlock();
-  soc_sf32lb52_lpsys_release();
+  soc_sf32lb_lpsys_release();
 }
 
 static int prv_start_gate(uint32_t cycles) {
@@ -158,7 +143,7 @@ static int prv_start_gate(uint32_t cycles) {
   return PBL_POLL_BUSY_US((prv_result() & BT_MAC_RCCAL_RESULT_DONE) == 0U, 0U, DONE_TIMEOUT_US);
 }
 
-static int prv_cal_finish(struct pbl_clk_cal *cal, uint32_t cycles, double *hz) {
+static int prv_cal_finish(const struct pbl_clk_cal *cal, uint32_t cycles, double *hz) {
   uint32_t count;
   int ret;
 
@@ -178,7 +163,7 @@ static int prv_cal_finish(struct pbl_clk_cal *cal, uint32_t cycles, double *hz) 
   return 0;
 }
 
-static int prv_cal_start(struct pbl_clk_cal *cal, uint32_t cycles) {
+static int prv_cal_start(const struct pbl_clk_cal *cal, uint32_t cycles) {
   int ret;
 
   if (cycles == 0U || cycles > PBL_FIELD_GET(BT_MAC_RCCAL_CTRL_LENGTH_MASK, UINT32_MAX)) {
@@ -204,7 +189,7 @@ static const struct pbl_clk_cal_ops s_cal_ops = {
 };
 
 static const struct pbl_clk_sf32lb52_pmuc *prv_pmuc(const struct pbl_clk_controller *ctrl) {
-  return container_of(ctrl, const struct pbl_clk_sf32lb52_pmuc, ctrl);
+  return PBL_CONTAINER_OF(ctrl, const struct pbl_clk_sf32lb52_pmuc, ctrl);
 }
 
 static int prv_get_rate(const struct pbl_clk_controller *ctrl, uint32_t id, uint64_t parent_mhz,
@@ -239,7 +224,7 @@ static int prv_get_parent(const struct pbl_clk_controller *ctrl, uint32_t id,
 
   switch (id) {
     case SF32LB52_CLK_LXT32:
-      if (pmuc->lxt32.ctrl == nullptr) {
+      if (!pbl_clk_is_connected(&pmuc->lxt32)) {
         return -ENOENT;
       }
       *parent = pmuc->lxt32;
@@ -377,9 +362,9 @@ static int prv_hrc48_calibrate(const struct pbl_clk_sf32lb52_pmuc *pmuc) {
   return (diff <= HRC48_CAL_MAX_DIFF) ? 0 : -EIO;
 }
 
-static int prv_init(const struct pbl_device *dev) {
+int pbl_clk_sf32lb52_pmuc_init(const struct pbl_device *dev) {
   const struct pbl_clk_sf32lb52_pmuc *pmuc =
-      container_of(dev, const struct pbl_clk_sf32lb52_pmuc, ctrl.dev);
+      PBL_CONTAINER_OF(dev, const struct pbl_clk_sf32lb52_pmuc, ctrl.dev);
   int ret;
 
   s_pmuc = pmuc;
@@ -407,22 +392,12 @@ static int prv_init(const struct pbl_device *dev) {
   return 0;
 }
 
-static const struct pbl_clk_controller_ops s_ops = {
+const struct pbl_clk_controller_ops pbl_clk_sf32lb52_pmuc_ops = {
   .enable = prv_enable,
   .disable = prv_disable,
   .get_rate = prv_get_rate,
   .get_parent = prv_get_parent,
   .set_parent = prv_set_parent,
 };
-
-#define PBL_CLK_SF32LB52_PMUC_DEFINE(sym, _name, _base, _rcc, _bt_mac, _lpsys_aon, _lpsys_rcc, \
-                                     _lock, _hxt48, _lxt32, ...)                               \
-  PBL_CLK_CONTROLLER_STATE_DEFINE(sym, SF32LB52_PMUC_NUM_CLKS);                                \
-  PBL_CLK_ASSIGNED_DEFINE(sym##_assigned, __VA_ARGS__);                                        \
-  PBL_DEVICE_INSTANCE(sym, struct pbl_clk_sf32lb52_pmuc, struct pbl_clk_controller, ctrl) {    \
-    .ctrl = PBL_CLK_CONTROLLER_INIT(sym, _name, prv_init, nullptr, &s_ops), .base = (_base),   \
-    .rcc = (_rcc), .bt_mac = (_bt_mac), .lpsys_aon = (_lpsys_aon), .lpsys_rcc = (_lpsys_rcc),  \
-    .lock = (_lock), .hxt48 = _hxt48, .lxt32 = _lxt32, .assigned = sym##_assigned,             \
-  }
 
 #include PBL_DT_INSTANCES(sifli_sf32lb52_pmuc_clk)

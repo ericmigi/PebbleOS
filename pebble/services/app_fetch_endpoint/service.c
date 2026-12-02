@@ -10,17 +10,21 @@
 #include <pbl/pp/endpoint.h>
 #include <pbl/pp/send.h>
 #include <pbl/pp/session.h>
-#include <pbl/services/app_cache.h>
-#include <pbl/services/app_fetch_endpoint.h>
-#include <pbl/services/blob_db/app_db.h>
-#include <pbl/services/put_bytes/put_bytes.h>
 #include <pbl/util/math.h>
 #include <pbl/util/uuid.h>
 
 #include <kernel/pebble_tasks.h>
+#include <pebble/services/app_cache.h>
+#include <pebble/services/app_fetch_endpoint.h>
+#include <pebble/services/blob_db/app_db.h>
+#include <pebble/services/put_bytes/put_bytes.h>
 #include <process_management/pebble_process_info.h>
 
 PBL_LOG_MODULE_DEFINE(service_app_fetch_endpoint, CONFIG_SERVICE_APP_FETCH_ENDPOINT_LOG_LEVEL);
+
+#define FAST_LINK_TIMEOUT_S 5
+
+static struct pbl_bt_responsiveness_req s_response_time_req;
 
 //! Used for keeping track of binaries that are loaded through put_bytes
 typedef struct {
@@ -129,7 +133,7 @@ static uint8_t prv_compute_progress_percent(PutBytesObjectType type, unsigned in
   percent += (type_percent / 3);
 
   // store value
-  return MIN(100, percent);
+  return PBL_MIN(100, percent);
 }
 
 //! Cleans up the state of the app fetch endpoint. Always called from the background work queue
@@ -215,13 +219,13 @@ void prv_put_bytes_event_sys_work_cb(void *data) {
                 s_fetch_state.total_size);
 
     // signify in the app cache that the app binaries are now loaded
-    status_t added = app_cache_add_entry(s_fetch_state.app_id, s_fetch_state.total_size);
-    if (added == S_SUCCESS) {
+    int added = app_cache_add_entry(s_fetch_state.app_id, s_fetch_state.total_size);
+    if (added == 0) {
       // Set prev_error as a Success.
       s_fetch_state.prev_error = AppFetchResultSuccess;
       prv_put_event_simple(AppFetchEventTypeFinish);
     } else {
-      PBL_LOG_ERR("Failed to insert into app cache: %" PRId32, added);
+      PBL_LOG_ERR("Failed to insert into app cache: %d", added);
       prv_put_event_error(AppFetchResultGeneralFailure);
     }
     prv_cleanup(AppFetchResultSuccess);
@@ -335,9 +339,8 @@ void app_fetch_binaries(const Uuid *uuid, AppInstallId app_id, bool has_worker) 
 
   // Start "warming up" the connection, this will cause the low-latency period to start ~1s sooner.
   // Put bytes will extend the low-latency period after this:
-  pbl_pp_session_set_responsiveness(pbl_pp_session_get_system(), PBL_BT_CONSUMER_PP_APP_FETCH,
-                                    PBL_BT_RESPONSE_TIME_MIN,
-                                    PBL_BT_MIN_LATENCY_MODE_TIMEOUT_APP_FETCH_SECS, nullptr);
+  pbl_pp_session_set_responsiveness(pbl_pp_session_get_system(), &s_response_time_req,
+                                    PBL_BT_RESPONSE_TIME_MIN, FAST_LINK_TIMEOUT_S);
 
   pbl_sys_work_call(prv_app_fetch_binaries_sys_work_cb, request);
 }
@@ -424,5 +427,4 @@ void app_fetch_protocol_msg_callback(struct pbl_pp_session *session, const uint8
   prv_app_fetch_protocol_handle_msg((AppFetchResponseData *)data);
 }
 
-PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_APP_FETCH, PBL_PP_ACCESS_PRIVATE,
-                       app_fetch_protocol_msg_callback);
+PBL_PP_ENDPOINT_DEFINE(PBL_PP_ENDPOINT_APP_FETCH, app_fetch_protocol_msg_callback);

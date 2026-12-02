@@ -11,8 +11,6 @@
 #include <pbl/drivers/watchdog.h>
 #include <pbl/kernel/thread.h>
 #include <pbl/profiler/profiler.h>
-#include <pbl/services/compositor/compositor.h>
-#include <pbl/services/compositor/compositor_private.h>
 #include <pbl/shell/shell.h>
 #include <pbl/task_wdt/task_wdt.h>
 #include <pbl/util/math.h>
@@ -23,6 +21,8 @@
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/gtypes.h>
 #include <kernel/event_loop.h>
+#include <pebble/services/compositor/compositor.h>
+#include <pebble/services/compositor/compositor_private.h>
 
 PBL_PROFILER_NODE_DECLARE(text_render_flash);
 
@@ -58,7 +58,9 @@ static int prv_perftest_line(const struct pbl_shell *sh, const char *do_aa, cons
     return -EINVAL;
   }
 
-  watchdog_feed();
+#ifdef CONFIG_WATCHDOG
+  (void)pbl_watchdog_feed(WATCHDOG);
+#endif
 
   GContext *ctx = prv_perftest_get_context();
 
@@ -99,8 +101,8 @@ static int prv_cmd_line_all(const struct pbl_shell *sh, size_t argc, char **argv
   static const char *const widths[] = {"8", "6", "5", "4", "3", "2", "1"};
 
   pbl_shell_print(sh, "Antialiasing?, Width, Total time (us), Total cycles");
-  for (size_t i = 0; i < ARRAY_LENGTH(aa); i++) {
-    for (size_t j = 0; j < ARRAY_LENGTH(widths); j++) {
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(aa); i++) {
+    for (size_t j = 0; j < PBL_ARRAY_SIZE(widths); j++) {
       prv_perftest_line(sh, aa[i], widths[j]);
     }
   }
@@ -218,7 +220,7 @@ static void prv_perftest_text_main(void *data) {
   }
 
   size_t length = s_perftest_text_strings[args->text_index].lengths[font_index];
-  length = MIN(length, sizeof(s_text_test_str) - 1);
+  length = PBL_MIN(length, sizeof(s_text_test_str) - 1);
   strncpy(s_text_test_str, s_perftest_text_strings[args->text_index].string, length);
   s_text_test_str[length] = '\0';
 
@@ -232,7 +234,9 @@ static void prv_perftest_text_main(void *data) {
 
   for (int i = 0; i < PERFTEST_TEXT_ITERATIONS; i++) {
     // Sometimes this loop takes long enough that we end up watchdogging
-    watchdog_feed();
+#ifdef CONFIG_WATCHDOG
+    (void)pbl_watchdog_feed(WATCHDOG);
+#endif
     pbl_task_wdt_feed_all();
 
     GContext *ctx = prv_perftest_get_context();
@@ -283,7 +287,9 @@ static int prv_perftest_text(const struct pbl_shell *sh, const char *string_type
   launcher_task_add_callback(prv_perftest_text_main, nullptr);
   while (s_perftest_text_running) {
     pbl_thread_yield();
-    watchdog_feed();
+#ifdef CONFIG_WATCHDOG
+    (void)pbl_watchdog_feed(WATCHDOG);
+#endif
     pbl_task_wdt_feed_all();
   }
 
@@ -303,9 +309,9 @@ static int prv_cmd_text_all(const struct pbl_shell *sh, size_t argc, char **argv
   static const char *const offsets[] = {"0", "2000"};
 
   pbl_shell_print(sh, "Font, Type, Offset, Total avg us, Flash avg us");
-  for (size_t type = 0; type < ARRAY_LENGTH(types); type++) {
-    for (size_t font = 0; font < ARRAY_LENGTH(fonts); font++) {
-      for (size_t offset = 0; offset < ARRAY_LENGTH(offsets); offset++) {
+  for (size_t type = 0; type < PBL_ARRAY_SIZE(types); type++) {
+    for (size_t font = 0; font < PBL_ARRAY_SIZE(fonts); font++) {
+      for (size_t offset = 0; offset < PBL_ARRAY_SIZE(offsets); offset++) {
         prv_perftest_text(sh, types[type], fonts[font], offsets[offset]);
       }
     }
@@ -323,6 +329,7 @@ static const struct pbl_shell_cmd sub_perftest[] = {
   PBL_SHELL_SUBCMD_SET_END,
 };
 
-PBL_SHELL_CMD_REGISTER(perftest, sub_perftest, "Drawing performance tests", nullptr);
+PBL_SHELL_SUBCMD_ADD(sub_pebble, perftest, sub_perftest, "Drawing performance tests", nullptr, 0,
+                     0);
 
 #endif

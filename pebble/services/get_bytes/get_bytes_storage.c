@@ -2,8 +2,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <pbl/kernel/fatal.h>
-#include <pbl/services/get_bytes/get_bytes_storage.h>
 #include <pbl/util/size.h>
+
+#include <pebble/services/get_bytes/get_bytes_storage.h>
 
 //! Skeleton implementation struct
 typedef struct GetBytesStorageImplementation {
@@ -18,9 +19,9 @@ typedef struct GetBytesStorageImplementation {
 //! List of storage implementations and their functions
 //! If one is not included in PRF, then it is ifdef'ed out.
 
-#include <pbl/services/get_bytes/get_bytes_storage_coredump.h>
-#include <pbl/services/get_bytes/get_bytes_storage_file.h>
-#include <pbl/services/get_bytes/get_bytes_storage_flash.h>
+#include <pebble/services/get_bytes/get_bytes_storage_coredump.h>
+#include <pebble/services/get_bytes/get_bytes_storage_file.h>
+#include <pebble/services/get_bytes/get_bytes_storage_flash.h>
 
 static const GetBytesStorageImplementation s_get_bytes_impls[] = {
 #ifdef CONFIG_COREDUMP
@@ -67,7 +68,7 @@ GetBytesStorageType prv_get_storage_type_for_object(GetBytesObjectType object_ty
 
 bool gb_storage_setup(GetBytesStorage *storage, GetBytesObjectType object_type,
                       GetBytesStorageInfo *info) {
-  for (unsigned int i = 0; i < ARRAY_LENGTH(s_get_bytes_impls); i++) {
+  for (unsigned int i = 0; i < PBL_ARRAY_SIZE(s_get_bytes_impls); i++) {
     if (s_get_bytes_impls[i].type == prv_get_storage_type_for_object(object_type)) {
       storage->impl = &s_get_bytes_impls[i];
 

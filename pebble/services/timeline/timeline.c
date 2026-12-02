@@ -1,21 +1,14 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
+
+#include <pbl/bluetooth/ancs.h>
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/activity/activity_insights.h>
-#include <pbl/services/blob_db/api.h>
-#include <pbl/services/blob_db/pin_db.h>
-#include <pbl/services/blob_db/reminder_db.h>
-#include <pbl/services/notifications/notification_storage.h>
-#include <pbl/services/notifications/notifications.h>
-#include <pbl/services/phone_call_util.h>
-#include <pbl/services/time.h>
-#include <pbl/services/timeline/actions_endpoint.h>
-#include <pbl/services/timeline/timeline.h>
 #include <pbl/util/list.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
@@ -26,10 +19,19 @@
 #include <applib/ui/status_bar_layer.h>
 #include <apps/system/timeline/pin_window.h>
 #include <apps/system/timeline/timeline.h>
-#include <comm/ble/kernel_le_client/ancs/ancs.h>
-#include <comm/ble/kernel_le_client/ancs/ancs_types.h>
 #include <kernel/event_loop.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <pebble/services/activity/activity_insights.h>
+#include <pebble/services/blob_db/api.h>
+#include <pebble/services/blob_db/pin_db.h>
+#include <pebble/services/blob_db/reminder_db.h>
+#include <pebble/services/notifications/ancs/ancs.h>
+#include <pebble/services/notifications/notification_storage.h>
+#include <pebble/services/notifications/notifications.h>
+#include <pebble/services/phone_call_util.h>
+#include <pebble/services/time.h>
+#include <pebble/services/timeline/actions_endpoint.h>
+#include <pebble/services/timeline/timeline.h>
 #include <process_management/app_install_manager.h>
 #include <process_management/app_manager.h>
 
@@ -183,7 +185,7 @@ static void prv_remove_node(TimelineNode **head, TimelineNode *node) {
 static int prv_num_nodes_for_serialized_item(CommonTimelineItemHeader *header) {
   int num_days;
   if (header->all_day) {
-    num_days = header->duration ? (header->duration + PBL_MIN_PER_DAY - 1) / PBL_MIN_PER_DAY : 1;
+    num_days = header->duration ? PBL_DIV_ROUND_UP(header->duration, PBL_MIN_PER_DAY) : 1;
   } else {
     // The span is the time between 0:00 on the first day of the event
     // and 24:00 on the last day of the event
@@ -193,7 +195,7 @@ static int prv_num_nodes_for_serialized_item(CommonTimelineItemHeader *header) {
     const time_t full_span = end_span - start_span;
     num_days = full_span / PBL_SEC_PER_DAY;
   }
-  return MAX(num_days, 1);
+  return PBL_MAX(num_days, 1);
 }
 
 static void prv_set_nodes(TimelineNode *nodes[], CommonTimelineItemHeader *header, int num_nodes) {
@@ -389,14 +391,14 @@ static bool prv_iter_next(IteratorState state) {
   timeline_item_free_allocated_buffer(&timeline_iter_state->pin);
   timeline_iter_state->pin = (TimelineItem){};
 
-  status_t rv = pin_db_get(&timeline_iter_state->node->id, &timeline_iter_state->pin);
+  int rv = pin_db_get(&timeline_iter_state->node->id, &timeline_iter_state->pin);
   timeline_iter_state->current_day =
       time_util_get_midnight_of(timeline_iter_state->node->timestamp);
   timeline_iter_state->index = timeline_iter_state->node->index;
 #ifdef TIMELINE_SERVICE_DEBUG
   prv_debug_print_pins(timeline_iter_state->node);
 #endif
-  return (rv == S_SUCCESS);
+  return (rv == 0);
 }
 
 static bool prv_iter_prev(IteratorState state) {
@@ -420,14 +422,14 @@ static bool prv_iter_prev(IteratorState state) {
   timeline_item_free_allocated_buffer(&timeline_iter_state->pin);
   timeline_iter_state->pin = (TimelineItem){};
 
-  status_t rv = pin_db_get(&timeline_iter_state->node->id, &timeline_iter_state->pin);
+  int rv = pin_db_get(&timeline_iter_state->node->id, &timeline_iter_state->pin);
   timeline_iter_state->current_day =
       time_util_get_midnight_of(timeline_iter_state->node->timestamp);
   timeline_iter_state->index = timeline_iter_state->node->index;
 #ifdef TIMELINE_SERVICE_DEBUG
   prv_debug_print_pins(timeline_iter_state->node);
 #endif
-  return (rv == S_SUCCESS);
+  return (rv == 0);
 }
 
 static void prv_prune_ordered_timeline_list(TimelineNode **head) {
@@ -467,9 +469,9 @@ static void prv_put_outgoing_call_event(uint32_t call_identifier, const char *ca
 // Public functions
 //////////////////////////////////////////////////
 
-status_t timeline_init(TimelineNode **timeline) {
+int timeline_init(TimelineNode **timeline) {
   PBL_LOG_DBG("Starting to build list.");
-  status_t rv = pin_db_each(prv_each, timeline);
+  int rv = pin_db_each(prv_each, timeline);
   prv_prune_ordered_timeline_list(timeline);
   prv_set_indices(*timeline);
   PBL_LOG_DBG("Finished building list.");
@@ -480,7 +482,7 @@ status_t timeline_init(TimelineNode **timeline) {
 }
 
 bool timeline_add(TimelineItem *item) {
-  return (S_SUCCESS == pin_db_insert_item(item));
+  return (0 == pin_db_insert_item(item));
 }
 
 bool timeline_exists(Uuid *id) {
@@ -489,7 +491,7 @@ bool timeline_exists(Uuid *id) {
 
 bool timeline_remove(const Uuid *id) {
   // Use BlobDB directly in order to emit the BlobDB delete event
-  return (S_SUCCESS == blob_db_delete(BlobDBIdPins, (uint8_t *)id, UUID_SIZE));
+  return (0 == blob_db_delete(BlobDBIdPins, (uint8_t *)id, UUID_SIZE));
 }
 
 TimelineIterDirection timeline_direction_for_item(TimelineItem *item, TimelineNode *timeline,
@@ -523,7 +525,7 @@ bool timeline_get_originator_id(const TimelineItem *item, Uuid *uuid) {
   switch (item->header.type) {
     case TimelineItemTypeReminder:
       // Follow the parent id to get to the owner pin
-      if (pin_db_get(&item->header.parent_id, &pin) != S_SUCCESS) {
+      if (pin_db_get(&item->header.parent_id, &pin) != 0) {
         *uuid = UUID_INVALID;
         return false;
       }
@@ -532,7 +534,7 @@ bool timeline_get_originator_id(const TimelineItem *item, Uuid *uuid) {
     case TimelineItemTypePin:
     case TimelineItemTypeNotification:
       // Some notifications have parent pins, some don't. If this one has a parent pin, follow it
-      if (pin_db_get(&item->header.parent_id, &pin) == S_SUCCESS) {
+      if (pin_db_get(&item->header.parent_id, &pin) == 0) {
         pin_p = &pin;
       } else {
         pin_p = item;
@@ -573,8 +575,8 @@ bool timeline_iter_remove_node_with_id(TimelineNode **head, Uuid *key) {
   }
 }
 
-status_t timeline_iter_init(Iterator *iter, TimelineIterState *iter_state, TimelineNode **head,
-                            TimelineIterDirection direction, time_t timestamp) {
+int timeline_iter_init(Iterator *iter, TimelineIterState *iter_state, TimelineNode **head,
+                       TimelineIterDirection direction, time_t timestamp) {
   iter_state->direction = direction;
   iter_state->start_time = timestamp;
   iter_state->midnight = time_util_get_midnight_of(timestamp);
@@ -585,11 +587,11 @@ status_t timeline_iter_init(Iterator *iter, TimelineIterState *iter_state, Timel
                                       iter_state->show_all_day_events);
   if (node == nullptr) {
     iter_init(iter, prv_iter_dummy, prv_iter_dummy, iter_state);
-    return S_NO_MORE_ITEMS;
+    return -ENOENT;
   }
 
-  status_t rv = pin_db_get(&node->id, &iter_state->pin);
-  if (rv != S_SUCCESS) {
+  int rv = pin_db_get(&node->id, &iter_state->pin);
+  if (rv != 0) {
     iter_state->pin = (TimelineItem){};
     iter_init(iter, prv_iter_dummy, prv_iter_dummy, iter_state);
     return rv;
@@ -756,7 +758,7 @@ static void prv_perform_ancs_negative_action(const TimelineItem *item,
 static void prv_get_pin_and_push_pin_window(void *data) {
   Uuid *parent_id = data;
   TimelineItem *pin = applib_malloc(sizeof(TimelineItem)); // cleaned-up by the modal
-  if (pin && pin_db_get(parent_id, pin) == S_SUCCESS) {
+  if (pin && pin_db_get(parent_id, pin) == 0) {
     timeline_pin_window_push_modal(pin);
   } else {
     PBL_LOG_ERR("Failed to fetch parent pin");
@@ -858,7 +860,7 @@ void timeline_invoke_action(const TimelineItem *item, const TimelineItemAction *
       const char *caller_id = attribute_get_string(&item->attr_list, AttributeIdTitle, "Unknown");
       prv_put_outgoing_call_event(item->header.ancs_uid, caller_id);
       notifications_handle_notification_action_result(nullptr);
-      ancs_perform_action(item->header.ancs_uid, ActionIDPositive);
+      ancs_perform_action(item->header.ancs_uid, PBL_BT_ANCS_ACTION_POSITIVE);
       break;
     }
     // TODO: a positive action is not necessarily a dismiss
@@ -947,7 +949,7 @@ static const PrivateDataSourceInfo s_data_sources[] = {
 };
 
 const char *timeline_get_private_data_source(Uuid *parent_id) {
-  for (int i = 0; i < (int)ARRAY_LENGTH(s_data_sources); i++) {
+  for (int i = 0; i < (int)PBL_ARRAY_SIZE(s_data_sources); i++) {
     if (uuid_equal(parent_id, &s_data_sources[i].id)) {
       return s_data_sources[i].name;
     }

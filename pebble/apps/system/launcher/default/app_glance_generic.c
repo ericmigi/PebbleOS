@@ -8,7 +8,6 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/timeline/timeline_resources.h>
 #include <pbl/util/struct.h>
 #include <pbl/util/units.h>
 
@@ -18,6 +17,7 @@
 #include <applib/template_string.h>
 #include <applib/ui/kino/kino_reel.h>
 #include <apps/system/timeline/text_node.h>
+#include <pebble/services/timeline/timeline_resources.h>
 #include <process_management/app_install_manager.h>
 #include <process_management/pebble_process_info.h>
 
@@ -49,7 +49,7 @@ typedef struct LauncherAppGlanceGeneric {
 static KinoReel *prv_get_icon(LauncherAppGlanceStructured *structured_glance) {
   LauncherAppGlanceGeneric *generic_glance =
       launcher_app_glance_structured_get_data(structured_glance);
-  return NULL_SAFE_FIELD_ACCESS(generic_glance, displayed_icon, nullptr);
+  return PBL_NULL_SAFE_FIELD_ACCESS(generic_glance, displayed_icon, nullptr);
 }
 
 static void prv_generic_glance_destroy_displayed_icon(LauncherAppGlanceGeneric *generic_glance) {
@@ -261,7 +261,7 @@ static void prv_current_slice_updated(LauncherAppGlance *glance) {
 static const char *prv_get_title(LauncherAppGlanceStructured *structured_glance) {
   LauncherAppGlanceGeneric *generic_glance =
       launcher_app_glance_structured_get_data(structured_glance);
-  return NULL_SAFE_FIELD_ACCESS(generic_glance, title_buffer, nullptr);
+  return PBL_NULL_SAFE_FIELD_ACCESS(generic_glance, title_buffer, nullptr);
 }
 
 static void prv_generic_glance_dynamic_text_node_update(

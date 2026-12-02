@@ -4,8 +4,9 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <pbl/services/activity/activity_algorithm.h>
 #include <pbl/util/size.h>
+
+#include <pebble/services/activity/activity_algorithm.h>
 
 // ----------------------------------------------------------------
 // Sample captured at: 2015-08-18 22:15:00 local, 2015-08-19 05:15:00 GMT
@@ -459,6 +460,6 @@ AlgMinuteFileSampleV5 *activity_sample_sleep_v1_1(int *len) {
     {0, 0x67, 32},
     {0, 0x55, 0},
   };
-  *len = ARRAY_LENGTH(samples);
+  *len = PBL_ARRAY_SIZE(samples);
   return samples;
 }

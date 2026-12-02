@@ -9,14 +9,14 @@
 #include "ui.h"
 
 #include <pbl/i18n/i18n.h>
-#include <pbl/services/activity/health_util.h>
-#include <pbl/services/time.h>
 #include <pbl/util/size.h>
 #include <pbl/util/units.h>
 
 #include <applib/pbl_std/pbl_std.h>
 #include <applib/platform.h>
 #include <applib/ui/kino/kino_layer.h>
+#include <pebble/services/activity/health_util.h>
+#include <pebble/services/time.h>
 #include <resource/resource_ids.auto.h>
 
 // Compile-time display offset calculations
@@ -260,7 +260,7 @@ Layer *health_sleep_summary_card_create(HealthData *health_data) {
     .icon = kino_reel_create_with_resource(RESOURCE_ID_HEALTH_APP_SLEEP),
     .progress_bar =
         {
-          .num_segments = ARRAY_LENGTH(s_sleep_summary_progress_segments),
+          .num_segments = PBL_ARRAY_SIZE(s_sleep_summary_progress_segments),
           .segments = s_sleep_summary_progress_segments,
         },
     .health_data = health_data,

@@ -6,8 +6,8 @@
 #include <pbl/drivers/uart.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mutex.h>
+#include <pbl/kernel/print.h>
 #include <pbl/kernel/sched.h>
-#include <pbl/mcu/interrupts.h>
 
 #include <console/console_private.h>
 
@@ -22,7 +22,7 @@ static PBL_MUTEX_DEFINE(s_tx_lock);
 static char s_last_char = '\n';
 
 static bool prv_can_lock(void) {
-  return !(pbl_irq_is_locked() || mcu_state_is_isr() || !pbl_kernel_is_running() ||
+  return !(pbl_irq_is_locked() || pbl_in_isr() || !pbl_kernel_is_running() ||
            pbl_sched_is_locked());
 }
 
@@ -60,6 +60,28 @@ void pbl_console_write(const char *data, size_t len) {
   pbl_console_lock();
   pbl_console_write_raw(data, len);
   pbl_console_unlock();
+}
+
+void pbl_console__write_text(const char *data, size_t len) {
+  size_t start = 0;
+
+  pbl_console_lock();
+  for (size_t i = 0; i < len; i++) {
+    if (data[i] == '\n') {
+      pbl_console_write_raw(&data[start], i - start);
+      pbl_console_write_raw("\r\n", 2);
+      start = i + 1;
+    }
+  }
+  pbl_console_write_raw(&data[start], len - start);
+  pbl_console_unlock();
+}
+
+void pbl_console_early_init(void) {
+  const struct pbl_uart_config cfg = {.baudrate = CONFIG_CONSOLE_BAUDRATE};
+
+  (void)pbl_uart_early_init(CONSOLE_UART, &cfg);
+  pbl_print_set_output(pbl_console__write_text);
 }
 
 void pbl_console_log_begin(void) {
@@ -107,6 +129,7 @@ PBL_SHELL_DEFINE(shell_uart, "pebble> ", &s_shell_api, nullptr);
 
 #endif
 
+#ifdef CONFIG_CONSOLE_INPUT
 static void prv_text_input(char c) {
 #ifdef CONFIG_SHELL
   pbl_shell_input_from_isr(&shell_uart, c);
@@ -133,3 +156,4 @@ void pbl_console_set_rx_enabled(bool enabled) {
   }
   pbl_irq_unlock();
 }
+#endif

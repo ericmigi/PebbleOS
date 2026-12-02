@@ -4,17 +4,17 @@
 #include <stdio.h>
 
 #include <pbl/fs/fs.h>
-#include <pbl/services/app_cache.h>
-#include <pbl/services/app_session.h>
-#include <pbl/services/blob_db/app_db.h>
-#include <pbl/services/process_management/app_storage.h>
-#include <pbl/services/time.h>
 #include <pbl/util/build_id.h>
 #include <pbl/util/units.h>
 
 #include <apps/system_app_ids.h>
 #include <clar.h>
 #include <fixtures/load_test_resources.h>
+#include <pebble/services/app_cache.h>
+#include <pebble/services/app_session.h>
+#include <pebble/services/blob_db/app_db.h>
+#include <pebble/services/process_management/app_storage.h>
+#include <pebble/services/time.h>
 #include <pebble_asserts.h>
 #include <process_management/app_install_manager.h>
 #include <process_management/pebble_process_info.h>
@@ -48,8 +48,8 @@ const char *app_custom_get_title(AppInstallId app_id) {
   return "";
 }
 
-status_t pin_db_delete_with_parent(const TimelineItemId *parent_id) {
-  return S_SUCCESS;
+int pin_db_delete_with_parent(const TimelineItemId *parent_id) {
+  return 0;
 }
 
 bool pin_db_exists_with_parent(const TimelineItemId *parent_id) {

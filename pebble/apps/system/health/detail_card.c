@@ -5,8 +5,6 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/time.h>
-#include <pbl/services/activity/health_util.h>
-#include <pbl/services/time.h>
 #include <pbl/util/size.h>
 #include <pbl/util/units.h>
 
@@ -14,6 +12,8 @@
 #include <applib/pbl_std/pbl_std.h>
 #include <applib/platform.h>
 #include <kernel/events.h>
+#include <pebble/services/activity/health_util.h>
+#include <pebble/services/time.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
 #include <shell/system_theme.h>
@@ -336,7 +336,7 @@ static void prv_draw_progress_bar_in_zone(GContext *ctx, const GRect *zone_rect,
   };
 
   HealthProgressBar progress_bar = {
-    .num_segments = ARRAY_LENGTH(segments),
+    .num_segments = PBL_ARRAY_SIZE(segments),
     .segments = segments,
   };
 
@@ -453,7 +453,7 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
     };
 
     HealthProgressBar progress_bar = {
-      .num_segments = ARRAY_LENGTH(segments),
+      .num_segments = PBL_ARRAY_SIZE(segments),
       .segments = segments,
     };
 
@@ -675,7 +675,7 @@ void health_detail_card_configure(HealthDetailCard *detail_card,
     detail_card->subtitles = config->subtitles;
   }
   detail_card->daily_avg = config->daily_avg;
-  detail_card->max_progress = MAX(config->weekly_max, detail_card->daily_avg);
+  detail_card->max_progress = PBL_MAX(config->weekly_max, detail_card->daily_avg);
   detail_card->max_progress = detail_card->max_progress * 11 / 10; // add 10%;
   if (config->num_zones) {
     detail_card->num_zones = config->num_zones;

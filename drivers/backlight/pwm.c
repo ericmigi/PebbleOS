@@ -9,7 +9,7 @@
 #include <pbl/util/misc.h>
 
 static const struct pbl_backlight_pwm *prv_get(const struct pbl_backlight *bl) {
-  return container_of(bl, const struct pbl_backlight_pwm, backlight);
+  return PBL_CONTAINER_OF(bl, const struct pbl_backlight_pwm, backlight);
 }
 
 static int prv_init(const struct pbl_backlight *bl) {
@@ -23,7 +23,7 @@ static int prv_init(const struct pbl_backlight *bl) {
     }
   }
 
-  return pbl_device_init(&dev->pwm.ctrl->dev);
+  return 0;
 }
 
 static int prv_set_brightness(const struct pbl_backlight *bl, uint8_t brightness) {

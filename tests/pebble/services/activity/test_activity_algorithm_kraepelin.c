@@ -10,28 +10,27 @@
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/kraepelin/kraepelin.h>
-#include <pbl/services/activity/activity.h>
-#include <pbl/services/activity/activity_algorithm.h>
-#include <pbl/services/activity/activity_private.h>
-#include <pbl/services/activity/kraepelin/activity_algorithm_kraepelin.h>
-#include <pbl/services/battery/battery_state.h>
-#include <pbl/services/data_logging/data_logging_service.h>
-#include <pbl/services/hrm/hrm_manager_private.h>
-#include <pbl/services/light_level.h>
 #include <pbl/settings/settings.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
+#include <pbl/vanhees/vanhees.h>
 
 #include <applib/accel_service.h>
 #include <applib/data_logging.h>
 #include <applib/health_service.h>
 #include <clar.h>
-#include <services/activity/kraepelin/activity_algorithm_kraepelin.h>
+#include <pebble/services/activity/activity.h>
+#include <pebble/services/activity/activity_algorithm.h>
+#include <pebble/services/activity/activity_private.h>
+#include <pebble/services/activity/kraepelin/activity_algorithm_kraepelin.h>
+#include <pebble/services/battery/battery_state.h>
+#include <pebble/services/data_logging/data_logging_service.h>
+#include <pebble/services/hrm/hrm_manager_private.h>
+#include <pebble/services/light_level.h>
 
 // Stubs
 
 // Fakes
-#include <pbl/services/time.h>
 #include <pbl/util/units.h>
 
 #include <fake_accel_service.h>
@@ -39,6 +38,7 @@
 #include <fake_rtc.h>
 #include <fake_spi_flash.h>
 #include <fake_sys_work.h>
+#include <pebble/services/time.h>
 
 #define ASSERT_EQUAL_I(i1, i2, file, line) \
   clar__assert_equal_i((i1), (i2), file, line, #i1 " != " #i2, 1)
@@ -73,6 +73,18 @@ static int s_hrm_live_subscriptions;
 static uint16_t s_hrm_last_expire_s;
 static bool s_hrm_activity_tracking_enabled;
 static HRMActivityScene s_hrm_activity_scene;
+
+// Sleep algorithm pref, and what the van Hees stub returns from pbl_vanhees_minute_update()
+static ActivitySleepAlgorithm s_sleep_algorithm;
+static bool s_vanhees_next_valid;
+static bool s_vanhees_next_inactive;
+static uint32_t s_vanhees_num_samples;
+
+// Verdicts passed to pbl_kraepelin_set_sleep_minute() and not yet used by an update
+static int s_kalg_num_pending_verdicts;
+static bool s_kalg_last_verdict;
+// Updates that had a verdict
+static int s_kalg_num_verdict_updates;
 
 static struct pbl_tm s_start_time_tm = {.tm_hour = 17, .tm_mday = 1, .tm_mon = 0, .tm_year = 115};
 
@@ -131,6 +143,10 @@ void hrm_manager_set_activity_scene(HRMActivityScene scene) {
 
 bool activity_prefs_hrm_activity_tracking_is_enabled(void) {
   return s_hrm_activity_tracking_enabled;
+}
+
+ActivitySleepAlgorithm activity_prefs_get_sleep_algorithm(void) {
+  return s_sleep_algorithm;
 }
 
 bool activity_tracking_on(void) {
@@ -196,7 +212,7 @@ DataLoggingResult dls_log(DataLoggingSession *logging_session, const void *data,
 
   AlgMinuteDLSRecord *records = (AlgMinuteDLSRecord *)data;
   for (int i = 0; i < num_items; i++) {
-    cl_assert(s_num_dls_records < ARRAY_LENGTH(s_dls_records));
+    cl_assert(s_num_dls_records < PBL_ARRAY_SIZE(s_dls_records));
     s_dls_records[s_num_dls_records++] = records[i];
   }
 
@@ -303,6 +319,31 @@ void pbl_kraepelin_activities_update(struct pbl_kraepelin *state, time_t utc_now
                                      uint32_t resting_calories, uint32_t active_calories,
                                      uint32_t distance_mm, bool shutting_down,
                                      pbl_kraepelin_session_cb_t sessions_cb, void *context) {
+  cl_assert(s_kalg_num_pending_verdicts <= 1);
+  s_kalg_num_verdict_updates += s_kalg_num_pending_verdicts;
+  s_kalg_num_pending_verdicts = 0;
+}
+
+void pbl_kraepelin_set_sleep_minute(struct pbl_kraepelin *state, bool asleep) {
+  s_kalg_num_pending_verdicts++;
+  s_kalg_last_verdict = asleep;
+}
+
+uint32_t pbl_vanhees_state_size(void) {
+  return 1;
+}
+
+void pbl_vanhees_init(struct pbl_vanhees *state) {
+}
+
+void pbl_vanhees_analyze_samples(struct pbl_vanhees *state,
+                                 const struct pbl_vanhees_sample *samples, uint32_t num_samples) {
+  s_vanhees_num_samples += num_samples;
+}
+
+bool pbl_vanhees_minute_update(struct pbl_vanhees *state, bool *inactive) {
+  *inactive = s_vanhees_next_valid && s_vanhees_next_inactive;
+  return s_vanhees_next_valid;
 }
 
 time_t pbl_kraepelin_activity_last_processed_time(struct pbl_kraepelin *state,
@@ -453,6 +494,12 @@ void test_activity_algorithm_kraepelin__initialize(void) {
   s_hrm_last_expire_s = 0;
   s_hrm_activity_tracking_enabled = true;
   s_hrm_activity_scene = HRMActivityScene_Default;
+  s_sleep_algorithm = ActivitySleepAlgorithm_Kraepelin;
+  s_vanhees_next_valid = false;
+  s_vanhees_next_inactive = false;
+  s_vanhees_num_samples = 0;
+  s_kalg_num_pending_verdicts = 0;
+  s_kalg_num_verdict_updates = 0;
   activity_algorithm_init(&s_sample_rate);
 }
 
@@ -638,7 +685,7 @@ void test_activity_algorithm_kraepelin__get_flash_minute_history(void) {
   start = start_utc;
   while (num_records_left) {
     uint32_t chunk;
-    chunk = MIN(10, num_records_left);
+    chunk = PBL_MIN(10, num_records_left);
     time_t first_ts = start;
     activity_algorithm_get_minute_history(&retrieve[num_records_found], &chunk, &first_ts);
     cl_assert_equal_i(start, first_ts);
@@ -672,7 +719,7 @@ void test_activity_algorithm_kraepelin__get_minute_heart_rate(void) {
   memset(bpm, 0xA5, sizeof(bpm));
   // Starting just past the minute to test that it is rounded down
   const time_t start = start_utc - (num_empty * PBL_SEC_PER_MIN) + 5;
-  cl_assert(activity_algorithm_get_minute_heart_rate(bpm, ARRAY_LENGTH(bpm), start));
+  cl_assert(activity_algorithm_get_minute_heart_rate(bpm, PBL_ARRAY_SIZE(bpm), start));
   for (int i = 0; i < num_empty; i++) {
     cl_assert_equal_i(bpm[i], 0);
   }
@@ -780,7 +827,7 @@ void test_activity_algorithm_kraepelin__sleep_post_process(void) {
       },
     };
 
-    uint16_t session_entries = ARRAY_LENGTH(sessions);
+    uint16_t session_entries = PBL_ARRAY_SIZE(sessions);
     activity_algorithm_post_process_sleep_sessions(session_entries, sessions);
     cl_assert_equal_i(sessions[0].type, ActivitySessionType_Nap);
     cl_assert_equal_i(sessions[1].type, ActivitySessionType_RestfulNap);
@@ -795,7 +842,7 @@ void test_activity_algorithm_kraepelin__sleep_post_process(void) {
       },
     };
 
-    uint16_t session_entries = ARRAY_LENGTH(sessions);
+    uint16_t session_entries = PBL_ARRAY_SIZE(sessions);
     activity_algorithm_post_process_sleep_sessions(session_entries, sessions);
     cl_assert_equal_i(sessions[0].type, ActivitySessionType_Sleep);
   }
@@ -814,7 +861,7 @@ void test_activity_algorithm_kraepelin__sleep_post_process(void) {
       },
     };
 
-    uint16_t session_entries = ARRAY_LENGTH(sessions);
+    uint16_t session_entries = PBL_ARRAY_SIZE(sessions);
     activity_algorithm_post_process_sleep_sessions(session_entries, sessions);
     cl_assert_equal_i(sessions[0].type, ActivitySessionType_Nap);
     cl_assert_equal_i(sessions[1].type, ActivitySessionType_Nap);
@@ -829,7 +876,7 @@ void test_activity_algorithm_kraepelin__sleep_post_process(void) {
       },
     };
 
-    uint16_t session_entries = ARRAY_LENGTH(sessions);
+    uint16_t session_entries = PBL_ARRAY_SIZE(sessions);
     activity_algorithm_post_process_sleep_sessions(session_entries, sessions);
     cl_assert_equal_i(sessions[0].type, ActivitySessionType_Sleep);
   }
@@ -843,7 +890,7 @@ void test_activity_algorithm_kraepelin__sleep_post_process(void) {
       },
     };
 
-    uint16_t session_entries = ARRAY_LENGTH(sessions);
+    uint16_t session_entries = PBL_ARRAY_SIZE(sessions);
     activity_algorithm_post_process_sleep_sessions(session_entries, sessions);
     cl_assert_equal_i(sessions[0].type, ActivitySessionType_Sleep);
   }
@@ -864,7 +911,7 @@ void test_activity_algorithm_kraepelin__sleep_post_process(void) {
         .ongoing = true,
       },
     };
-    uint16_t session_entries = ARRAY_LENGTH(sessions);
+    uint16_t session_entries = PBL_ARRAY_SIZE(sessions);
     activity_algorithm_post_process_sleep_sessions(session_entries, sessions);
     cl_assert_equal_i(sessions[0].type, ActivitySessionType_Sleep);
     cl_assert_equal_i(sessions[1].type, ActivitySessionType_RestfulSleep);
@@ -879,7 +926,7 @@ void test_activity_algorithm_kraepelin__sleep_post_process(void) {
       },
     };
 
-    uint16_t session_entries = ARRAY_LENGTH(sessions);
+    uint16_t session_entries = PBL_ARRAY_SIZE(sessions);
     activity_algorithm_post_process_sleep_sessions(session_entries, sessions);
     cl_assert_equal_i(sessions[0].type, ActivitySessionType_Sleep);
   }
@@ -1154,4 +1201,38 @@ void test_activity_algorithm_kraepelin__hrm_released_on_deinit(void) {
 
   // For the cleanup
   activity_algorithm_init(&s_sample_rate);
+}
+
+// ---------------------------------------------------------------------------------------
+// The van Hees classifier always gets the samples, but only decides when it is selected
+void test_activity_algorithm_kraepelin__sleep_algorithm(void) {
+  const int k_num_minutes = 5;
+  AlgMinuteDLSSample minute_data[k_num_minutes];
+  prv_create_test_data(k_num_minutes, minute_data);
+
+  s_vanhees_next_valid = true;
+  s_vanhees_next_inactive = true;
+  prv_feed_minute_data(k_num_minutes, minute_data, false /*simulate_bg_delays*/);
+  cl_assert_equal_i(s_vanhees_num_samples, k_num_minutes * s_sample_rate);
+  cl_assert_equal_i(s_kalg_num_verdict_updates, 0);
+
+  s_sleep_algorithm = ActivitySleepAlgorithm_VanHees;
+  prv_feed_minute_data(k_num_minutes, minute_data, false /*simulate_bg_delays*/);
+  cl_assert_equal_i(s_kalg_num_verdict_updates, k_num_minutes);
+  cl_assert(s_kalg_last_verdict);
+
+  s_vanhees_next_inactive = false;
+  prv_feed_minute_data(1, minute_data, false /*simulate_bg_delays*/);
+  cl_assert(!s_kalg_last_verdict);
+
+  // Without enough history, the minute is not a sleep minute
+  s_vanhees_next_inactive = true;
+  s_vanhees_next_valid = false;
+  prv_feed_minute_data(1, minute_data, false /*simulate_bg_delays*/);
+  cl_assert_equal_i(s_kalg_num_verdict_updates, k_num_minutes + 2);
+  cl_assert(!s_kalg_last_verdict);
+
+  s_sleep_algorithm = ActivitySleepAlgorithm_Kraepelin;
+  prv_feed_minute_data(k_num_minutes, minute_data, false /*simulate_bg_delays*/);
+  cl_assert_equal_i(s_kalg_num_verdict_updates, k_num_minutes + 2);
 }

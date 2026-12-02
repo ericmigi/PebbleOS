@@ -26,10 +26,10 @@ target_sources(app PRIVATE src/main.c)
 ```
 
 ```c
-#include <pbl/logging/logging.h>
+#include <stdio.h>
 
 int main(void) {
-  PBL_LOG_ALWAYS("Hello World! %s", CONFIG_BOARD);
+  printf("Hello World! %s\n", CONFIG_BOARD_TARGET);
 
   return 0;
 }
@@ -56,8 +56,8 @@ from another shell, then restart the emulator with `system_reset` in the
 QEMU monitor:
 
 ```text
-* - 00:00:00.000 init.c:38> *** Booting PebbleOS v4.45.0 ***
-* - 00:00:00.004 main.c:7> Hello World! qemu_emery
+*** Booting PebbleOS v4.47.0 ***
+Hello World! qemu_emery
 ```
 
 Plain CMake needs to be told where PebbleOS is, with the `PEBBLEOS_BASE`
@@ -71,6 +71,8 @@ cmake --build build
 
 The image is `pebbleos.elf`, `.hex` and `.bin` in the build directory,
 whatever the application calls its project.
+
+An application can also be written in Rust; see {doc}`rust`.
 
 ## Before main()
 
@@ -101,11 +103,14 @@ on top of the board's defconfig (see {doc}`kconfig`):
 | `prj_<variant>.conf` | What a variant (`--variant`) adds |
 | `boards/<board>.conf` | What it enables or tunes on one board |
 | `boards/<board>_<variant>.conf` | The same, for one variant only |
+| `boards/<board>_<core>.conf` | The same, for one core of the board; `<board>_<board variant>.conf` for one board variant, `<board>_<core>_<board variant>.conf` for both |
 | `Kconfig` | The application's own options |
 | `roles.yml` | The device of each role, over the board's; see {ref}`devicetree-roles` |
 | `boards/<board>.roles.yml` | The same, on one board |
+| `boards/<board>_<core>.roles.yml` | The same, on one core of the board, and likewise for a board variant |
 | `app.overlay` | Changes to the board's devicetree; see {ref}`devicetree-overlays` |
 | `boards/<board>.overlay` | The same, on one board |
+| `boards/<board>_<core>.overlay` | The same, on one core of the board, and likewise for a board variant |
 
 An application with a `Kconfig` makes it the root of the configuration
 tree: it defines its options and sources PebbleOS's with
@@ -114,11 +119,11 @@ precedence over PebbleOS's own.
 
 Driver classes, subsystems and optional kernel features are off unless
 the application asks for them, e.g. `CONFIG_ACCEL=y` or `CONFIG_BT=y`: a
-board's defconfig only selects its SoC, platform, boot chain and console
+board's defconfig only selects its SoC, boot chain and console
 UART, so `hello_world` builds little more than the kernel. Even the
-console and logging are the application's choice: `hello_world` enables
-them with `CONFIG_CONSOLE=y` and `CONFIG_LOG=y` in its `prj.conf`. The drivers follow from the board's
-{doc}`devicetree`, and the buses and supplies they use from the drivers.
+console is the application's choice: `hello_world` enables it, and
+`printf()` on it, with `CONFIG_CONSOLE=y` and `CONFIG_CONSOLE_STDOUT=y` in its
+`prj.conf`. The drivers follow from the board's {doc}`devicetree`, and the buses and supplies they use from the drivers.
 What an application does with the hardware, such as the firmware's
 backlight levels on `obelix`, goes in the application's
 `boards/obelix.conf`.
@@ -127,3 +132,21 @@ The firmware is built the same way, from `pebble/CMakeLists.txt`, and its
 configuration follows the same layout: `pebble/prj.conf`,
 `pebble/prj_normal.conf`, `pebble/prj_prf.conf`, `pebble/boards/` and
 `pebble/Kconfig`.
+
+(application-images)=
+
+## Images
+
+A build flashes images: the application, and those it boots with, such as
+a bootloader. An application adds one from an Intel HEX file placed in a
+partition of the flash it runs from:
+
+```cmake
+pbl_image(bootloader HEX bootloader.hex PARTITION bootloader)
+```
+
+What the file has in that flash has to fall in the partition; what it has
+elsewhere, such as RAM, is left out. Images flash in the order added, the
+application last, and the build lists them in `images.yaml`. The first is
+the one the boot ROM starts, so what the ROM reads to start it is flashed
+with it. `pbl run` flashes them all, or those given with `--image`.
