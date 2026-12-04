@@ -214,29 +214,35 @@ static int prv_cmd_audit_delay(const struct pbl_shell *sh, size_t argc, char **a
   pbl_shell_print(sh, "busy wait 1000000 us: %" PRIu32 " ms", elapsed_ms);
 
   // Short busy waits against the cycle counter, without interruptions.
-  static uint32_t s_took_ns[500];
+  enum { DELAY_SAMPLES = 500 };
+  uint32_t *took_ns = pbl_malloc(DELAY_SAMPLES * sizeof(*took_ns));
+  if (!took_ns) {
+    pbl_shell_print(sh, "out of memory");
+    return -ENOMEM;
+  }
   pbl_irq_lock();
   pbl_busy_wait_us(1); // warm the cache
-  for (uint32_t i = 0; i < PBL_ARRAY_SIZE(s_took_ns); i++) {
+  for (uint32_t i = 0; i < DELAY_SAMPLES; i++) {
     uint32_t start = pbl_cycle_get_32();
     pbl_busy_wait_us(2 * i + 1);
-    s_took_ns[i] =
+    took_ns[i] =
         (uint32_t)(((uint64_t)(pbl_cycle_get_32() - start) * 1000000000U) / pbl_cycles_per_sec());
   }
   pbl_irq_unlock();
 
   uint32_t short_waits = 0;
   uint32_t max_over_ns = 0;
-  for (uint32_t i = 0; i < PBL_ARRAY_SIZE(s_took_ns); i++) {
+  for (uint32_t i = 0; i < DELAY_SAMPLES; i++) {
     uint32_t ns = (2 * i + 1) * 1000U;
-    if (s_took_ns[i] < ns) {
+    if (took_ns[i] < ns) {
       pbl_shell_print(sh, "busy wait %" PRIu32 " us: took %" PRIu32 " ns", ns / 1000U,
-                      s_took_ns[i]);
+                      took_ns[i]);
       short_waits++;
-    } else if (s_took_ns[i] - ns > max_over_ns) {
-      max_over_ns = s_took_ns[i] - ns;
+    } else if (took_ns[i] - ns > max_over_ns) {
+      max_over_ns = took_ns[i] - ns;
     }
   }
+  pbl_free(took_ns);
   pbl_shell_print(sh, "busy wait 1..999 us: %" PRIu32 " short, at most %" PRIu32 " ns over",
                   short_waits, max_over_ns);
   return 0;

@@ -15,6 +15,9 @@ SECTIONS
         *ssd1681.c.obj(.bss.dt_display_state)
         *samsa_runtime.c.obj(.bss.s_worker_arena .bss.s_worker_scratch)
         *bt.c.obj(.bss.s_ctrl_stack)
+        *os_msys.c.obj(.bss.os_msys_1_data)
+        *transport.c.obj(.bss.pool_acl_buf)
+        *ble_att_svr.c.obj(.bss.ble_att_svr_prep_entry_mem)
         __esp32_ble_exchange_bss_end = .;
     } > ESP32_BLE_FREE_EXCHANGE
 
@@ -24,6 +27,8 @@ SECTIONS
         *work.c.obj(.bss.s_sys_stack .bss.s_sys_high_stack)
         *sched.c.obj(.bss.s_idle_stack)
         *nimble_port_pebble.c.obj(.bss.s_host_stack)
+        *ble_gattc.c.obj(.bss.ble_gattc_proc_mem)
+        *ble_sm.c.obj(.bss.ble_sm_proc_mem)
         __esp32_ble_dram_bss_end = .;
     } > ESP32_BLE_FREE_DRAM
 }
