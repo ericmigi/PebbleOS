@@ -1,12 +1,14 @@
 # PebbleOS for e-ink devices
 
-[Install on Xteink](#xteink-x4-and-x4-pro) · [Install on T-Deck Pro](#lilygo-t-deck-pro) · [Build for BOOX Picco](#boox-picco) · [Set up the Pebble mobile app](#pebble-mobileapp-and-json-device-profiles) · [Build and test](#build-firmware-from-source)
+[Install on Xteink](#xteink-x4-and-x4-pro) · [Install on T-Deck Pro](#lilygo-t-deck-pro) · [Install on Watchy](#sqfmi-watchy-v10) · [Build for BOOX Picco](#boox-picco) · [Set up the Pebble mobile app](#pebble-mobileapp-and-json-device-profiles) · [Build and test](#build-firmware-from-source)
 
 | Device | Firmware board | App target |
 | --- | --- | --- |
 | Xteink X4 | `xteink_x4` | `xteinkx4` native RISC-V |
 | Xteink X4 Pro | `xteink_x4_pro` | `xteinkx4pro` native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa |
 | LilyGO T-Deck Pro | `t_deck_pro` | `tdeckpro` native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa |
+| SQFMI Watchy v1.0 | `watchy_v1` | Compatible Flint, Diorite or Aplite ARM apps through Samsa |
+| SQFMI Watchy v3 | `watchy_v3` | `watchy` native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa. Experimental build target. |
 | BOOX Picco | `boox_picco` | `xteinkx4pro` native Xtensa. Experimental build target. |
 
 [Firmware prereleases and downloads](https://github.com/ericmigi/PebbleOS/releases)
@@ -232,8 +234,16 @@ Picco is outside the prerelease build matrix and hardware testing is still open.
 ## SQFMI Watchy v1.0
 
 The original ESP32-PICO-D4 Watchy uses the `watchy_v1` target. It runs PebbleOS
-on its 200 × 200 display and installs Flint watchfaces over USB. See the
-[v1.0 schematic and build, backup, and sideloading instructions](watchy/legacy-bringup.md).
+at 200 × 200 on the SSD1681 display with the four active-high buttons, DS3231
+RTC, and Bluetooth LE. Import the
+[Watchy v1.0 MobileApp profile](watchy/watchy-v1-mobile-profile.json) (`wtyv1`)
+in CoreApp to pair over BLE, sync time, receive notifications, take BLE
+screenshots, and install Flint watchfaces directly from the Pebble App Store
+(running through Samsa at 144 × 168 centered in a white frame; apps up to ~21 KB
+binary size fit the ESP32 app segment). USB sideloading also works. Battery
+sensing, accelerometer, vibration, and native LX6 apps still use stubs or need
+drivers. See the
+[v1.0 schematic and build, backup, flashing and sideloading instructions](watchy/legacy-bringup.md).
 
 ## SQFMI Watchy v3
 
@@ -270,6 +280,8 @@ Install a build from the [MobileApp `eink-devices` branch](https://github.com/er
 1. Save the device's `.json` profile to Files or Downloads on your phone. For
    the LilyGO T-Deck Pro, download
    [mobile-profile.json](https://raw.githubusercontent.com/ericmigi/PebbleOS/eink-devices/extras/t-deck-pro/mobile-profile.json).
+   For the SQFMI Watchy v1.0, download
+   [watchy-v1-mobile-profile.json](https://raw.githubusercontent.com/ericmigi/PebbleOS/eink-devices/extras/eink-devices/watchy/watchy-v1-mobile-profile.json).
 2. In the Pebble app, open **Devices** and tap **Import profile** in the top
    bar. Choose the JSON file. The app confirms the import with the device name
    and keeps the profile on that phone.
@@ -339,7 +351,7 @@ Install the host packages and the ARM PebbleOS SDK described in the [getting-sta
 
 ```sh
 git clone --branch v5.5.5 --depth 1 https://github.com/espressif/esp-idf.git ../esp-idf
-../esp-idf/install.sh esp32c3,esp32s3
+../esp-idf/install.sh esp32,esp32c3,esp32s3
 . ../esp-idf/export.sh
 . .venv/bin/activate
 riscv32-esp-elf-gcc --version

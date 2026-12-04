@@ -26,31 +26,28 @@ its existing firmware after the test.
 
 ## PebbleOS on revision 1.0
 
-The `watchy_v1` target runs PebbleOS on the original ESP32 LX6. The
-launcher, SSD1681 updates, DS3231 clock, flash writes and USB sideloading
-were tested on a revision 1.0 watch. The system renders at 200 × 200. A
-Flint watchface runs through Samsa at 144 × 168, centered in a white frame.
-The watch has four active-high buttons with external pull-downs.
+The `watchy_v1` target runs PebbleOS on the original ESP32 LX6 (160 MHz CPU /
+80 MHz APB via 320 MHz BBPLL). The launcher, SSD1681 updates, DS3231 clock,
+flash writes, Bluetooth LE, and USB sideloading were verified on revision 1.0
+hardware. The system renders at 200 × 200. Flint watchfaces run through Samsa
+at 144 × 168, centered in a white frame (binaries up to ~21 KB fit the ESP32
+app segment). The watch has four active-high buttons with external pull-downs.
 
-Revision 1.0 currently uses USB for sideloading. BLE, native LX6 apps,
-battery sensing, the accelerometer and vibration still need support.
-Watchy revisions 1.5 and 2.0 use a different RTC. The ESP32-S3
-`watchy_v3` target has its own native SDK target and Bluetooth controller.
+Bluetooth LE runs on Espressif's ESP32 `libbtdm_app.a` controller and PHY
+libraries with `CONFIG_ESP32_BT_RESERVE_MEMORY=y` enabled by default. Because
+the original ESP32 BT 4.2 controller lacks BT 5.0 privacy mode and reliable
+controller RPA resolution, the HCI transport intercepts resolving-list commands
+and resolves peer RPAs on the host with AES-128 `ah()`. Import the
+[revision 1.0 mobile profile](watchy-v1-mobile-profile.json) (`wtyv1`) in
+CoreApp to pair over BLE, reconnect encrypted across reboots, sync time,
+receive notifications, take screenshots, and install Flint watchfaces from the
+App Store. The `filesystem` partition is expanded to 1.4 MiB (`0x160000`) by
+reclaiming the unused second system-resources bank.
 
-Espressif's ESP-IDF 5.4.2 NimBLE peripheral example advertised on the
-revision 1.0 hardware and was detected by a separate BLE scanner. The
-PebbleOS build still uses the simulated HCI transport. Its kernel RAM begins
-at `0x3ffb0000`, which is also the start of the original ESP32 controller's
-fixed exchange-memory region. A controller port must reserve that region
-and the controller's other ROM data ranges before initializing the radio.
-The [revision 1.0 mobile profile](watchy-v1-mobile-profile.json) imports
-successfully and uses board marker `wtyv1` and Flint App Store builds.
-
-Build with `-DCONFIG_ESP32_BT_RESERVE_MEMORY=y` to test the BLE-only
-memory layout. It allocates display and runtime buffers to the unused
-BR/EDR exchange memory and places several kernel stacks in the gap
-between the controller's BSS and scratch ranges. It also drops the
-NimBLE ISO buffers, which the original ESP32 controller does not use.
+Native LX6 apps, battery sensing, the accelerometer, and vibration still need
+support. Watchy revisions 1.5 and 2.0 use a different RTC (PCF8563). The
+ESP32-S3 `watchy_v3` target has its own native SDK target and Bluetooth
+controller.
 
 ### Build and flash
 
