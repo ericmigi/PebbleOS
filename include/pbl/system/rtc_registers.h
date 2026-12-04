@@ -5,7 +5,8 @@
 
 #include <stdint.h>
 
-#if defined(CONFIG_SOC_NRF52) || defined(CONFIG_SOC_ESP32C3) || defined(CONFIG_SOC_ESP32S3)
+#if defined(CONFIG_SOC_NRF52) || defined(CONFIG_SOC_ESP32C3) || defined(CONFIG_SOC_ESP32S3) || \
+    defined(CONFIG_SOC_ESP32)
 // Registers in RAM kept across resets, checked by a CRC
 #define RTC_REGISTERS_RETAINED_RAM 1
 

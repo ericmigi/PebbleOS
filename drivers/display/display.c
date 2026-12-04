@@ -188,11 +188,20 @@ int pbl_display_clear(const struct pbl_display *disp) {
     return -ENOTSUP;
   }
 
+  pbl_irq_lock();
   if (disp->state->busy) {
+    pbl_irq_unlock();
     return -EBUSY;
   }
+  disp->state->busy = true;
+  pbl_irq_unlock();
 
-  return disp->ops->clear(disp);
+  int ret = disp->ops->clear(disp);
+
+  pbl_irq_lock();
+  disp->state->busy = false;
+  pbl_irq_unlock();
+  return ret;
 }
 
 int pbl_display_update(const struct pbl_display *disp, const struct pbl_display_buffer *buf,

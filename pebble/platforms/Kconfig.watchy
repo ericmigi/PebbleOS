@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+
+if PLATFORM_WATCHY
+config PLATFORM_NAME
+    default "watchy"
+
+config PLATFORM_ABI
+    default "xtensa"
+
+# The application API draws in ARGB2222. The panel driver converts it to dithered grayscale.
+config PLATFORM_COLOR
+    default y
+
+config PLATFORM_DISPLAY_WIDTH
+    default 200
+
+config PLATFORM_DISPLAY_HEIGHT
+    default 200
+
+config PLATFORM_MAX_APP_MEMORY_SIZE
+    default 19456 if BOARD_WATCHY_V1
+    default 63488
+
+config PLATFORM_MAX_WORKER_MEMORY_SIZE
+    default 7552
+
+# The ESP32's upper bank must fit both the native 200x200 AppState and the Samsa host stack.
+config APP_RAM_3X_SEGMENT_SIZE
+    default 23552 if BOARD_WATCHY_V1
+
+config APP_RAM_3X_RUNTIME_SIZE
+    default 57344 if BOARD_WATCHY_V1
+
+config APP_RAM_4X_SEGMENT_SIZE
+    default 23552 if BOARD_WATCHY_V1
+    default 67584
+
+config APP_RAM_4X_RUNTIME_SIZE
+    default 57344 if BOARD_WATCHY_V1
+    default 30720
+endif

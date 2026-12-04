@@ -11,8 +11,14 @@
 
 // The factory MAC address in eFuse block 1, which the controller mirrors at boot, its last octet
 // in the lowest byte
+#ifdef CONFIG_SOC_ESP32
+#define EFUSE_RD_MAC_SPI_SYS_0_OFFSET 0x0004
+#define EFUSE_RD_MAC_SPI_SYS_1_OFFSET 0x0008
+#else
 #define EFUSE_RD_MAC_SPI_SYS_0_OFFSET 0x0044
 #define EFUSE_RD_MAC_SPI_SYS_1_OFFSET 0x0048
+
+#endif
 
 #define MAC_LEN 6U
 

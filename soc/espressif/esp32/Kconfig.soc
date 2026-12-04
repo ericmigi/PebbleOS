@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+config SOC_ESP32
+    bool "Espressif ESP32"
+    select SOC_FAMILY_ESPRESSIF
+    select CPU_XTENSA
+    select RAMFUNC
+    select SOC_HAS_RESET

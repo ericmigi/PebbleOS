@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Core Devices LLC
 # SPDX-License-Identifier: Apache-2.0
 
-"""Wrap the IRAM trampoline in the ESP32-S3 ROM's single-segment image format."""
+"""Wrap the IRAM trampoline in the ESP32-family ROM's single-segment image format."""
 
 import hashlib
 import struct
@@ -12,9 +12,10 @@ from pathlib import Path
 
 payload = Path(sys.argv[1]).read_bytes()
 load_addr = int(sys.argv[3], 0)
+chip_id = int(sys.argv[4], 0) if len(sys.argv) > 4 else 9
 payload += bytes(-len(payload) % 4)
 
-# DIO, 40 MHz, 4 MiB mapped flash, S3 chip ID 9, appended SHA-256.
+# DIO, 40 MHz, 4 MiB mapped flash, target chip ID, appended SHA-256.
 header = struct.pack(
     "<4BIB3BHBHH4BB",
     0xE9,
@@ -26,7 +27,7 @@ header = struct.pack(
     0,
     0,
     0,
-    9,
+    chip_id,
     0,
     0,
     0xFFFF,
@@ -41,7 +42,7 @@ image.extend(bytes((15 - len(image)) % 16))
 image.append(reduce(xor, payload, 0xEF))
 image.extend(hashlib.sha256(image).digest())
 if len(image) > 4096:
-    raise ValueError("ESP32-S3 boot image exceeds the 4 KiB before Reset_Handler")
+    raise ValueError("ESP32 boot image exceeds the 4 KiB before Reset_Handler")
 
 lines = ['.section .boot_header, "a"']
 for start in range(0, len(image), 16):

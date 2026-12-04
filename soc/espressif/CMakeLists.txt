@@ -4,7 +4,9 @@
 pbl_library()
 pbl_include_directories(include)
 
-if(CONFIG_SOC_ESP32C3)
+if(CONFIG_SOC_ESP32)
+  add_subdirectory(esp32)
+elseif(CONFIG_SOC_ESP32C3)
   add_subdirectory(esp32c3)
 elseif(CONFIG_SOC_ESP32S3)
   add_subdirectory(esp32s3)

@@ -8,6 +8,13 @@ menuconfig DISPLAY
 
 if DISPLAY
 
+config DISPLAY_SSD1681
+    bool "Solomon SSD1681 e-paper controller"
+    default y
+    depends on DT_HAS_SOLOMON_SSD1681_ENABLED
+    select SPI
+    select GPIO
+
 config DISPLAY_UC8253
     bool "UltraChip UC8253 e-paper controller"
     default y

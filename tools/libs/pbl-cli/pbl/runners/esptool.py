@@ -29,9 +29,10 @@ def _esptool():
 
 
 def flash_argv(soc, port, image, reset=True, data_files=()):
-    """The image is the ROM's direct boot image, flashed as is at 0: there is
+    """The image is the ROM's direct boot image: there is
     no image header for esptool to patch the flash settings into. The data
     files, ``(file, offset)``, are written in the same run."""
+    boot_offset = "0x1000" if soc.lower() == "esp32" else "0x0"
     data = [arg for f, offset in data_files for arg in (f"{offset:#x}", f)]
     return [
         _esptool(),
@@ -40,7 +41,7 @@ def flash_argv(soc, port, image, reset=True, data_files=()):
         "--after", "hard-reset" if reset else "no-reset",
         "write-flash",
         "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", "keep",
-        "0x0", image, *data,
+        boot_offset, image, *data,
     ]  # fmt: skip
 
 

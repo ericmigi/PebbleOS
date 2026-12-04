@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+
+compatible: esp,esp32-vspi
+config: SPI_ESP32
+class: spi
+define: PBL_SPI_ESP32_DEFINE
+header: pbl/drivers/spi/esp32.h
+args:
+  - name: true
+  - reg: 0
+  - gpio: cs
+    all: true

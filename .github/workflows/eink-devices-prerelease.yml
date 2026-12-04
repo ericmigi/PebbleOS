@@ -70,8 +70,8 @@ jobs:
 
       - name: Export e-ink devices and Flint app SDK
         run: |
-          pbl sdk "4.47-eink-devices.${GITHUB_SHA:0:12}" --board xteink_x4 --board xteink_x4_pro --board t_deck_pro --board qemu_flint --tarball -b build-sdk-eink-devices
-          for platform in xteinkx4 xteinkx4pro tdeckpro flint; do
+          pbl sdk "4.47-eink-devices.${GITHUB_SHA:0:12}" --board xteink_x4 --board xteink_x4_pro --board t_deck_pro --board watchy_v3 --board qemu_flint --tarball -b build-sdk-eink-devices
+          for platform in xteinkx4 xteinkx4pro tdeckpro watchy flint; do
             test -s "build-sdk-eink-devices/sdk-core/pebble/$platform/lib/libpebble.a"
           done
           cp build-sdk-eink-devices/sdk-core.tar.gz assets/eink-devices-sdk-core.tar.gz

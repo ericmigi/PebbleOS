@@ -19,6 +19,15 @@
 // The divider has 4 fractional bits
 #define CLKDIV_FRAC_BITS 4U
 
+#ifdef CONFIG_SOC_ESP32
+#undef UART_STATUS_TXFIFO_CNT_MASK
+#define UART_STATUS_TXFIFO_CNT_MASK PBL_GENMASK(23, 16)
+#undef UART_STATUS_RXFIFO_CNT_MASK
+#define UART_STATUS_RXFIFO_CNT_MASK PBL_GENMASK(7, 0)
+#undef UART_CONF1_RXFIFO_FULL_THRHD_MASK
+#define UART_CONF1_RXFIFO_FULL_THRHD_MASK PBL_GENMASK(6, 0)
+#endif
+
 static const struct pbl_uart_esp32c3 *prv_esp(const struct pbl_uart *uart) {
   return PBL_CONTAINER_OF(uart, const struct pbl_uart_esp32c3, uart);
 }
@@ -98,10 +107,12 @@ static int prv_configure(const struct pbl_uart *uart, const struct pbl_uart_conf
       PBL_FIELD_PREP(UART_CLKDIV_INT_MASK, div >> CLKDIV_FRAC_BITS) |
           PBL_FIELD_PREP(UART_CLKDIV_FRAG_MASK, div & PBL_GENMASK(CLKDIV_FRAC_BITS - 1U, 0)));
 
+#ifndef CONFIG_SOC_ESP32
   // QEMU never clears the bit: give up waiting, the setting applies regardless
   pbl_modifyl(0U, UART_ID_REG_UPDATE, esp->base + ESP32C3_UART_ID_OFFSET);
   (void)PBL_POLL_BUSY_US((prv_getreg(esp, ESP32C3_UART_ID_OFFSET) & UART_ID_REG_UPDATE) == 0U, 0U,
                          REG_UPDATE_TIMEOUT_US);
+#endif
 
   return 0;
 }

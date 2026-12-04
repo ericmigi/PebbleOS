@@ -40,6 +40,21 @@ PBL_LOG_MODULE_DECLARE(espressif_bt, CONFIG_ESP32C3_BT_LOG_LEVEL);
 #define STATE_FAILED      PBL_BIT(2)
 
 // The RTC watchdog, which the SoC init disables at every boot
+#ifdef CONFIG_SOC_ESP32
+#define RTC_CNTL_WDTCONFIG0_REG    0x3ff4808cU
+#define RTC_CNTL_WDTCONFIG1_REG    0x3ff48090U
+#define RTC_CNTL_WDTFEED_REG       0x3ff480a0U
+#define RTC_CNTL_WDTWPROTECT_REG   0x3ff480a4U
+#define RTC_CNTL_WDT_EN            PBL_BIT(31)
+#define RTC_CNTL_WDT_STG0_S        28U
+#define RTC_WDT_STG_SEL_RESET_RTC  4U
+#define RTC_CNTL_WDT_CPU_RST_LEN   (7U << 14)
+#define RTC_CNTL_WDT_SYS_RST_LEN   (7U << 11)
+#define RTC_CNTL_WDT_PROCPU_RST_EN PBL_BIT(9)
+#define RTC_CNTL_WDT_FEED          PBL_BIT(31)
+#define RTC_WDT_WKEY               0x50d83aa1U
+#define RTC_SLOW_HZ                150000U
+#else
 #define RTC_CNTL_WDTCONFIG0_REG    (DR_REG_RTCCNTL_BASE + RTC_CNTL_RADIO_OFFSET + 0x0090U)
 #define RTC_CNTL_WDTCONFIG1_REG    (DR_REG_RTCCNTL_BASE + RTC_CNTL_RADIO_OFFSET + 0x0094U)
 #define RTC_CNTL_WDTFEED_REG       (DR_REG_RTCCNTL_BASE + RTC_CNTL_RADIO_OFFSET + 0x00a4U)
@@ -54,6 +69,7 @@ PBL_LOG_MODULE_DECLARE(espressif_bt, CONFIG_ESP32C3_BT_LOG_LEVEL);
 #define RTC_WDT_WKEY               0x50d83aa1U
 // RC_SLOW, the RTC slow clock the ROM leaves: 136 kHz give or take a few percent
 #define RTC_SLOW_HZ 136000U
+#endif
 
 static uint32_t s_state;
 static bool s_loaded;
@@ -107,13 +123,18 @@ static void prv_wdt_write(uint32_t config0, uint32_t config1) {
 #define EFUSE_WDT_DELAY_SEL_MASK PBL_GENMASK(17, 16)
 
 static void prv_wdt_arm(uint32_t seconds) {
+#ifdef CONFIG_SOC_ESP32
+  const uint32_t ticks = seconds * RTC_SLOW_HZ;
+#else
   const uint32_t delay_sel =
       PBL_FIELD_GET(EFUSE_WDT_DELAY_SEL_MASK, pbl_readl(EFUSE_RD_REPEAT_DATA1_REG));
+  const uint32_t ticks = (seconds * RTC_SLOW_HZ) >> (1U + delay_sel);
+#endif
 
   prv_wdt_write(RTC_CNTL_WDT_EN | (RTC_WDT_STG_SEL_RESET_RTC << RTC_CNTL_WDT_STG0_S) |
                     RTC_CNTL_WDT_CPU_RST_LEN | RTC_CNTL_WDT_SYS_RST_LEN |
                     RTC_CNTL_WDT_PROCPU_RST_EN,
-                (seconds * RTC_SLOW_HZ) >> (1U + delay_sel));
+                ticks);
 }
 
 static bool prv_wdt_armed(void) {
@@ -401,7 +422,16 @@ static const struct {
   const char *name;
   uint32_t addr;
 } s_regs[] = {
-#ifdef CONFIG_SOC_ESP32S3
+#ifdef CONFIG_SOC_ESP32
+  {"RTC_CNTL_OPTIONS0", 0x3ff48000U},
+  {"RTC_CNTL_CLK_CONF", 0x3ff48070U},
+  {"RTC_CNTL_DIG_PWC", 0x3ff48084U},
+  {"RTC_CNTL_DIG_ISO", 0x3ff48088U},
+  {"RTC_CNTL_WDTCONFIG0", RTC_CNTL_WDTCONFIG0_REG},
+  {"DPORT_CPU_PER_CONF", 0x3ff0003cU},
+  {"DPORT_WIFI_CLK_EN", 0x3ff000ccU},
+  {"DPORT_CORE_RST_EN", 0x3ff000d0U},
+#elif defined(CONFIG_SOC_ESP32S3)
   {"RTC_CNTL_DIG_PWC", RTC_CNTL_DIG_PWC_REG},       {"RTC_CNTL_DIG_ISO", RTC_CNTL_DIG_ISO_REG},
   {"RTC_CNTL_WDTCONFIG0", RTC_CNTL_WDTCONFIG0_REG}, {"SYSCON_WIFI_CLK_EN", SYSTEM_WIFI_CLK_EN_REG},
   {"SYSCON_WIFI_RST_EN", SYSTEM_WIFI_RST_EN_REG},

@@ -2428,8 +2428,8 @@ void shell_prefs_set_legacy_app_render_mode(LegacyAppRenderMode mode) {
 #endif
 
 GColor shell_prefs_get_theme_highlight_color(void) {
-#if PBL_BW
-  // No accent on black and white displays: highlights invert the theme colors
+#if PBL_BW || defined(CONFIG_PLATFORM_WATCHY)
+  // Use solid black and white highlights on Watchy while apps can draw grayscale.
   return system_theme_get_fg_color();
 #else
   return s_theme_highlight_color;

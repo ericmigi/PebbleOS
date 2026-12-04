@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "displayName": "SQFMI Watchy 1.0",
+  "board": "wtyv1",
+  "protocolNumber": 15,
+  "nativePlatform": "watchy_v1",
+  "compatiblePlatforms": ["flint", "diorite", "aplite"],
+  "storePlatform": "flint"
+}

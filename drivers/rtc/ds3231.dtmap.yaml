@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+compatible: maxim,ds3231
+config: RTC_DS3231
+class: rtc
+define: DS3231_DEFINE
+args:
+  - parent: i2c
+  - reg: 0

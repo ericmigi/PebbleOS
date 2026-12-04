@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+config CONSOLE_BAUDRATE
+    default 115200
+
+config NIMBLE_BLE_TRANSPORT_ISO_COUNT
+    default 0 if ESP32_BT_RESERVE_MEMORY
+
+config ESP32C3_BT_ARMED_BY_DEFAULT
+    default y if ESP32C3_BT
+
+choice NIMBLE_HCI
+    default NIMBLE_HCI_ESP32C3 if ESP32C3_BT
+endchoice
+
+config RESOURCES_BOARD
+    default "qemu_emery"

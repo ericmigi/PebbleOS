@@ -31,7 +31,8 @@
     {
       "id": -98,
       "enum": "KICKSTART",
-      "md_fn": "kickstart_get_app_info"
+      "md_fn": "kickstart_get_app_info",
+      "ifdefs": ["CONFIG_APPS_WATCH_KICKSTART"]
     },
     {
       "id": -2,

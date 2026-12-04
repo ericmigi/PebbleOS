@@ -31,3 +31,4 @@ pbl_library_sources_ifdef(CONFIG_DISPLAY_UC8279_PIXELDRIVE uc8279_x4_pixeldrive.
 pbl_library_sources_ifdef(CONFIG_DISPLAY_SHELL shell.c)
 pbl_library_sources_ifdef(CONFIG_DISPLAY_UC8253 uc8253.c)
 pbl_library_sources_ifdef(CONFIG_DISPLAY_UC8253_PIXELDRIVE pixeldrive.c pixeldrive_panel.c)
+pbl_library_sources_ifdef(CONFIG_DISPLAY_SSD1681 ssd1681.c)

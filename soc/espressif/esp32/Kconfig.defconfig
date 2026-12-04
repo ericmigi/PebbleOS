@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+if SOC_ESP32
+config ESP32_BT_RESERVE_MEMORY
+    bool "Reserve original ESP32 Bluetooth controller RAM for bring-up"
+    depends on BOARD_WATCHY_V1
+    help
+      Keep PebbleOS sections out of the original ESP32 controller's
+      fixed ROM data, BLE exchange memory and scratch ranges. This
+      option tests the memory layout with the existing HCI transport.
+
+config SOC
+    default "ESP32"
+config FLASH_BASE
+    default 0x3f400000
+
+config FLASH_OFFSET
+    default 0x1000
+
+config FLASH_SIZE
+    default 0x400000
+
+config XTENSA_CODE_ALIAS_OFFSET
+    default 0xcd0000
+
+config NUM_IRQS
+    default 69
+
+config KERNEL_ISR_STACK_SIZE
+    default 2048
+
+config LIBC_PICOLIBC_FROM_SOURCE
+    default y
+endif

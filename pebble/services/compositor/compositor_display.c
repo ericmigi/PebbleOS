@@ -15,7 +15,8 @@
 #include <pbl/drivers/display/ssd1677.h>
 #endif
 // The display animates watchface frames, which it is told of with pbl_display_buffer.continuous
-#if defined(CONFIG_DISPLAY_UC8279_X4) || defined(CONFIG_DISPLAY_UC8253_PIXELDRIVE)
+#if defined(CONFIG_DISPLAY_UC8279_X4) || defined(CONFIG_DISPLAY_UC8253_PIXELDRIVE) || \
+    defined(CONFIG_DISPLAY_SSD1681)
 #define WATCHFACE_FRAMES 1
 #include <kernel/ui/modals/modal_manager.h>
 #include <process_management/app_install_types.h>

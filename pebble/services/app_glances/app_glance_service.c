@@ -116,6 +116,10 @@ static void prv_blob_db_event_handler(PebbleEvent *event, void *context) {
     return;
   }
 
+  if (!blob_db_event->key || blob_db_event->key_len != sizeof(Uuid)) {
+    return;
+  }
+
   prv_glance_event_put((Uuid *)blob_db_event->key);
 }
 

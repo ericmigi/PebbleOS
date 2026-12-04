@@ -1,0 +1,123 @@
+/* SPDX-FileCopyrightText: 2026 Core Devices LLC */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include <string.h>
+
+#include <pbl/kernel/init.h>
+#include <pbl/kernel/mmio.h>
+#include <pbl/kernel/reboot.h>
+#include <pbl/kernel/section.h>
+#include <pbl/kernel/time.h>
+#include <pbl/util/bits.h>
+
+#include <devicetree/regs.h>
+
+#define DPORT   0x3ff00000U
+#define RTC     0x3ff48000U
+#define TIMG0   0x3ff5f000U
+#define TIMG1   0x3ff60000U
+#define SYSCON  0x3ff66000U
+#define WDT_KEY 0x50d83aa1U
+
+#define XTAL_HZ 40000000U
+#define CPU_HZ  PBL_DT_PROP_CPU0_CLOCK_FREQUENCY
+#define APB_HZ  PBL_DT_PROP_CLK_APB_CLOCK_FREQUENCY
+
+#define RTC_STORE_VAL(v) (((v) & 0xffffU) | (((v) & 0xffffU) << 16))
+
+// ROM entry points (esp32.rom.ld)
+#define ROM_I2C_WRITE_REG       ((void (*)(uint8_t, uint8_t, uint8_t, uint8_t))0x400041a4U)
+#define ROM_DELAY_US            ((void (*)(uint32_t))0x40008534U)
+#define ROM_UPDATE_CPU_FREQ     ((void (*)(uint32_t))0x40008550U)
+#define ROM_SPIFLASH_CONFIG_CLK ((int (*)(uint8_t, uint8_t))0x40062bc8U)
+
+// Internal I2C BBPLL registers (regi2c_bbpll.h, clk_tree_ll.h) for 320 MHz PLL from 40 MHz XTAL.
+#define I2C_BBPLL         0x66U
+#define I2C_BBPLL_HOSTID  4U
+#define RTC_BBPLL_PD_BITS (PBL_BIT(6) | PBL_BIT(8) | PBL_BIT(10) | PBL_BIT(18))
+
+static void prv_disable_timer_watchdog(uintptr_t base) {
+  pbl_writel(WDT_KEY, base + 0x64);
+  pbl_writel(0, base + 0x48);
+  pbl_writel(0, base + 0x64);
+}
+
+#if CPU_HZ == 80000000U || CPU_HZ == 160000000U
+PBL_SECTION_RAM static void prv_cpu_clock_pll(void) {
+  // Ensure we start from 40 MHz XTAL before reconfiguring BBPLL.
+  pbl_modifyl(3U << 27, 0U, RTC + 0x70);
+  ROM_UPDATE_CPU_FREQ(XTAL_HZ / 1000000U);
+
+  // Power up internal I2C and BBPLL, then program 320 MHz from 40 MHz XTAL.
+  pbl_modifyl(RTC_BBPLL_PD_BITS, 0U, RTC + 0x00);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 0U, 0x18U);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 1U, 0x20U);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 4U, 0x9aU);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 10U, 0x00U);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 12U, 0x00U);
+
+  // DIG_DBIAS_80M_160M = 1.10 V (4).
+  pbl_modifyl(7U << 11, 4U << 11, RTC + 0x7c);
+
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 11U, 0x43U);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 9U, 0x84U);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 2U, 0x00U);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 3U, 32U);
+  ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 5U, (3U << 6) | 6U);
+  ROM_DELAY_US(160U);
+
+  // Set SPI0/SPI1 flash divider to 2 (40 MHz once APB rises to 80 MHz).
+  ROM_SPIFLASH_CONFIG_CLK(2U, 0U);
+  ROM_SPIFLASH_CONFIG_CLK(2U, 1U);
+
+  // Select 80 MHz (0) or 160 MHz (1) from 320 MHz PLL; APB is fixed at 80 MHz.
+  pbl_writel(CPU_HZ == 160000000U ? 1U : 0U, DPORT + 0x3c);
+  pbl_writel(80U - 1U, SYSCON + 0x08);
+  pbl_modifyl(3U << 27, 1U << 27, RTC + 0x70);
+  ROM_UPDATE_CPU_FREQ(CPU_HZ / 1000000U);
+  ROM_DELAY_US(30U);
+}
+#endif
+
+void pbl_soc_early_init(void) {
+#ifdef CONFIG_ESP32_BT_RESERVE_MEMORY
+  extern uint8_t __esp32_ble_exchange_bss_start[], __esp32_ble_exchange_bss_end[];
+  extern uint8_t __esp32_ble_dram_bss_start[], __esp32_ble_dram_bss_end[];
+  memset(__esp32_ble_exchange_bss_start, 0,
+         __esp32_ble_exchange_bss_end - __esp32_ble_exchange_bss_start);
+  memset(__esp32_ble_dram_bss_start, 0, __esp32_ble_dram_bss_end - __esp32_ble_dram_bss_start);
+#endif
+#ifdef CONFIG_SAMSA
+  extern uint8_t __samsa_arena_start[], __samsa_arena_end[];
+  extern uint8_t __samsa_scratch_start[], __samsa_scratch_end[];
+  memset(__samsa_arena_start, 0, __samsa_arena_end - __samsa_arena_start);
+  memset(__samsa_scratch_start, 0, __samsa_scratch_end - __samsa_scratch_start);
+#endif
+
+  prv_disable_timer_watchdog(TIMG0);
+  prv_disable_timer_watchdog(TIMG1);
+  pbl_writel(WDT_KEY, RTC + 0xa4);
+  pbl_writel(0, RTC + 0x8c);
+  pbl_writel(0, RTC + 0xa4);
+
+#if CPU_HZ == 80000000U || CPU_HZ == 160000000U
+  prv_cpu_clock_pll();
+#else
+  // Select the crystal clock without changing its divider.
+  pbl_modifyl(3U << 27, 0, RTC + 0x70);
+  ROM_UPDATE_CPU_FREQ(CPU_HZ / 1000000U);
+#endif
+  pbl_cycles_per_sec_set(CPU_HZ);
+  pbl_writel(RTC_STORE_VAL(XTAL_HZ / 1000000U), RTC + 0xb0);
+  pbl_writel(RTC_STORE_VAL(APB_HZ >> 12), RTC + 0xb4);
+
+  // Enable timer group zero and release reset.
+  pbl_modifyl(0, 1U << 13, DPORT + 0xc0);
+  pbl_modifyl(1U << 13, 0, DPORT + 0xc4);
+}
+
+void pbl_soc_reset(void) {
+  pbl_modifyl(0, 1U << 31, RTC);
+  for (;;) {
+  }
+}

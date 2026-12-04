@@ -181,7 +181,7 @@ void pbl_gpio_esp32c3_irq_handler(const struct pbl_gpio_esp32c3 *gpio) {
     pending &= pending - 1U;
   }
 
-#ifdef CONFIG_SOC_ESP32S3
+#if defined(CONFIG_SOC_ESP32S3) || defined(CONFIG_SOC_ESP32)
   uint32_t pending1 = pbl_readl(gpio->base + ESP32C3_GPIO_PCPU_INT1_OFFSET);
 
   if (pending1 != 0U) {

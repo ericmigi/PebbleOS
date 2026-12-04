@@ -39,8 +39,25 @@
 #define PBL_WORKER_RAM_SIZE \
     (CONFIG_WORKER_RAM_SEGMENT_SIZE + CONFIG_WORKER_RAM_RUNTIME_SIZE + PBL_WORKER_HOST_STACK_SIZE)
 
-#define PBL_RAM_SIZE \
-    (CONFIG_SRAM_SIZE - PBL_WORKER_RAM_SIZE - PBL_APP_RAM_SIZE)
+#ifdef CONFIG_SOC_ESP32
+/* The ESP32's upper DRAM starts after the two cores' ROM-reserved data. */
+#ifdef CONFIG_ESP32_BT_RESERVE_MEMORY
+/* Start after the last fixed controller allocation. Other usable banks are
+ * assigned explicitly by the ESP32 linker fragment. */
+#define PBL_RAM_START 0x3ffbdb60
+#define PBL_RAM_SIZE (CONFIG_SRAM_BASE + CONFIG_SRAM_SIZE - PBL_RAM_START)
+#else
+#define PBL_RAM_SIZE CONFIG_SRAM_SIZE
+#endif
+#define PBL_PROCESS_RAM_START 0x3ffe4400
+#else
+#define PBL_RAM_SIZE (CONFIG_SRAM_SIZE - PBL_WORKER_RAM_SIZE - PBL_APP_RAM_SIZE)
+#define PBL_PROCESS_RAM_START (__RAM_start__ + __RAM_size__)
+#endif
+
+#ifndef PBL_RAM_START
+#define PBL_RAM_START CONFIG_SRAM_BASE
+#endif
 
 MEMORY
 {
@@ -48,7 +65,7 @@ MEMORY
     FLASH (rx) : ORIGIN = CONFIG_FLASH_BASE + CONFIG_FLASH_OFFSET + CONFIG_FIRMWARE_OFFSET,
                  LENGTH = CONFIG_FW_FLASH_SIZE - CONFIG_FIRMWARE_OFFSET
 
-    RAM (xrw) : ORIGIN = CONFIG_SRAM_BASE,
+    RAM (xrw) : ORIGIN = PBL_RAM_START,
                 LENGTH = PBL_RAM_SIZE
 }
 
@@ -60,13 +77,17 @@ __SRAM_size__ = CONFIG_SRAM_SIZE;
 __RAM_start__ = ORIGIN(RAM);
 __RAM_size__ = LENGTH(RAM);
 
-__WORKER_RAM__ = __RAM_start__ + __RAM_size__;
+__WORKER_RAM__ = PBL_PROCESS_RAM_START;
 __WORKER_RAM_size__ = PBL_WORKER_RAM_SIZE;
 __WORKER_RAM_end__ = __WORKER_RAM__ + __WORKER_RAM_size__;
 
 __APP_RAM__ = __WORKER_RAM_end__;
 __APP_RAM_size__ = PBL_APP_RAM_SIZE;
 __APP_RAM_end__ = __APP_RAM__ + __APP_RAM_size__;
+
+#ifdef CONFIG_SOC_ESP32
+ASSERT(__APP_RAM_end__ <= 0x40000000, "ESP32 process memory exceeds upper DRAM");
+#endif
 
 REGION_ALIAS("REGION_ISR_STACK", RAM);
 REGION_ALIAS("REGION_KERNEL_HEAP", RAM);

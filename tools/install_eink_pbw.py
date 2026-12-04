@@ -21,6 +21,8 @@ def variant(path, board):
     prefixes = {
         "xteink_x4": ("xteinkx4/",),
         "xteink_x4_pro": ("xteinkx4pro/", *PebbleBundle.PLATFORM_PATHS["flint"]),
+        "watchy_v1": tuple(PebbleBundle.PLATFORM_PATHS["flint"]),
+        "watchy_v3": ("watchy/", *PebbleBundle.PLATFORM_PATHS["flint"]),
         "t_deck_pro": ("tdeckpro/", "emery/", *PebbleBundle.PLATFORM_PATHS["flint"]),
     }[board]
     with zipfile.ZipFile(path) as archive:
@@ -37,7 +39,9 @@ def main():
         "--port", required=True, help="Serial device or socket://HOST:PORT"
     )
     parser.add_argument(
-        "--board", choices=("xteink_x4", "xteink_x4_pro", "t_deck_pro"), default="xteink_x4_pro"
+        "--board",
+        choices=("xteink_x4", "xteink_x4_pro", "t_deck_pro", "watchy_v1", "watchy_v3"),
+        default="xteink_x4_pro",
     )
     parser.add_argument("pbw", type=Path, nargs="+")
     args = parser.parse_args()
@@ -46,7 +50,11 @@ def main():
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         parser.error(str(exc))
 
-    link = ConsoleLink(args.port)
+    link = (
+        ConsoleLink(args.port, baudrate=115200)
+        if args.board == "watchy_v1"
+        else ConsoleLink(args.port)
+    )
     link.open()
     try:
         transport = FrameTransport(link)

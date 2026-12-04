@@ -10,7 +10,10 @@
 
 // GPIO matrix, the pins' levels, output enables, interrupts and signal routing
 
-#ifdef CONFIG_SOC_ESP32S3
+#if defined(CONFIG_SOC_ESP32)
+#define ESP32C3_GPIO_NUM_PINS 40U
+#define ESP32C3_GPIO_IS_USB(pin) false
+#elif defined(CONFIG_SOC_ESP32S3)
 #define ESP32C3_GPIO_NUM_PINS 49U
 // ESP32-S3 USB-Serial-JTAG D- and D+ are GPIO19 and GPIO20
 #define ESP32C3_GPIO_IS_USB(pin) ((pin) == 19U || (pin) == 20U)
@@ -21,7 +24,13 @@
 #endif
 
 static inline bool esp32_gpio_pad_available(uint32_t pin) {
-#ifdef CONFIG_SOC_ESP32S3
+#if defined(CONFIG_SOC_ESP32)
+  // GPIO6–8, 11, 16 and 17 are reserved by the PICO-D4 embedded flash.
+  if ((pin >= 6U && pin <= 8U) || pin == 11U || pin == 16U || pin == 17U ||
+      pin == 20U || pin == 24U || (pin >= 28U && pin <= 31U)) {
+    return false;
+  }
+#elif defined(CONFIG_SOC_ESP32S3)
   if (pin >= 22U && pin <= 25U) {
     return false; // No pads at these indices
   }
@@ -47,18 +56,30 @@ static inline bool esp32_gpio_pad_available(uint32_t pin) {
 #define ESP32C3_GPIO_STATUS_W1TC_OFFSET  0x004c
 #define ESP32C3_GPIO_STATUS1_W1TC_OFFSET 0x0058
 // The status of the pins whose interrupt is enabled
+#ifdef CONFIG_SOC_ESP32
+#define ESP32C3_GPIO_PCPU_INT_OFFSET            0x0068
+#define ESP32C3_GPIO_PCPU_INT1_OFFSET           0x007c
+#define ESP32C3_GPIO_PIN_OFFSET(n)              (0x0088 + 4U * (n))
+#define ESP32C3_GPIO_FUNC_IN_SEL_CFG_OFFSET(s)  (0x0130 + 4U * (s))
+#define ESP32C3_GPIO_FUNC_OUT_SEL_CFG_OFFSET(n) (0x0530 + 4U * (n))
+#else
 #define ESP32C3_GPIO_PCPU_INT_OFFSET            0x005c
 #define ESP32C3_GPIO_PCPU_INT1_OFFSET           0x0068
 #define ESP32C3_GPIO_PIN_OFFSET(n)              (0x0074 + 4U * (n))
 #define ESP32C3_GPIO_FUNC_IN_SEL_CFG_OFFSET(s)  (0x0154 + 4U * (s))
 #define ESP32C3_GPIO_FUNC_OUT_SEL_CFG_OFFSET(n) (0x0554 + 4U * (n))
+#endif
 
 #define GPIO_PIN_PAD_DRIVER    PBL_BIT(2)
 #define GPIO_PIN_INT_TYPE_MASK PBL_GENMASK(9, 7)
 #define GPIO_PIN_WAKEUP_ENABLE PBL_BIT(10)
 // Bit 0 of the field is the CPU's interrupt, bit 1 its NMI
 #define GPIO_PIN_INT_ENA_MASK PBL_GENMASK(17, 13)
+#ifdef CONFIG_SOC_ESP32
+#define GPIO_PIN_INT_ENA_CPU  4U
+#else
 #define GPIO_PIN_INT_ENA_CPU  1U
+#endif
 
 #define GPIO_INT_TYPE_RISING  1U
 #define GPIO_INT_TYPE_FALLING 2U
@@ -67,7 +88,7 @@ static inline bool esp32_gpio_pad_available(uint32_t pin) {
 #define GPIO_INT_TYPE_HIGH    5U
 
 // An input signal reads a pin through the matrix when SEL is set
-#ifdef CONFIG_SOC_ESP32S3
+#if defined(CONFIG_SOC_ESP32S3) || defined(CONFIG_SOC_ESP32)
 #define GPIO_FUNC_IN_SEL_MASK PBL_GENMASK(5, 0)
 #define GPIO_FUNC_IN_INV      PBL_BIT(6)
 #define GPIO_FUNC_IN_SEL      PBL_BIT(7)
@@ -91,7 +112,22 @@ static inline bool esp32_gpio_pad_available(uint32_t pin) {
 
 // IO_MUX, the pads: function, pulls, input enable and drive strength
 
+#ifdef CONFIG_SOC_ESP32
+static inline uint32_t esp32_io_mux_offset(uint8_t pin) {
+  static const uint8_t offsets[40] = {
+    0x44, 0x88, 0x40, 0x84, 0x48, 0x6c, 0x60, 0x64,
+    0x68, 0x54, 0x58, 0x5c, 0x34, 0x38, 0x30, 0x3c,
+    0x4c, 0x50, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x8c,
+    0x90, 0x24, 0x28, 0x2c, 0, 0, 0, 0,
+    0x1c, 0x20, 0x14, 0x18, 0x04, 0x08, 0x0c, 0x10,
+  };
+
+  return offsets[pin];
+}
+#define ESP32C3_IO_MUX_GPIO_OFFSET(n) esp32_io_mux_offset(n)
+#else
 #define ESP32C3_IO_MUX_GPIO_OFFSET(n) (0x0004 + 4U * (n))
+#endif
 
 #define IO_MUX_FUN_PD       PBL_BIT(7)
 #define IO_MUX_FUN_PU       PBL_BIT(8)
@@ -101,7 +137,11 @@ static inline bool esp32_gpio_pad_available(uint32_t pin) {
 #define IO_MUX_FILTER_EN    PBL_BIT(15)
 
 // Function 1 of every pad is the GPIO matrix
+#ifdef CONFIG_SOC_ESP32
+#define IO_MUX_FUNC_GPIO 2U
+#else
 #define IO_MUX_FUNC_GPIO 1U
+#endif
 
 // RTC_CNTL: the pads' hold, which freezes them across a reset or sleep
 #define ESP32C3_RTC_CNTL_DIG_PAD_HOLD_OFFSET 0x00d4

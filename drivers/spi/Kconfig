@@ -8,6 +8,12 @@ menuconfig SPI
 
 if SPI
 
+config SPI_ESP32
+    bool "Espressif ESP32 VSPI transmitter"
+    default y
+    depends on DT_HAS_ESP_ESP32_VSPI_ENABLED
+    select GPIO
+
 config SPI_ESP32C3
     bool "Espressif ESP32-C3 SPI Controller"
     default y

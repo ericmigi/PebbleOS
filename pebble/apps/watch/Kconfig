@@ -31,3 +31,7 @@ config APPS_WATCH_MOTION
       tuning the drive on an e-paper panel.
 
 endmenu
+
+config APPS_WATCH_KICKSTART
+    bool
+    default y if !PLATFORM_WATCHY

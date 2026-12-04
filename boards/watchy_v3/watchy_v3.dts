@@ -1,0 +1,87 @@
+// SPDX-FileCopyrightText: 2026 Core Devices LLC
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+
+/dts-v1/;
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/esp32s3-pinctrl.h>
+#include "espressif/esp32s3.dtsi"
+
+/ {
+	model = "SQFMI Watchy v3";
+	compatible = "sqfmi,watchy-v3", "esp,esp32s3";
+
+	chosen {
+		stdout-path = &usb_serial_jtag;
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		button-up {
+			label = "Up";
+			gpios = <&gpio 0 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			linux,code = <KEY_UP>;
+			debounce-interval = <20>;
+		};
+
+		button-back {
+			label = "Back";
+			gpios = <&gpio 6 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			linux,code = <KEY_BACK>;
+			debounce-interval = <20>;
+		};
+
+		button-select {
+			label = "Select";
+			gpios = <&gpio 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			linux,code = <KEY_SELECT>;
+			debounce-interval = <20>;
+		};
+
+		button-down {
+			label = "Down";
+			gpios = <&gpio 8 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			linux,code = <KEY_DOWN>;
+			debounce-interval = <20>;
+		};
+	};
+
+	flash0: flash@0 {
+		compatible = "esp,esp32s3-flash";
+		reg = <0 0x800000>;
+	};
+};
+
+&gpio {
+	status = "okay";
+};
+
+&usb_serial_jtag {
+	status = "okay";
+};
+
+&io_mux {
+	watchy_spi: spi2-default-state {
+		out-pins {
+			pinmux = <ESP32S3_PINMUX(47, ESP32S3_NOSIG, ESP32S3_SIG_FSPICLK)>,
+				 <ESP32S3_PINMUX(48, ESP32S3_NOSIG, ESP32S3_SIG_FSPID)>;
+		};
+	};
+};
+
+&spi2 {
+	pinctrl-0 = <&watchy_spi>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpio 33 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	display: display@0 {
+		compatible = "solomon,ssd1681";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+		dc-gpios = <&gpio 34 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio 35 GPIO_ACTIVE_LOW>;
+		busy-gpios = <&gpio 36 GPIO_ACTIVE_HIGH>;
+	};
+};

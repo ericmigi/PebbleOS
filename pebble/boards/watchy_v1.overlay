@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0
+
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@1000 {
+			label = "code";
+			reg = <0x1000 0x15f000>;
+		};
+
+		partition@160000 {
+			label = "safe-firmware";
+			reg = <0x160000 0x10000>;
+		};
+
+		partition@170000 {
+			label = "system-resources-bank-0";
+			reg = <0x170000 0x100000>;
+		};
+
+		partition@270000 {
+			label = "system-resources-bank-1";
+			reg = <0x270000 0x100000>;
+		};
+
+		partition@370000 {
+			label = "scratch";
+			reg = <0x370000 0x10000>;
+		};
+
+		partition@380000 {
+			label = "filesystem";
+			reg = <0x380000 0x70000>;
+		};
+
+		partition@3f0000 {
+			label = "debug-db";
+			reg = <0x3f0000 0x5000>;
+		};
+
+		partition@3f5000 {
+			label = "mfg-info";
+			reg = <0x3f5000 0x1000>;
+		};
+
+		partition@3f6000 {
+			label = "mfg-results";
+			reg = <0x3f6000 0x1000>;
+		};
+
+		partition@3f7000 {
+			label = "mfg-battery-state";
+			reg = <0x3f7000 0x1000>;
+		};
+
+		partition@3f8000 {
+			label = "tzinfo";
+			reg = <0x3f8000 0x1000>;
+		};
+
+		partition@3f9000 {
+			label = "shared-prf-storage";
+			reg = <0x3f9000 0x1000>;
+		};
+	};
+};

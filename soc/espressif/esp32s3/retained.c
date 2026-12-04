@@ -8,8 +8,12 @@
 #include <pbl/logging/logging.h>
 #include <pbl/system/rtc_registers.h>
 
-// Start of ESP32-S3 RTC FAST memory (0x600fe000), preserved across software and watchdog resets
+// RTC memory is preserved across software and watchdog resets.
+#ifdef CONFIG_SOC_ESP32
+#define RETAINED_BASE 0x50000000U
+#else
 #define RETAINED_BASE 0x600fe000U
+#endif
 
 #define RETAINED_COUNT (NRF_RETAINED_REGISTER_CRC + 1)
 

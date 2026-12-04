@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: 2026 Core Devices LLC
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+
+/dts-v1/;
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+/ {
+	model = "SQFMI Watchy v1.0";
+	compatible = "sqfmi,watchy-v1", "esp,esp32";
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	chosen {
+		stdout-path = &uart0;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu0: cpu@0 {
+			compatible = "esp,xtensa-lx6";
+			device_type = "cpu";
+			reg = <0>;
+			clock-frequency = <160000000>;
+		};
+	};
+
+	sram0: memory@3ffb0000 {
+		device_type = "memory";
+		reg = <0x3ffb0000 0x30000>;
+	};
+
+	clk_apb: apb-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <80000000>;
+	};
+
+	intmatrix: interrupt-controller@3ff00000 {
+		compatible = "esp,esp32-intmatrix";
+		reg = <0x3ff00000 0x1000>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+	};
+
+	flash0: flash@0 {
+		compatible = "esp,esp32s3-flash";
+		reg = <0 0x400000>;
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			partition@1000 {
+				label = "code";
+				reg = <0x1000 0x1ff000>;
+			};
+		};
+	};
+
+	rng: rng@60035144 {
+		compatible = "esp,esp32-rng";
+		reg = <0x60035144 4>;
+	};
+
+	efuse: efuse@3ff5a000 {
+		compatible = "esp,esp32-efuse";
+		reg = <0x3ff5a000 0x1000>;
+	};
+
+	uart0: serial@3ff40000 {
+		compatible = "esp,esp32c3-uart";
+		reg = <0x3ff40000 0x1000>;
+		interrupt-parent = <&intmatrix>;
+		interrupts = <34>;
+		clocks = <&clk_apb>;
+	};
+
+	gpio: gpio@3ff44000 {
+		compatible = "esp,esp32c3-gpio";
+		reg = <0x3ff44000 0x1000>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		ngpios = <40>;
+		esp,io-mux = <&io_mux>;
+		interrupt-parent = <&intmatrix>;
+		interrupts = <22>;
+	};
+
+	io_mux: io-mux@3ff49000 {
+		compatible = "esp,io-mux";
+		reg = <0x3ff49000 0x1000>;
+	};
+
+	// The v1.0 switches connect to 3.3 V and have external pull-downs.
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		button-up {
+			label = "Up";
+			gpios = <&gpio 32 GPIO_ACTIVE_HIGH>;
+			linux,code = <KEY_UP>;
+			debounce-interval = <20>;
+		};
+
+		button-back {
+			label = "Back";
+			gpios = <&gpio 25 GPIO_ACTIVE_HIGH>;
+			linux,code = <KEY_BACK>;
+			debounce-interval = <20>;
+		};
+
+		button-select {
+			label = "Select";
+			gpios = <&gpio 26 GPIO_ACTIVE_HIGH>;
+			linux,code = <KEY_SELECT>;
+			debounce-interval = <20>;
+		};
+
+		button-down {
+			label = "Down";
+			gpios = <&gpio 4 GPIO_ACTIVE_HIGH>;
+			linux,code = <KEY_DOWN>;
+			debounce-interval = <20>;
+		};
+	};
+
+	vspi: spi@3ff65000 {
+		compatible = "esp,esp32-vspi";
+		reg = <0x3ff65000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cs-gpios = <&gpio 5 GPIO_ACTIVE_LOW>;
+
+		display: display@0 {
+			compatible = "solomon,ssd1681";
+			reg = <0>;
+			spi-max-frequency = <4000000>;
+			dc-gpios = <&gpio 10 GPIO_ACTIVE_HIGH>;
+			reset-gpios = <&gpio 9 GPIO_ACTIVE_LOW>;
+			busy-gpios = <&gpio 19 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	i2c0: i2c {
+		compatible = "i2c-gpio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		sda-gpios = <&gpio 21 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+		scl-gpios = <&gpio 22 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+		i2c-gpio,delay-us = <5>;
+
+		rtc: rtc@68 {
+			compatible = "maxim,ds3231";
+			reg = <0x68>;
+		};
+	};
+};

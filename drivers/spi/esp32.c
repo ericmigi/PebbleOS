@@ -1,0 +1,100 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include <errno.h>
+#include <string.h>
+
+#include <devicetree/regs.h>
+#include <hardware/esp32c3_gpio.h>
+#include <pbl/devicetree.h>
+#include <pbl/drivers/spi/esp32.h>
+#include <pbl/kernel/delay.h>
+#include <pbl/kernel/mmio.h>
+#include <pbl/util/math.h>
+#include <pbl/util/misc.h>
+
+#define DPORT_CLK 0x3ff000c0U
+#define DPORT_RESET 0x3ff000c4U
+#define VSPI_CLK PBL_BIT(16)
+#define IO_MUX 0x3ff49000U
+#define VSPI_FUNC (1U << 12)
+#define APB_HZ PBL_DT_PROP_CLK_APB_CLOCK_FREQUENCY
+
+#define SPI_CMD 0x00U
+#define SPI_CLOCK 0x18U
+#define SPI_USER 0x1cU
+#define SPI_MOSI_DLEN 0x28U
+#define SPI_PIN 0x34U
+#define SPI_W0 0x80U
+#define SPI_USR PBL_BIT(18)
+#define SPI_USR_MOSI PBL_BIT(27)
+
+static uintptr_t prv_base(const struct pbl_spi_bus *bus) {
+  return PBL_CONTAINER_OF(bus, const struct pbl_spi_esp32, bus)->base;
+}
+
+static int prv_init(const struct pbl_spi_bus *bus) {
+  pbl_modifyl(0, VSPI_CLK, DPORT_CLK);
+  pbl_modifyl(VSPI_CLK, 0, DPORT_RESET);
+  pbl_modifyl(IO_MUX_MCU_SEL_MASK, VSPI_FUNC, IO_MUX + ESP32C3_IO_MUX_GPIO_OFFSET(18));
+  pbl_modifyl(IO_MUX_MCU_SEL_MASK, VSPI_FUNC, IO_MUX + ESP32C3_IO_MUX_GPIO_OFFSET(23));
+
+  pbl_writel(7U, prv_base(bus) + SPI_PIN);
+  pbl_writel(SPI_USR_MOSI, prv_base(bus) + SPI_USER);
+  return 0;
+}
+
+static int prv_configure(const struct pbl_spi_bus *bus, const struct pbl_spi_dev *dev) {
+  if ((dev->mode & ~PBL_SPI_CS_HIGH) != PBL_SPI_MODE_0 || dev->max_hz == 0) {
+    return -ENOTSUP;
+  }
+
+  uint32_t div = (APB_HZ - 1U) / dev->max_hz + 1U;
+  if (div > 64U) {
+    return -ENOTSUP;
+  }
+  uint32_t clock = div == 1 ? PBL_BIT(31) : ((div - 1) << 12) | ((div / 2 - 1) << 6) | (div - 1);
+  pbl_writel(clock, prv_base(bus) + SPI_CLOCK);
+  return 0;
+}
+
+static void prv_noop(const struct pbl_spi_bus *bus) {
+}
+
+static int prv_start(const struct pbl_spi_bus *bus, const struct pbl_spi_xfer *xfer) {
+  if (xfer->rx_buf != NULL) {
+    return -ENOTSUP;
+  }
+
+  const uintptr_t base = prv_base(bus);
+  const uint8_t *tx = xfer->tx_buf;
+
+  for (uint32_t offset = 0; offset < xfer->len;) {
+    uint32_t size = PBL_MIN(xfer->len - offset, 64U);
+    for (uint32_t i = 0; i < size; i += sizeof(uint32_t)) {
+      uint32_t value = 0;
+      if (tx != NULL) {
+        memcpy(&value, tx + offset + i, PBL_MIN(size - i, sizeof(value)));
+      }
+      pbl_writel(value, base + SPI_W0 + i);
+    }
+    pbl_writel(size * 8U - 1U, base + SPI_MOSI_DLEN);
+    pbl_writel(SPI_USR, base + SPI_CMD);
+    if (PBL_POLL_BUSY_US((pbl_readl(base + SPI_CMD) & SPI_USR) == 0, 0, 2000) != 0) {
+      return -ETIMEDOUT;
+    }
+    offset += size;
+  }
+
+  pbl_spi_bus_complete(bus, 0);
+  return 0;
+}
+
+const struct pbl_spi_bus_ops pbl_spi_esp32_ops = {
+  .init = prv_init,
+  .configure = prv_configure,
+  .enable = prv_noop,
+  .disable = prv_noop,
+  .start = prv_start,
+};
+
+#include PBL_DT_INSTANCES(esp_esp32_vspi)

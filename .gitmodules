@@ -65,3 +65,7 @@
 	path = third_party/espressif_bt/esp-phy-lib
 	url = https://github.com/espressif/esp-phy-lib
 	shallow = true
+[submodule "third_party/espressif_bt/esp32-bt-lib"]
+	path = third_party/espressif_bt/esp32-bt-lib
+	url = https://github.com/espressif/esp32-bt-lib
+	shallow = true

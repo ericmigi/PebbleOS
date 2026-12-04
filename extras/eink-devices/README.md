@@ -229,6 +229,38 @@ pbl build -b build-picco
 
 Picco is outside the prerelease build matrix and hardware testing is still open.
 
+## SQFMI Watchy v1.0
+
+The original ESP32-PICO-D4 Watchy uses the `watchy_v1` target. It runs PebbleOS
+on its 200 × 200 display and installs Flint watchfaces over USB. See the
+[v1.0 schematic and build, backup, and sideloading instructions](watchy/legacy-bringup.md).
+
+## SQFMI Watchy v3
+
+The `watchy_v3` board targets the ESP32-S3FN8 with 8 MiB of flash and the
+200 × 200 GDEY0154D67 panel. See the [Watchy v3 schematic](watchy/watchy-v3-schematic.pdf)
+and [SQFMI's hardware documentation](https://watchy.sqfmi.com/docs/hardware/).
+The v3 board uses USB Serial/JTAG. Check that `esptool --port "$PORT" flash-id`
+reports ESP32-S3 and 8 MB before flashing. The earlier ESP32-PICO-D4 Watchy
+needs the [original ESP32 port](watchy/legacy-bringup.md).
+
+The firmware is experimental pending a hardware boot test. It includes the
+four buttons, e-paper output, the ESP32-S3 retained clock, and BLE.
+Accelerometer, vibration and battery sensing still use simulated drivers.
+
+```sh
+pbl configure --board watchy_v3 -b build-watchy
+pbl build -b build-watchy
+pbl run -b build-watchy --tty "$PORT" --resources
+python tools/install_eink_pbw.py --port "$PORT" --board watchy_v3 path/to/face.pbw
+```
+
+The [Watchy MobileApp profile](watchy/mobile-profile.json) picks Flint from the
+App Store. Flint faces run in Samsa at 144 × 168 centered on the panel.
+A PBW with a native `watchy` variant uses the full 200 × 200 display and runs
+as Xtensa code. The graphics API accepts ARGB2222 and the driver maps its
+luminance to grayscale with ordered dithering on the monochrome panel.
+
 ## Pebble MobileApp and JSON device profiles
 
 Install a build from the [MobileApp `eink-devices` branch](https://github.com/ericmigi/mobileapp/tree/eink-devices) to use the profile importer. The companion connects over Bluetooth LE.
@@ -328,10 +360,10 @@ pbl run -b build-pro --tty "$PORT" --resources
 
 ## Build the SDK and a watchface
 
-With the firmware environment active, export the X4, X4 Pro, T-Deck Pro and Flint app targets from the same checkout.
+With the firmware environment active, export the X4, X4 Pro, T-Deck Pro, Watchy and Flint app targets from the same checkout.
 
 ```sh
-pbl sdk 4.47-eink-devices --board xteink_x4 --board xteink_x4_pro --board t_deck_pro --board qemu_flint --tarball -b build-eink-sdk
+pbl sdk 4.47-eink-devices --board xteink_x4 --board xteink_x4_pro --board t_deck_pro --board watchy_v3 --board qemu_flint --tarball -b build-eink-sdk
 export PEBBLE_SDK="$PWD/build-eink-sdk/sdk-core/pebble"
 ```
 

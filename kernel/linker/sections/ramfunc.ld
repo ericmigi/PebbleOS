@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#if CONFIG_RAMFUNC_ALIAS_OFFSET
+#if defined(CONFIG_SOC_ESP32)
+#define RAMFUNC_VMA
+#define RAMFUNC_REGION >IRAM AT>FLASH
+#elif CONFIG_RAMFUNC_ALIAS_OFFSET
     /* Linked where the CPU fetches it, and copied to the start of RAM, which .ramfunc_copy
      * reserves. */
 #define RAMFUNC_VMA    ORIGIN(RAM) + CONFIG_RAMFUNC_ALIAS_OFFSET
