@@ -30,6 +30,7 @@ enum {
   WAVEFORM_POWER_OFF = 0x83,
 
   DRIVER_OUTPUT = 0x01,
+  DEEP_SLEEP = 0x10,
   DATA_ENTRY = 0x11,
   SOFTWARE_RESET = 0x12,
   TEMPERATURE_SENSOR = 0x18,
@@ -45,7 +46,7 @@ enum {
 };
 
 struct ssd1681_window {
-  uint8_t x0, x1;  // Inclusive byte columns.
+  uint8_t x0, x1; // Inclusive byte columns.
   uint8_t y0, y1;
 };
 
@@ -135,8 +136,8 @@ static int prv_set_window(const struct ssd1681 *panel, const struct ssd1681_wind
   return ret;
 }
 
-static int prv_write_plane(const struct ssd1681 *panel, const struct ssd1681_window *w,
-                           uint8_t cmd, const uint8_t *image) {
+static int prv_write_plane(const struct ssd1681 *panel, const struct ssd1681_window *w, uint8_t cmd,
+                           const uint8_t *image) {
   int ret = prv_send(panel, X_CURSOR, &w->x0, 1);
   if (!ret) {
     ret = prv_send(panel, Y_CURSOR, (uint8_t[]){w->y0, 0}, 2);
@@ -198,8 +199,10 @@ static void prv_poll(struct pbl_work *work) {
     ret = state->sync_status;
   }
   state->valid = ret == 0;
-  state->initialized = state->valid;
+  // Enter Deep Sleep Mode 1 (retains panel SRAM) and wake via HW reset on the next update.
+  state->initialized = false;
   if (state->valid) {
+    (void)prv_send(panel, DEEP_SLEEP, (uint8_t[]){0x01}, 1);
     memcpy(state->shown, state->next, FRAME_BYTES);
     state->watchface = state->pending_watchface;
     state->last_frame_ms = pbl_uptime_ms();
@@ -302,8 +305,7 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
                          now - state->last_frame_ms < ANIMATED_FRAME_INTERVAL_MS;
   const bool partial = state->valid && state->watchface == buf->continuous &&
                        (animating || state->partials < PARTIAL_LIMIT) &&
-                       changed < FULL_CHANGE_PIXELS &&
-                       now - state->last_full_ms < PARTIAL_AGE_MS;
+                       changed < FULL_CHANGE_PIXELS && now - state->last_full_ms < PARTIAL_AGE_MS;
   state->window = partial ? window : s_full_window;
   int ret = state->initialized ? 0 : prv_controller_init(panel);
   if (!ret) {
@@ -357,7 +359,10 @@ static int prv_clear(const struct pbl_display *disp) {
   }
   // The next compositor submission repaints the whole panel.
   state->valid = false;
-  state->initialized = ret == 0;
+  state->initialized = false;
+  if (ret == 0) {
+    (void)prv_send(panel, DEEP_SLEEP, (uint8_t[]){0x01}, 1);
+  }
   return ret;
 }
 

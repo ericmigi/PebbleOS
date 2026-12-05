@@ -32,7 +32,7 @@ config ESP32C3_BT_CONTROLLER_IN_FLASH
 
 config ESP32S3_BT_MODEM_SLEEP
     bool "Bluetooth modem sleep (experimental)"
-    depends on SOC_ESP32S3
+    depends on SOC_ESP32S3 || SOC_ESP32
     help
       Power down the Bluetooth radio PHY between controller events while
       retaining the BLE link. Uses the main crystal as the low-power clock.

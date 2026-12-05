@@ -24,7 +24,7 @@
 			compatible = "esp,xtensa-lx6";
 			device_type = "cpu";
 			reg = <0>;
-			clock-frequency = <160000000>;
+			clock-frequency = <80000000>;
 		};
 	};
 

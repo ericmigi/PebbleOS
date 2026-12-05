@@ -7,7 +7,7 @@
 
 // OS adaptation of the original ESP32 Bluetooth LE controller library, derived
 // from ESP-IDF 5.5.5 components/bt/controller/esp32/bt.c: BLE only, single
-// connection, no modem sleep or Wi-Fi coexistence.
+// connection, optional modem sleep on the main crystal, no Wi-Fi coexistence.
 
 #include "esp_bt.h"
 #include "phy.h"
@@ -20,6 +20,7 @@
 #include <pbl/drivers/mcu.h>
 #include <pbl/drivers/rng.h>
 #include <pbl/kernel/assert.h>
+#include <pbl/kernel/delay.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/msgq.h>
@@ -42,6 +43,10 @@ PBL_LOG_MODULE_DEFINE(espressif_bt, CONFIG_ESP32C3_BT_LOG_LEVEL);
 #define BTDM_CFG_SCAN_DUPLICATE_OPTIONS (1U << 3)
 #define BTDM_CFG_SEND_ADV_RESERVED_SIZE (1U << 4)
 #define BTDM_MODEM_SLEEP_MODE_NONE      0U
+#define BTDM_MODEM_SLEEP_MODE_ORIG      1U
+#define BTDM_LPCLK_SEL_XTAL             0U
+// 40 MHz XTAL / (79 + 1) = 500 kHz -> 2 us per low-power cycle.
+#define BTDM_LPCLK_XTAL_DIV (40U * 2U - 1U)
 
 #define BTDM_MIN_SLEEP_DURATION  12U
 #define BTDM_MODEM_WAKE_UP_DELAY 4U
@@ -139,6 +144,36 @@ extern const char *btdm_controller_get_compile_version(void);
 extern void btdm_rf_bb_init_phase2(void);
 extern void btdm_controller_set_sleep_mode(uint8_t mode);
 extern bool btdm_power_state_active(void);
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+extern void btdm_controller_enable_sleep(bool enable);
+extern bool btdm_lpclk_select_src(uint32_t sel);
+extern bool btdm_lpclk_set_div(uint32_t div);
+extern void btdm_wakeup_request(void);
+extern void btdm_in_wakeup_requesting_set(bool requesting);
+extern int btdm_dispatch_work_to_controller(void (*cb)(void *), void *arg, bool blocking);
+
+static PBL_MUTEX_DEFINE(s_wake_lock);
+static PBL_SEM_DEFINE(s_wake_requested, 0, 1);
+static uint32_t s_modem_sleeps;
+
+uint32_t esp32s3_bt_modem_sleep_count(void) {
+  return __atomic_load_n(&s_modem_sleeps, __ATOMIC_RELAXED);
+}
+
+static void prv_wake_from_controller(void *arg) {
+  (void)arg;
+  btdm_wakeup_request();
+  pbl_sem_give(&s_wake_requested);
+}
+
+static void prv_request_wake(void) {
+  btdm_in_wakeup_requesting_set(true);
+  if (!btdm_power_state_active()) {
+    btdm_dispatch_work_to_controller(prv_wake_from_controller, nullptr, true);
+    (void)pbl_sem_take(&s_wake_requested, PBL_FOREVER);
+  }
+}
+#endif
 
 extern bool API_vhci_host_check_send_available(void);
 extern void API_vhci_host_send_packet(uint8_t *data, uint16_t len);
@@ -348,7 +383,8 @@ static int32_t task_create_wrapper(void *task_func, const char *name, uint32_t s
                                    void *param, uint32_t prio, void *task_handle,
                                    uint32_t core_id) {
   (void)core_id;
-  PBL_LOG_DBG("task %s: %lu bytes, prio %lu", name, (unsigned long)stack_depth, (unsigned long)prio);
+  PBL_LOG_DBG("task %s: %lu bytes, prio %lu", name, (unsigned long)stack_depth,
+              (unsigned long)prio);
   if (s_ctrl_thread_used || stack_depth > CONFIG_ESP32C3_BT_CONTROLLER_STACK_SIZE) {
     PBL_LOG_ERR("cannot create task %s", name);
     return OSI_FAIL;
@@ -441,9 +477,17 @@ static void btdm_sleep_enter_phase1_wrapper(uint32_t lpcycles) {
 }
 
 static void btdm_sleep_enter_phase2_wrapper(void) {
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  esp_phy_disable(PHY_MODEM_BT);
+  __atomic_add_fetch(&s_modem_sleeps, 1, __ATOMIC_RELAXED);
+#endif
 }
 
 static void btdm_sleep_exit_phase3_wrapper(void) {
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  esp_phy_enable(PHY_MODEM_BT);
+  btdm_rf_bb_init_phase2();
+#endif
 }
 
 static bool coex_bt_wakeup_request(void) {
@@ -654,7 +698,14 @@ int esp32c3_bt_controller_init(void) {
   periph_bt_module_reset();
 
   sdk_config_set_uart_flow_ctrl_enable(false);
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  if (!btdm_lpclk_select_src(BTDM_LPCLK_SEL_XTAL) || !btdm_lpclk_set_div(BTDM_LPCLK_XTAL_DIV)) {
+    return -EIO;
+  }
+  btdm_controller_set_sleep_mode(BTDM_MODEM_SLEEP_MODE_ORIG);
+#else
   btdm_controller_set_sleep_mode(BTDM_MODEM_SLEEP_MODE_NONE);
+#endif
 
   esp_bt_controller_config_t cfg = {
     .controller_task_stack_size = CONFIG_ESP32C3_BT_CONTROLLER_STACK_SIZE,
@@ -719,11 +770,17 @@ int esp32c3_bt_controller_enable(void) {
 
   esp_bt_init_stage(EspBtStage_Phy);
   esp_phy_enable(PHY_MODEM_BT);
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  btdm_controller_enable_sleep(true);
+#endif
   sdk_config_set_bt_pll_track_enable(true);
   btdm_rf_bb_init_phase2();
 
   esp_bt_init_stage(EspBtStage_Enable);
   if (btdm_controller_enable(ESP_BT_MODE_BLE) != 0) {
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+    btdm_controller_enable_sleep(false);
+#endif
     esp_phy_disable(PHY_MODEM_BT);
     return -EIO;
   }
@@ -736,12 +793,27 @@ int esp32c3_bt_controller_disable(void) {
   if (btdm_controller_status != BTDM_STATUS_ENABLED) {
     return 0;
   }
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  pbl_mutex_lock(&s_wake_lock, PBL_FOREVER);
+  prv_request_wake();
+  while (!btdm_power_state_active()) {
+    pbl_busy_wait_us(10U);
+  }
+#else
   if (!btdm_power_state_active()) {
     return -EBUSY;
   }
+#endif
   btdm_controller_disable();
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  btdm_in_wakeup_requesting_set(false);
+  btdm_controller_enable_sleep(false);
+#endif
   esp_phy_disable(PHY_MODEM_BT);
   btdm_controller_status = BTDM_STATUS_INITED;
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  pbl_mutex_unlock(&s_wake_lock);
+#endif
   return 0;
 }
 
@@ -764,7 +836,17 @@ void esp32c3_bt_vhci_send(uint8_t *data, uint16_t len) {
   if (btdm_controller_status != BTDM_STATUS_ENABLED) {
     return;
   }
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  pbl_mutex_lock(&s_wake_lock, PBL_FOREVER);
+  if (btdm_controller_status == BTDM_STATUS_ENABLED) {
+    prv_request_wake();
+    API_vhci_host_send_packet(data, len);
+    btdm_in_wakeup_requesting_set(false);
+  }
+  pbl_mutex_unlock(&s_wake_lock);
+#else
   API_vhci_host_send_packet(data, len);
+#endif
 }
 
 int esp32c3_bt_vhci_register(const struct esp32c3_bt_vhci_callbacks *cb) {

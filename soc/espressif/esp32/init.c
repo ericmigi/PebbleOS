@@ -14,10 +14,26 @@
 
 #define DPORT   0x3ff00000U
 #define RTC     0x3ff48000U
+#define I2S0    0x3ff4f000U
 #define TIMG0   0x3ff5f000U
 #define TIMG1   0x3ff60000U
 #define SYSCON  0x3ff66000U
+#define I2S1    0x3ff6d000U
 #define WDT_KEY 0x50d83aa1U
+
+// Unused peripheral clocks gated at boot (keep TIMERS, SPI01, UART0, TIMG0, EFUSE, UART_MEM).
+#define DPORT_UNUSED_PERIP_MASK                                                               \
+  (PBL_BIT(3) | PBL_BIT(4) | PBL_BIT(5) | PBL_BIT(6) | PBL_BIT(7) | PBL_BIT(8) | PBL_BIT(9) | \
+   PBL_BIT(10) | PBL_BIT(11) | PBL_BIT(12) | PBL_BIT(15) | PBL_BIT(16) | PBL_BIT(17) |        \
+   PBL_BIT(18) | PBL_BIT(19) | PBL_BIT(20) | PBL_BIT(21) | PBL_BIT(22) | PBL_BIT(23) |        \
+   PBL_BIT(25) | PBL_BIT(26))
+#define DPORT_HWCRYPTO_MASK (PBL_BIT(0) | PBL_BIT(1) | PBL_BIT(2) | PBL_BIT(3))
+// Unused WiFi/BT/SDIO/EMAC clocks; BT bits are re-enabled on demand by phy.c.
+#define DPORT_WIFI_BT_SDIO_MASK \
+  (0x00000406U | (0x61U << 11) | PBL_BIT(4) | PBL_BIT(5) | PBL_BIT(12) | PBL_BIT(13) | PBL_BIT(14))
+#define DPORT_WIFI_CLK_RNG_EN PBL_BIT(15)
+#define I2S_CLKM_CONF_OFF     0xacU
+#define I2S_CLKA_ENA          PBL_BIT(21)
 
 #define XTAL_HZ 40000000U
 #define CPU_HZ  PBL_DT_PROP_CPU0_CLOCK_FREQUENCY
@@ -114,6 +130,15 @@ void pbl_soc_early_init(void) {
   // Enable timer group zero and release reset.
   pbl_modifyl(0, 1U << 13, DPORT + 0xc0);
   pbl_modifyl(1U << 13, 0, DPORT + 0xc4);
+
+  // Switch I2S off the 160 MHz PLL before gating, or disabling I2S clocks does not save current.
+  pbl_modifyl(0, I2S_CLKA_ENA, I2S0 + I2S_CLKM_CONF_OFF);
+  pbl_modifyl(0, I2S_CLKA_ENA, I2S1 + I2S_CLKM_CONF_OFF);
+  pbl_modifyl(DPORT_UNUSED_PERIP_MASK, 0, DPORT + 0xc0);
+  pbl_modifyl(0, DPORT_UNUSED_PERIP_MASK, DPORT + 0xc4);
+  pbl_modifyl(DPORT_HWCRYPTO_MASK, 0, DPORT + 0x1c);
+  pbl_modifyl(0, DPORT_HWCRYPTO_MASK, DPORT + 0x20);
+  pbl_modifyl(DPORT_WIFI_BT_SDIO_MASK, DPORT_WIFI_CLK_RNG_EN, DPORT + 0xcc);
 }
 
 void pbl_soc_reset(void) {
