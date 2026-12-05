@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/adc/esp,esp32-adc.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Espressif ESP32 SAR ADC1
+
+maintainers:
+  - Eric Migicovsky <eric@repebble.com>
+
+description:
+  SAR ADC1 of the original ESP32, read one channel at a time through one-shot
+  conversions of its RTC controller (SENS). Channels 0 to 7 map to GPIO36..39,
+  32, 33, 34, 35. Factory calibration comes from eFuse Vref or two-point values.
+
+properties:
+  compatible:
+    const: esp,esp32-adc
+
+  reg:
+    maxItems: 1
+
+  "#io-channel-cells":
+    const: 1
+
+  esp,attenuation:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    minItems: 8
+    maxItems: 8
+    items:
+      enum: [0, 1, 2, 3]
+    description:
+      Input attenuation of channels 0 to 7: 0, 1, 2 or 3 for 0, 2.5, 6 or 11 dB.
+
+required:
+  - compatible
+  - reg
+  - "#io-channel-cells"
+  - esp,attenuation
+
+additionalProperties: false
+
+examples:
+  - |
+    adc@3ff48800 {
+        compatible = "esp,esp32-adc";
+        reg = <0x3ff48800 0x100>;
+        #io-channel-cells = <1>;
+        esp,attenuation = <3 3 3 3 3 3 3 3>;
+    };

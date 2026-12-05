@@ -18,7 +18,7 @@ static int prv_init(const struct pbl_charger *charger) {
   int ret;
 
   ret = pbl_device_init(&chg->channel.adc->dev);
-  if (ret == 0) {
+  if (ret == 0 && pbl_gpio_is_connected(&chg->online)) {
     ret = pbl_gpio_configure(&chg->online, PBL_GPIO_INPUT);
   }
 
@@ -26,7 +26,14 @@ static int prv_init(const struct pbl_charger *charger) {
 }
 
 static int prv_is_online(const struct pbl_charger *charger, bool *online) {
-  int ret = pbl_gpio_get(&prv_adc(charger)->online);
+  const struct pbl_charger_adc *chg = prv_adc(charger);
+
+  if (!pbl_gpio_is_connected(&chg->online)) {
+    *online = false;
+    return 0;
+  }
+
+  int ret = pbl_gpio_get(&chg->online);
 
   if (ret < 0) {
     return ret;

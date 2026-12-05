@@ -133,6 +133,21 @@
 		gpios = <&gpio 13 GPIO_ACTIVE_HIGH>;
 	};
 
+	adc: adc@3ff48800 {
+		compatible = "esp,esp32-adc";
+		reg = <0x3ff48800 0x100>;
+		#io-channel-cells = <1>;
+		esp,attenuation = <3 3 3 3 3 3 3 3>;
+	};
+
+	// TP4054 STAT only drives an LED; battery reaches GPIO33 (ADC1_CH5) via 100k/100k.
+	charger: charger {
+		compatible = "coredevices,adc-charger";
+		io-channels = <&adc 5>;
+		output-ohms = <100000>;
+		full-ohms = <200000>;
+	};
+
 	vspi: spi@3ff65000 {
 		compatible = "esp,esp32-vspi";
 		reg = <0x3ff65000 0x1000>;

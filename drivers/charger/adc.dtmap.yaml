@@ -8,6 +8,7 @@ define: PBL_CHARGER_ADC_DEFINE
 args:
   - name: true
   - gpio: ""
+    default: PBL_GPIO(nullptr, 0, 0)
   - io-channel: 0
   - prop: output-ohms
   - prop: full-ohms

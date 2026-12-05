@@ -16,6 +16,14 @@ config ADC_SHELL
     help
       The adc shell command, to list the ADCs and convert a channel.
 
+config ADC_ESP32
+    bool "Espressif ESP32 SAR ADC"
+    default y
+    depends on DT_HAS_ESP_ESP32_ADC_ENABLED
+    help
+      SAR ADC1 of the original ESP32, one-shot conversions of channels 0 to 7
+      with factory eFuse calibration.
+
 config ADC_ESP32C3
     bool "Espressif ESP32-C3 SAR ADC"
     default y
