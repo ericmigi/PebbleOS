@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+compatible: coredevices,gpio-vibe
+config: VIBE_GPIO
+class: vibe
+define: PBL_VIBE_GPIO_DEFINE
+args:
+  - name: true
+  - gpio: ""

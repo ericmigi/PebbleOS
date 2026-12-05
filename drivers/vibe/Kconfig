@@ -41,6 +41,13 @@ config VIBE_DRV2604
     help
       Support for the TI DRV2604 haptic driver.
 
+config VIBE_GPIO
+    bool "GPIO vibration motor"
+    default y
+    depends on DT_HAS_COREDEVICES_GPIO_VIBE_ENABLED
+    help
+      Vibration motor driven directly through a GPIO (coredevices,gpio-vibe).
+
 config VIBE_SIM
     bool "Simulator"
     default y if SOC_QEMU_PEBBLE || SOC_POSIX

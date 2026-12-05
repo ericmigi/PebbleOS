@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/input/coredevices,gpio-vibe.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: GPIO-driven vibration motor
+
+maintainers:
+  - Eric Migicovsky <eric@repebble.com>
+
+description: Vibration motor driven directly on or off through a GPIO.
+
+properties:
+  compatible:
+    const: coredevices,gpio-vibe
+
+  gpios:
+    maxItems: 1
+    description: GPIO controlling the motor driver transistor.
+
+required:
+  - compatible
+  - gpios
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    vibe {
+        compatible = "coredevices,gpio-vibe";
+        gpios = <&gpio 13 GPIO_ACTIVE_HIGH>;
+    };

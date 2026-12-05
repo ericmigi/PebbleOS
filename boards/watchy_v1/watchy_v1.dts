@@ -128,6 +128,11 @@
 		};
 	};
 
+	vibe: vibe {
+		compatible = "coredevices,gpio-vibe";
+		gpios = <&gpio 13 GPIO_ACTIVE_HIGH>;
+	};
+
 	vspi: spi@3ff65000 {
 		compatible = "esp,esp32-vspi";
 		reg = <0x3ff65000 0x1000>;

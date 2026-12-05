@@ -47,6 +47,11 @@
 		};
 	};
 
+	vibe: vibe {
+		compatible = "coredevices,gpio-vibe";
+		gpios = <&gpio 17 GPIO_ACTIVE_HIGH>;
+	};
+
 	flash0: flash@0 {
 		compatible = "esp,esp32s3-flash";
 		reg = <0 0x800000>;

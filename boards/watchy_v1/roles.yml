@@ -3,3 +3,4 @@ console_uart: uart0
 display: display
 flash: flash0
 rtc: rtc
+vibe: vibe

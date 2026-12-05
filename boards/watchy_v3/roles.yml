@@ -3,6 +3,7 @@
 console_uart: usb_serial_jtag
 display: display
 flash: flash0
+vibe: vibe
 rtc:
   symbol: RETAINED_RTC
   include: pbl/drivers/rtc/retained.h
