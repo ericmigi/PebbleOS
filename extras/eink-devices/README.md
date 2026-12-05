@@ -234,15 +234,17 @@ Picco is outside the prerelease build matrix and hardware testing is still open.
 ## SQFMI Watchy v1.0
 
 The original ESP32-PICO-D4 Watchy uses the `watchy_v1` target. It runs PebbleOS
-at 200 × 200 on the SSD1681 display with the four active-high buttons, DS3231
-RTC, and Bluetooth LE. Import the
+at 200 × 200 on the SSD1681 display (with Deep Sleep Mode 1 between refreshes),
+four active-high buttons, DS3231 RTC, GPIO vibration motor, eFuse-calibrated
+ESP32 SAR ADC1 battery sensing, Bosch BMA423 accelerometer (FIFO watermark on
+INT1), and Bluetooth LE with modem sleep at 80 MHz CPU. Import the
 [Watchy v1.0 MobileApp profile](watchy/watchy-v1-mobile-profile.json) (`wtyv1`)
 in CoreApp to pair over BLE, sync time, receive notifications, take BLE
 screenshots, and install Flint watchfaces directly from the Pebble App Store
 (running through Samsa at 144 × 168 centered in a white frame; apps up to ~21 KB
-binary size fit the ESP32 app segment). USB sideloading also works. Battery
-sensing, accelerometer, vibration, and native LX6 apps still use stubs or need
-drivers. See the
+binary size fit the ESP32 app segment). USB sideloading also works. Native LX6
+apps still need support; Watchy v1.0 does not wire TP4054 charge status to the
+ESP32. See the
 [v1.0 schematic and build, backup, flashing and sideloading instructions](watchy/legacy-bringup.md).
 
 ## SQFMI Watchy v3
@@ -255,8 +257,8 @@ reports ESP32-S3 and 8 MB before flashing. The earlier ESP32-PICO-D4 Watchy
 needs the [original ESP32 port](watchy/legacy-bringup.md).
 
 The firmware is experimental pending a hardware boot test. It includes the
-four buttons, e-paper output, the ESP32-S3 retained clock, and BLE.
-Accelerometer, vibration and battery sensing still use simulated drivers.
+four buttons, e-paper output, GPIO vibration motor, the ESP32-S3 retained clock,
+and BLE. Accelerometer and battery sensing still use simulated drivers.
 
 ```sh
 pbl configure --board watchy_v3 -b build-watchy

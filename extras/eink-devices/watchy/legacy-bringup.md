@@ -26,15 +26,21 @@ its existing firmware after the test.
 
 ## PebbleOS on revision 1.0
 
-The `watchy_v1` target runs PebbleOS on the original ESP32 LX6 (160 MHz CPU /
-80 MHz APB via 320 MHz BBPLL). The launcher, SSD1681 updates, DS3231 clock,
-flash writes, Bluetooth LE, and USB sideloading were verified on revision 1.0
-hardware. The system renders at 200 × 200. Flint watchfaces run through Samsa
-at 144 × 168, centered in a white frame (binaries up to ~21 KB fit the ESP32
-app segment). The watch has four active-high buttons with external pull-downs.
+The `watchy_v1` target runs PebbleOS on the original ESP32 LX6 (80 MHz CPU /
+80 MHz APB via 320 MHz BBPLL, unused DPORT/I2S/VSPI clocks gated, BT modem sleep
+on the main crystal, and SSD1681 Deep Sleep Mode 1 between refreshes). The
+launcher, SSD1681 updates, DS3231 clock, GPIO vibration motor (GPIO13), ESP32
+SAR ADC1 battery sensing (GPIO33 via 100k/100k divider, eFuse calibrated), Bosch
+BMA423 accelerometer (0x18 on I2C0 with INT1 on GPIO14 and 75-sample FIFO
+batching), flash writes, Bluetooth LE, and USB sideloading were verified on
+revision 1.0 hardware. The system renders at 200 × 200. Flint watchfaces run
+through Samsa at 144 × 168, centered in a white frame (binaries up to ~21 KB fit
+the ESP32 app segment). The watch has four active-high buttons with external
+pull-downs.
 
 Bluetooth LE runs on Espressif's ESP32 `libbtdm_app.a` controller and PHY
-libraries with `CONFIG_ESP32_BT_RESERVE_MEMORY=y` enabled by default. Because
+libraries with `CONFIG_ESP32_BT_RESERVE_MEMORY=y` and
+`CONFIG_ESP32S3_BT_MODEM_SLEEP=y` enabled by default. Because
 the original ESP32 BT 4.2 controller lacks BT 5.0 privacy mode and reliable
 controller RPA resolution, the HCI transport intercepts resolving-list commands
 and resolves peer RPAs on the host with AES-128 `ah()`. Import the
@@ -44,8 +50,9 @@ receive notifications, take screenshots, and install Flint watchfaces from the
 App Store. The `filesystem` partition is expanded to 1.4 MiB (`0x160000`) by
 reclaiming the unused second system-resources bank.
 
-Native LX6 apps, battery sensing, the accelerometer, and vibration still need
-support. Watchy revisions 1.5 and 2.0 use a different RTC (PCF8563). The
+Native LX6 apps still need support; TP4054 charging status is not wired to the
+ESP32 on Watchy v1.0 (its `STAT` pin only drives an LED), so `plugged`/`charging`
+is not detected. Watchy revisions 1.5 and 2.0 use a different RTC (PCF8563). The
 ESP32-S3 `watchy_v3` target has its own native SDK target and Bluetooth
 controller.
 
