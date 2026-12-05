@@ -4,6 +4,7 @@
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
 
 / {
 	model = "SQFMI Watchy v1.0";
@@ -171,11 +172,21 @@
 		#size-cells = <0>;
 		sda-gpios = <&gpio 21 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
 		scl-gpios = <&gpio 22 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
-		i2c-gpio,delay-us = <5>;
+		i2c-gpio,delay-us = <3>;
 
 		rtc: rtc@68 {
 			compatible = "maxim,ds3231";
 			reg = <0x68>;
+		};
+
+		accel: accelerometer@18 {
+			compatible = "bosch,bma423";
+			reg = <0x18>;
+			interrupt-parent = <&gpio>;
+			interrupts = <14 IRQ_TYPE_EDGE_RISING>;
+			mount-matrix = "0", "-1", "0",
+				       "-1", "0", "0",
+				       "0", "0", "1";
 		};
 	};
 };

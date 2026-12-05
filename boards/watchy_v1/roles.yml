@@ -5,3 +5,4 @@ flash: flash0
 rtc: rtc
 vibe: vibe
 charger: charger
+accel: accel

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/bosch,bma423.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Bosch BMA423 3-axis accelerometer
+
+maintainers:
+  - Eric Migicovsky <eric@repebble.com>
+
+description: Bosch BMA423 12-bit I2C accelerometer with hardware FIFO.
+
+properties:
+  compatible:
+    const: bosch,bma423
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  mount-matrix: true
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        accelerometer@18 {
+            compatible = "bosch,bma423";
+            reg = <0x18>;
+            interrupt-parent = <&gpio>;
+            interrupts = <14 IRQ_TYPE_EDGE_RISING>;
+        };
+    };

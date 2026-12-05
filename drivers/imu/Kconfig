@@ -19,6 +19,14 @@ menuconfig ACCEL
 
 if ACCEL
 
+config ACCEL_BMA423
+    bool "Bosch BMA423"
+    default y
+    depends on DT_HAS_BOSCH_BMA423_ENABLED
+    select I2C
+    help
+      Support for the Bosch BMA423 accelerometer.
+
 config ACCEL_LIS2DW12
     bool "ST LIS2DW12"
     default y
