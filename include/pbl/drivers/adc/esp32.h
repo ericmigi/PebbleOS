@@ -15,7 +15,7 @@ struct pbl_adc_esp32_state {
   uint8_t configured_mask;
   uint32_t vref_mv;
   uint32_t coeff_a[PBL_ADC_ESP32__NUM_ATTENS];
-  uint32_t coeff_b[PBL_ADC_ESP32__NUM_ATTENS];
+  int32_t coeff_b[PBL_ADC_ESP32__NUM_ATTENS];
 };
 
 struct pbl_adc_esp32 {

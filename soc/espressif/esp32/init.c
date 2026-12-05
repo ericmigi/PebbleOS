@@ -32,6 +32,7 @@
 #define DPORT_WIFI_BT_SDIO_MASK \
   (0x00000406U | (0x61U << 11) | PBL_BIT(4) | PBL_BIT(5) | PBL_BIT(12) | PBL_BIT(13) | PBL_BIT(14))
 #define DPORT_WIFI_CLK_RNG_EN PBL_BIT(15)
+#define DPORT_I2S_CLK_MASK    (PBL_BIT(4) | PBL_BIT(21))
 #define I2S_CLKM_CONF_OFF     0xacU
 #define I2S_CLKA_ENA          PBL_BIT(21)
 
@@ -131,11 +132,14 @@ void pbl_soc_early_init(void) {
   pbl_modifyl(0, 1U << 13, DPORT + 0xc0);
   pbl_modifyl(1U << 13, 0, DPORT + 0xc4);
 
-  // Switch I2S off the 160 MHz PLL before gating, or disabling I2S clocks does not save current.
+  // Un-gate I2S0/1 briefly to switch them off the 160 MHz PLL, then gate their clocks
+  // without re-asserting their resets (resetting I2S clears I2S_CLKA_ENA back to PLL_D2).
+  pbl_modifyl(0, DPORT_I2S_CLK_MASK, DPORT + 0xc0);
+  pbl_modifyl(DPORT_I2S_CLK_MASK, 0, DPORT + 0xc4);
   pbl_modifyl(0, I2S_CLKA_ENA, I2S0 + I2S_CLKM_CONF_OFF);
   pbl_modifyl(0, I2S_CLKA_ENA, I2S1 + I2S_CLKM_CONF_OFF);
   pbl_modifyl(DPORT_UNUSED_PERIP_MASK, 0, DPORT + 0xc0);
-  pbl_modifyl(0, DPORT_UNUSED_PERIP_MASK, DPORT + 0xc4);
+  pbl_modifyl(0, DPORT_UNUSED_PERIP_MASK & ~DPORT_I2S_CLK_MASK, DPORT + 0xc4);
   pbl_modifyl(DPORT_HWCRYPTO_MASK, 0, DPORT + 0x1c);
   pbl_modifyl(0, DPORT_HWCRYPTO_MASK, DPORT + 0x20);
   pbl_modifyl(DPORT_WIFI_BT_SDIO_MASK, DPORT_WIFI_CLK_RNG_EN, DPORT + 0xcc);

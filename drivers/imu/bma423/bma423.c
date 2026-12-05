@@ -82,9 +82,8 @@ static bool prv_set_aps(bool enable) {
   if (!prv_write_reg(BMA4_REG_PWR_CONF, val)) {
     return false;
   }
-  if (!enable) {
-    pbl_busy_wait_us(1000U);
-  }
+  // Satisfy t_IDLE_wacc_sum both when leaving and entering APS.
+  pbl_busy_wait_us(1000U);
   return true;
 }
 
@@ -124,26 +123,19 @@ static void prv_report_chunk(uint16_t count, uint64_t first_ts_us) {
   pbl_accel_report_samples(&s_dev->accel, &batch);
 }
 
-static void prv_drain_fifo(void) {
-  // Disable APS for multi-chunk reads: once chunk 1 drops below watermark,
-  // fifo_self_wake_up re-engages APS and truncates subsequent FIFO reads.
-  if (!prv_set_aps(false)) {
-    PBL_LOG_ERR("Failed to wake BMA423 for FIFO drain");
-    return;
-  }
-
+// Caller must hold APS disabled so multi-chunk FIFO reads are not truncated when
+// the FIFO level drops below watermark.
+static uint16_t prv_drain_fifo_awake(void) {
   uint8_t len_buf[2];
   if (!prv_read_regs(BMA4_REG_FIFO_LEN_0, len_buf, sizeof(len_buf))) {
     PBL_LOG_ERR("Failed to read BMA423 FIFO length");
-    (void)prv_set_aps(true);
-    return;
+    return 0U;
   }
 
   uint16_t bytes = (uint16_t)(((uint16_t)(len_buf[1] & 0x3fU) << 8) | len_buf[0]);
   uint16_t total = bytes / BMA423_SAMPLE_BYTES;
   if (total == 0U) {
-    (void)prv_set_aps(true);
-    return;
+    return 0U;
   }
   if (total > BMA423_MAX_FIFO_SAMPLES) {
     total = BMA423_MAX_FIFO_SAMPLES;
@@ -154,6 +146,7 @@ static void prv_drain_fifo(void) {
   uint64_t ts_us = now_us > (uint64_t)(total - 1U) * interval_us
                        ? now_us - (uint64_t)(total - 1U) * interval_us
                        : now_us;
+  uint16_t drained = 0U;
 
   while (total > 0U) {
     const uint16_t chunk = PBL_MIN(total, (uint16_t)BMA423_CHUNK_SAMPLES);
@@ -163,10 +156,21 @@ static void prv_drain_fifo(void) {
     }
     prv_report_chunk(chunk, ts_us);
     ts_us += (uint64_t)chunk * interval_us;
+    drained += chunk;
     total -= chunk;
   }
 
+  return drained;
+}
+
+static uint16_t prv_drain_fifo(void) {
+  if (!prv_set_aps(false)) {
+    PBL_LOG_ERR("Failed to wake BMA423 for FIFO drain");
+    return 0U;
+  }
+  const uint16_t drained = prv_drain_fifo_awake();
   (void)prv_set_aps(true);
+  return drained;
 }
 
 static void prv_work_cb(void *data);
@@ -176,8 +180,9 @@ static void prv_int1_work(void) {
 
   (void)prv_read_regs(BMA4_REG_INT_STAT_1, &stat, 1U);
   if (s_dev->state->num_samples > 0U) {
-    prv_drain_fifo();
-    if (pbl_gpio_is_connected(&s_dev->int1_in) && pbl_gpio_get(&s_dev->int1_in) > 0) {
+    const uint16_t drained = prv_drain_fifo();
+    if (drained > 0U && pbl_gpio_is_connected(&s_dev->int1_in) &&
+        pbl_gpio_get(&s_dev->int1_in) > 0) {
       pbl_sys_work_call_high(prv_work_cb, (void *)prv_int1_work);
     }
   }
@@ -324,12 +329,12 @@ static int prv_set_num_samples(const struct pbl_accel *accel, uint32_t num_sampl
     num_samples = BMA423_MAX_FIFO_SAMPLES;
   }
 
-  if (s_dev->state->num_samples > 0U) {
-    prv_drain_fifo();
-  }
-
   if (!prv_set_aps(false)) {
     return -EIO;
+  }
+
+  if (s_dev->state->num_samples > 0U) {
+    (void)prv_drain_fifo_awake();
   }
 
   bool ok =
@@ -356,27 +361,33 @@ static int prv_peek(const struct pbl_accel *accel, struct pbl_accel_sample *samp
   (void)accel;
   const bool suspended = s_dev->state->sampling_interval_us == 0U;
   uint8_t raw[BMA423_SAMPLE_BYTES];
+  int ret = 0;
 
   if (suspended) {
-    if (!prv_set_aps(false) ||
-        !prv_write_reg(BMA4_REG_ACC_CONF, BMA4_ACC_CONF_LP_AVG2 | BMA4_ODR_100HZ) ||
+    if (!prv_set_aps(false)) {
+      return -EIO;
+    }
+    if (!prv_write_reg(BMA4_REG_ACC_CONF, BMA4_ACC_CONF_LP_AVG2 | BMA4_ODR_100HZ) ||
         !prv_write_reg(BMA4_REG_PWR_CTRL, BMA4_PWR_CTRL_ACC_EN)) {
+      (void)prv_set_aps(true);
       return -EIO;
     }
     uint8_t status = 0U;
-    (void)PBL_POLL_SLEEP_MS(
+    ret = PBL_POLL_SLEEP_MS(
         prv_read_regs(BMA4_REG_STATUS, &status, 1U) && (status & BMA4_STATUS_DRDY) != 0U, 2U, 50U);
   }
 
-  const bool ok = prv_read_regs(BMA4_REG_DATA_8, raw, sizeof(raw));
+  if (ret == 0 && !prv_read_regs(BMA4_REG_DATA_8, raw, sizeof(raw))) {
+    ret = -EIO;
+  }
 
   if (suspended) {
     (void)prv_write_reg(BMA4_REG_PWR_CTRL, 0U);
     (void)prv_set_aps(true);
   }
 
-  if (!ok) {
-    return -EIO;
+  if (ret != 0) {
+    return ret;
   }
 
   sample->x = prv_axis_mg(AXIS_X, raw);

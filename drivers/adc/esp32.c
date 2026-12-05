@@ -121,7 +121,7 @@ static int32_t prv_decode_signed(uint32_t bits, uint32_t mask, bool twos_compl) 
   if ((bits & sign) == 0U) {
     return (int32_t)(bits & mag);
   }
-  return twos_compl ? -(int32_t)(((~bits) + 1U) & mag) : -(int32_t)(bits & mag);
+  return twos_compl ? (int32_t)(bits | ~mask) : -(int32_t)(bits & mag);
 }
 
 static void prv_load_calibration(struct pbl_adc_esp32_state *st) {
@@ -137,22 +137,25 @@ static void prv_load_calibration(struct pbl_adc_esp32_state *st) {
   }
 
   if ((r3 & EFUSE_BLK3_RESERVE) != 0U && tp_low != 0U && tp_high != 0U) {
-    const uint32_t low = (uint32_t)(278 + prv_decode_signed(tp_low, 0x7fU, true) * 4);
-    const uint32_t high = (uint32_t)(3265 + prv_decode_signed(tp_high, 0x1ffU, true) * 4);
-    const uint32_t dx = high - low;
-    const uint32_t dv = 850U - 150U;
+    const int32_t low = 278 + prv_decode_signed(tp_low, 0x7fU, true) * 4;
+    const int32_t high = 3265 + prv_decode_signed(tp_high, 0x1ffU, true) * 4;
+    if (high > low) {
+      const uint32_t dx = (uint32_t)(high - low);
+      const uint32_t dv = 850U - 150U;
 
-    for (uint32_t a = 0U; a < PBL_ADC_ESP32__NUM_ATTENS; a++) {
-      st->coeff_a[a] = (dv * s_tp_scale[a] + dx / 2U) / dx;
-      st->coeff_b[a] = 850U - ((dv * high + dx / 2U) / dx) + s_tp_offset[a];
+      for (uint32_t a = 0U; a < PBL_ADC_ESP32__NUM_ATTENS; a++) {
+        st->coeff_a[a] = (dv * s_tp_scale[a] + dx / 2U) / dx;
+        st->coeff_b[a] =
+            850 - (int32_t)((dv * (uint32_t)high + dx / 2U) / dx) + (int32_t)s_tp_offset[a];
+      }
+      PBL_LOG_DBG("ADC1 eFuse two-point cal (low=%" PRId32 " high=%" PRId32 ")", low, high);
+      return;
     }
-    PBL_LOG_DBG("ADC1 eFuse two-point cal (low=%" PRIu32 " high=%" PRIu32 ")", low, high);
-    return;
   }
 
   for (uint32_t a = 0U; a < PBL_ADC_ESP32__NUM_ATTENS; a++) {
     st->coeff_a[a] = (st->vref_mv * s_vref_scale[a]) / 4096U;
-    st->coeff_b[a] = s_vref_offset[a];
+    st->coeff_b[a] = (int32_t)s_vref_offset[a];
   }
   PBL_LOG_DBG("ADC1 %s vref=%" PRIu32 " mV", vref_bits != 0U ? "eFuse" : "default", st->vref_mv);
 }
@@ -161,8 +164,9 @@ static uint32_t prv_raw_to_mv(const struct pbl_adc_esp32_state *st, uint8_t atte
   if (raw > 4095U) {
     raw = 4095U;
   }
-  const uint32_t linear =
-      ((st->coeff_a[atten] * raw + LIN_SCALE / 2U) / LIN_SCALE) + st->coeff_b[atten];
+  int32_t linear_signed =
+      (int32_t)((st->coeff_a[atten] * raw + LIN_SCALE / 2U) / LIN_SCALE) + st->coeff_b[atten];
+  const uint32_t linear = linear_signed > 0 ? (uint32_t)linear_signed : 0U;
   if (atten != 3U || raw < LUT_LOW_THRESH) {
     return linear;
   }

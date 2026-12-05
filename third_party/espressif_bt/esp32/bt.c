@@ -95,7 +95,7 @@ struct osi_funcs_t {
   int (*_rand)(void);
   uint32_t (*_btdm_lpcycles_2_us)(uint32_t cycles);
   uint32_t (*_btdm_us_2_lpcycles)(uint32_t us);
-  bool (*_btdm_sleep_check_duration)(uint32_t *slot_cnt);
+  bool (*_btdm_sleep_check_duration)(int32_t *slot_cnt);
   void (*_btdm_sleep_enter_phase1)(uint32_t lpcycles);
   void (*_btdm_sleep_enter_phase2)(void);
   void (*_btdm_sleep_exit_phase1)(void);
@@ -166,12 +166,16 @@ static void prv_wake_from_controller(void *arg) {
   pbl_sem_give(&s_wake_requested);
 }
 
-static void prv_request_wake(void) {
+static bool prv_request_wake(void) {
   btdm_in_wakeup_requesting_set(true);
   if (!btdm_power_state_active()) {
-    btdm_dispatch_work_to_controller(prv_wake_from_controller, nullptr, true);
+    if (btdm_dispatch_work_to_controller(prv_wake_from_controller, nullptr, true) != 0) {
+      btdm_in_wakeup_requesting_set(false);
+      return false;
+    }
     (void)pbl_sem_take(&s_wake_requested, PBL_FOREVER);
   }
+  return true;
 }
 #endif
 
@@ -464,11 +468,11 @@ static uint32_t btdm_us_2_lpcycles(uint32_t us) {
   return us / 2U;
 }
 
-static bool btdm_sleep_check_duration(uint32_t *slot_cnt) {
-  if (*slot_cnt < BTDM_MIN_SLEEP_DURATION) {
+static bool btdm_sleep_check_duration(int32_t *slot_cnt) {
+  if (*slot_cnt < (int32_t)BTDM_MIN_SLEEP_DURATION) {
     return false;
   }
-  *slot_cnt -= BTDM_MODEM_WAKE_UP_DELAY;
+  *slot_cnt -= (int32_t)BTDM_MODEM_WAKE_UP_DELAY;
   return true;
 }
 
@@ -790,16 +794,25 @@ int esp32c3_bt_controller_enable(void) {
 }
 
 int esp32c3_bt_controller_disable(void) {
+#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+  pbl_mutex_lock(&s_wake_lock, PBL_FOREVER);
+  if (btdm_controller_status != BTDM_STATUS_ENABLED) {
+    pbl_mutex_unlock(&s_wake_lock);
+    return 0;
+  }
+  if (!prv_request_wake()) {
+    pbl_mutex_unlock(&s_wake_lock);
+    return -EBUSY;
+  }
+  if (PBL_POLL_SLEEP_MS(btdm_power_state_active(), 1U, 100U) != 0) {
+    btdm_in_wakeup_requesting_set(false);
+    pbl_mutex_unlock(&s_wake_lock);
+    return -EBUSY;
+  }
+#else
   if (btdm_controller_status != BTDM_STATUS_ENABLED) {
     return 0;
   }
-#ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
-  pbl_mutex_lock(&s_wake_lock, PBL_FOREVER);
-  prv_request_wake();
-  while (!btdm_power_state_active()) {
-    pbl_busy_wait_us(10U);
-  }
-#else
   if (!btdm_power_state_active()) {
     return -EBUSY;
   }
@@ -839,9 +852,12 @@ void esp32c3_bt_vhci_send(uint8_t *data, uint16_t len) {
 #ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
   pbl_mutex_lock(&s_wake_lock, PBL_FOREVER);
   if (btdm_controller_status == BTDM_STATUS_ENABLED) {
-    prv_request_wake();
-    API_vhci_host_send_packet(data, len);
-    btdm_in_wakeup_requesting_set(false);
+    if (prv_request_wake()) {
+      API_vhci_host_send_packet(data, len);
+      btdm_in_wakeup_requesting_set(false);
+    } else {
+      PBL_LOG_ERR("BT wake dispatch failed");
+    }
   }
   pbl_mutex_unlock(&s_wake_lock);
 #else
