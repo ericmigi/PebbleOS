@@ -3,5 +3,5 @@
 
 pbl_clar_test(test_chat_warp
   SOURCES
-    pebble/apps/system/chat/chat_warp_map.c
+    pebble/services/timeline/chat_warp_map.c
 )

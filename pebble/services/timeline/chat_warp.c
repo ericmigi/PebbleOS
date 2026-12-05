@@ -1,11 +1,11 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include "chat_warp.h"
+#include <pebble/services/timeline/chat_warp.h>
 
 #include <string.h>
 
-#include <applib/app_malloc.h>
+#include <applib/applib_malloc.auto.h>
 #include <applib/graphics/gcontext.h>
 #include <applib/graphics/gtypes.h>
 
@@ -92,7 +92,7 @@ void chat_warp_draw(GContext *ctx, const ChatWarpMap *map, GRect region, int cx,
   // Transparent, but in the background's colour, so anti-aliased edges blend towards it
   const uint8_t clear = bg.argb & 0x3F;
   const int width = ctx->dest_bitmap.bounds.size.w;
-  Strip strip = {.pixels = app_malloc(width * STRIP_ROWS), .width = width};
+  Strip strip = {.pixels = applib_malloc(width * STRIP_ROWS), .width = width};
   if (!strip.pixels) {
     return;
   }
@@ -124,5 +124,5 @@ void chat_warp_draw(GContext *ctx, const ChatWarpMap *map, GRect region, int cx,
       }
     }
   }
-  app_free(strip.pixels);
+  applib_free(strip.pixels);
 }

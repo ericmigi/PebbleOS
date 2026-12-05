@@ -31,6 +31,8 @@
 #else
 #define NOTIFICATION_LAYOUT_BANNER_TITLE 0
 #endif
+//! The banner names the person or app: in a bar on large rect displays, in the cap on round.
+#define NOTIFICATION_BANNER_HAS_TITLE (NOTIFICATION_LAYOUT_BANNER_TITLE || PBL_ROUND)
 //! Picks the first expression on displays with the banner title, the second otherwise.
 #if NOTIFICATION_LAYOUT_BANNER_TITLE
 #define NOTIFICATION_IF_BANNER_TITLE_ELSE(if_true, if_false) (if_true)
@@ -217,6 +219,8 @@ typedef struct {
   const NotificationStyle *style;
   /** Root of the card view. */
   GTextNode *view_node;
+  /** The earlier messages of a round conversation, squeezed above the newest one. */
+  GTextNode *earlier_node;
   /** Size of the card view. */
   GSize view_size;
   /** Scroll of an overflowing banner title, allocated only while it runs. */
@@ -243,10 +247,17 @@ typedef struct {
   uint8_t conv_end;
   /** Pages of earlier messages Up has moved through; 0 on the newest message. */
   uint8_t conv_depth;
-  //! Set while measuring whether the conversation fits, which leaves out the pills on rect
-  bool conv_fitting;
   /** conv_end of each page Up left, to return with Down. */
   uint8_t conv_page_ends[NOTIFICATION_CONVERSATION_MAX_EARLIER];
+  /** Round: the whole conversation is one column, squeezed into the circle like the chat app. */
+  bool conv_warp;
+  /** Where each message starts and ends in the view (the newest last), for the squeeze. */
+  int16_t conv_marks[2 * (NOTIFICATION_CONVERSATION_MAX_EARLIER + 1)];
+  /** Where each earlier message's text starts, and its line height, for the warp. */
+  int16_t conv_body_tops[NOTIFICATION_CONVERSATION_MAX_EARLIER];
+  int16_t conv_line_h;
+  int16_t conv_line_shift;
+  bool conv_more_above;
 } NotificationLayout;
 
 /** @brief Default notification background color. */
@@ -272,6 +283,10 @@ static const TimelineResourceId REMINDER_FALLBACK_ICON = TIMELINE_RESOURCE_NOTIF
 /** @brief Space right of the banner title. */
 #define BANNER_TITLE_RIGHT_MARGIN 8
 #else
+/** @brief Space between the round banner's title and the edge of its cap. */
+#define BANNER_TITLE_ROUND_INSET 6
+/** @brief Gap between the banner icon and the banner title. */
+#define BANNER_TITLE_LEFT_GAP 5
 /**
  * @brief Vertical adjustment of the banner icon.
  *

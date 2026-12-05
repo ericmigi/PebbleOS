@@ -14,6 +14,7 @@
 #include <applib/app_timer.h>
 #include <applib/applib_malloc.auto.h>
 #include <applib/fonts/fonts.h>
+#include <applib/graphics/gcontext.h>
 #include <applib/graphics/gdraw_command_image.h>
 #include <applib/graphics/gdraw_command_list.h>
 #include <applib/graphics/gtypes.h>
@@ -23,6 +24,7 @@
 #include <pebble/services/notifications/alerts_preferences_private.h>
 #include <pebble/services/notifications/notification_image.h>
 #include <pebble/services/timeline/notification_jumboji_table.h>
+#include <pebble/services/timeline/chat_warp.h>
 #include <pebble/services/timeline/notification_layout.h>
 #include <pebble/services/timeline/timeline_resources.h>
 #include <resource/resource_ids.auto.h>
@@ -183,7 +185,7 @@ static bool prv_is_reminder(const NotificationLayout *layout) {
   return (layout->info.item->header.type == TimelineItemTypeReminder);
 }
 
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 static bool prv_is_blank(const char *str) {
   if (!str) {
     return true;
@@ -452,7 +454,7 @@ static void prv_resolve_fields(NotificationLayout *layout) {
   layout->card_title_text = nullptr;
   layout->card_subtitle_attr = AttributeIdSubtitle;
   layout->card_body_attr = AttributeIdBody;
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   prv_resolve_header_fields(layout);
   prv_promote_empty_body(layout);
 #endif
@@ -461,7 +463,7 @@ static void prv_resolve_fields(NotificationLayout *layout) {
   if (conversation && conversation->newest_sender[0]) {
     layout->card_title_attr = AttributeIdUnused;
     layout->card_subtitle_attr = AttributeIdUnused;
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
     layout->card_title_text = nullptr;
     layout->banner_attr =
         timeline_item_is_ancs_notif(layout->info.item) ? AttributeIdSubtitle : AttributeIdSender;
@@ -864,6 +866,10 @@ static int16_t prv_pills_row(GContext *ctx, const GRect *box, const GTextNodeDra
     }
   }
 #endif
+  if (layout->conv_warp) {
+    // The warp shrinks nothing in the middle of the screen, so the pills stay a finger's width
+    row_w = PBL_MIN(row_w, count * 64 + (count - 1) * PILL_GAP);
+  }
   const int16_t pill_w = (row_w - (count - 1) * PILL_GAP) / count;
   int16_t x = box->origin.x + (box->size.w - row_w) / 2;
   const GColor bg = layout->colors.bg_color;
@@ -871,14 +877,23 @@ static int16_t prv_pills_row(GContext *ctx, const GRect *box, const GTextNodeDra
     const GRect pill = GRect(x, y, pill_w, PILL_HEIGHT);
     layout->pill_rects[i] = pill;
     x += pill_w + PILL_GAP;
-    if (render && s_pills_shown) {
+    if (render) {
       // An outline that fills from the left while held; it acts once full
       const int16_t fill_w = (layout->held_pill == layout->pills[i])
                                  ? (pill.size.w * layout->held_percent) / 100
                                  : 0;
-      graphics_context_set_stroke_color(ctx, bg);
-      graphics_context_set_stroke_width(ctx, 2);
-      graphics_draw_round_rect(ctx, &pill, PILL_HEIGHT / 2);
+      if (layout->conv_warp) {
+        // Strokes don't reach the warp's scratch bitmap; fills do
+        graphics_context_set_fill_color(ctx, bg);
+        graphics_fill_round_rect(ctx, &pill, PILL_HEIGHT / 2, GCornersAll);
+        graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+        const GRect inner = grect_inset(pill, GEdgeInsets(2));
+        graphics_fill_round_rect(ctx, &inner, PILL_HEIGHT / 2 - 2, GCornersAll);
+      } else {
+        graphics_context_set_stroke_color(ctx, bg);
+        graphics_context_set_stroke_width(ctx, 2);
+        graphics_draw_round_rect(ctx, &pill, PILL_HEIGHT / 2);
+      }
       const GPoint center = grect_center_point(&pill);
       prv_draw_pill_icon(ctx, layout, layout->pills[i], center, pill_w, bg);
       if (fill_w > 0) {
@@ -906,7 +921,8 @@ static void prv_pills_node_callback(GContext *ctx, const GRect *box,
                                     const GTextNodeDrawConfig *config, bool render, GSize *size_out,
                                     void *user_data) {
   NotificationLayout *layout = user_data;
-  if (layout->conv_fitting) {
+  // Hidden pills take no room; the cards are laid out again when they show
+  if (!s_pills_shown) {
     if (size_out) {
       *size_out = GSizeZero;
     }
@@ -1026,6 +1042,25 @@ static void prv_conv_pill_callback(GContext *ctx, const GRect *box,
   }
 }
 
+// A zero-height node that records where it lands in the view
+static void prv_conv_mark_callback(GContext *ctx, const GRect *box,
+                                   const GTextNodeDrawConfig *config, bool render, GSize *size_out,
+                                   void *user_data) {
+  if (!render) {
+    *(int16_t *)user_data = box->origin.y;
+  }
+  if (size_out) {
+    *size_out = GSize(box->size.w, 0);
+  }
+}
+
+static void prv_conv_add_mark(GTextNodeContainer *parent, int16_t *mark) {
+  GTextNodeCustom *node = graphics_text_node_create_custom(prv_conv_mark_callback, mark);
+  if (node) {
+    graphics_text_node_container_add_child(parent, &node->node);
+  }
+}
+
 static GTextNodeText *prv_conv_text_node(GTextNodeContainer *parent, const char *text,
                                          size_t buffer_size, const char *font_key, GColor color) {
   GTextNodeText *node = graphics_text_node_create_text(buffer_size);
@@ -1052,7 +1087,7 @@ static GTextNode *prv_create_conversation_node(const LayoutLayer *layout_ref,
     return nullptr;
   }
   GTextNodeVertical *vertical =
-      graphics_text_node_create_vertical(2 + 3 * NOTIFICATION_CONVERSATION_MAX_EARLIER);
+      graphics_text_node_create_vertical(3 + 5 * NOTIFICATION_CONVERSATION_MAX_EARLIER);
   if (!vertical) {
     return nullptr;
   }
@@ -1077,6 +1112,9 @@ static GTextNode *prv_create_conversation_node(const LayoutLayer *layout_ref,
     const NotificationConversationMessage *prev = (i > layout->conv_start) ? (msg - 1) : nullptr;
     const time_t gap = prev ? (msg->timestamp - prev->timestamp) : (newest_time - msg->timestamp);
     const bool show_time = (gap >= CONV_TIME_GAP_S);
+    if (layout->conv_warp) {
+      prv_conv_add_mark(container, &layout->conv_marks[2 * i]);
+    }
     if (show_time) {
       GTextNodeText *time_node = prv_conv_text_node(container, nullptr, TIME_STRING_REQUIRED_LENGTH,
                                                     FONT_KEY_GOTHIC_14, label_color);
@@ -1088,31 +1126,55 @@ static GTextNode *prv_create_conversation_node(const LayoutLayer *layout_ref,
       prv_conv_text_node(container, msg->sender, 0, FONT_KEY_GOTHIC_14_BOLD, sender_color);
     }
     // Previews under the newest message are quieter than it
-    const GColor body_color = layout->conv_depth ? GColorClear : label_color;
+    const bool full = layout->conv_depth || layout->conv_warp;
+    const GColor body_color = full ? GColorClear : label_color;
     const int from_newest = layout->conv_end - 1 - i;
-    const char *font_key = layout->conv_depth   ? body_font
+    const char *font_key = full                 ? body_font
                            : (from_newest == 0) ? FONT_KEY_GOTHIC_18
                                                 : FONT_KEY_GOTHIC_14;
+    if (layout->conv_warp) {
+      prv_conv_add_mark(container, &layout->conv_body_tops[i]);
+    }
     GTextNodeText *body = prv_conv_text_node(container, msg->body, 0, font_key, body_color);
     if (body) {
+      layout->conv_line_h = fonts_get_font_height(body->font);
+      // Lines split in the blank above the next line's capitals, below this one's descenders
+      layout->conv_line_shift = fonts_get_font_cap_offset(body->font) - 1;
       body->node.margin.h = CONV_MESSAGE_GAP;
-      if (!layout->conv_depth) {
+      if (!full) {
         // Context under the newest message: two lines each, the full text is a page up
         body->max_size.h = 2 * fonts_get_font_height(body->font) + 4;
       }
     }
+    if (layout->conv_warp) {
+      prv_conv_add_mark(container, &layout->conv_marks[2 * i + 1]);
+    }
   }
-  if (!layout->conv_depth && conversation->newest_sender[0]) {
+  if (!layout->conv_depth && !layout->conv_warp && conversation->newest_sender[0]) {
     prv_conv_text_node(container, conversation->newest_sender, 0, FONT_KEY_GOTHIC_14_BOLD,
                        sender_color);
   }
   return &container->node;
 }
 
-//! Creates a GTextNode view node representing the inner content of the notification
-//! @param layout NotificationLayout of the notification
-//! @param use_body_icon Whether to display a body icon. Currently used by Jumboji
-//! @return the GTextNode view node of the notification
+static GTextNode *prv_create_newest_sender_node(const LayoutLayer *layout_ref,
+                                                const LayoutNodeConstructorConfig *config) {
+  const NotificationLayout *layout = (const NotificationLayout *)layout_ref;
+  const char *sender = layout->info.conversation->newest_sender;
+  if (!sender[0]) {
+    return nullptr;
+  }
+  GTextNodeText *node = graphics_text_node_create_text(0);
+  if (!node) {
+    return nullptr;
+  }
+  node->text = sender;
+  node->font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  node->alignment = GTextAlignmentCenter;
+  node->color = GColorClear;
+  return &node->node;
+}
+
 static PBL_NOINLINE GTextNode *prv_create_view(NotificationLayout *layout, bool use_body_icon) {
   const PreferredContentSize content_size = prv_content_size();
   const LayoutContentSize text_size = ToLayoutContentSize(content_size);
@@ -1121,7 +1183,7 @@ static PBL_NOINLINE GTextNode *prv_create_view(NotificationLayout *layout, bool 
   const bool is_reminder = prv_is_reminder(layout);
   const LayoutNodeTextAttributeConfig header_config = {
     // Displays with the banner title show the app name there instead
-    .attr_id = NOTIFICATION_IF_BANNER_TITLE_ELSE(AttributeIdUnused, AttributeIdAppName),
+    .attr_id = NOTIFICATION_BANNER_HAS_TITLE ? AttributeIdUnused : AttributeIdAppName,
     .text.style = text_size,
     .text.style_font = TextStyleFont_Header,
     .text.extent.offset.y = style->header_padding,
@@ -1244,6 +1306,10 @@ static PBL_NOINLINE GTextNode *prv_create_view(NotificationLayout *layout, bool 
     .extent.margin.h = layout->info.conversation ? 0 : PILL_GAP,
   };
 #endif
+  const LayoutNodeConstructorConfig newest_sender_config = {
+    .extent.node.type = LayoutNodeType_Constructor,
+    .constructor = prv_create_newest_sender_node,
+  };
   const LayoutNodeConstructorConfig conversation_config = {
     .extent.node.type = LayoutNodeType_Constructor,
     .constructor = prv_create_conversation_node,
@@ -1271,13 +1337,14 @@ static PBL_NOINLINE GTextNode *prv_create_view(NotificationLayout *layout, bool 
   if (layout->info.conversation && layout->info.is_modal) {
     notification_timestamp_node_config = nullptr;
   }
+  // The warp's earlier messages are a node of their own, above this one
   const LayoutNodeConfig *const vertical_config_nodes[] = {
     reminder_timestamp_node_config,
     header_node_config,
     title_node_config,
     &subtitle_config.text.extent.node,
     &location_config.text.extent.node,
-    &conversation_config.extent.node,
+    layout->conv_warp ? &newest_sender_config.extent.node : &conversation_config.extent.node,
     earlier_page    ? nullptr
     : use_body_icon ? &body_icon_config.extent.node
                     : &body_config.text.extent.node,
@@ -1299,9 +1366,19 @@ static PBL_NOINLINE GTextNode *prv_create_view(NotificationLayout *layout, bool 
                                              &vertical_config.container.extent.node);
 }
 
+static GTextNode *prv_create_earlier_view(NotificationLayout *layout) {
+  const LayoutNodeConstructorConfig config = {
+    .extent.node.type = LayoutNodeType_Constructor,
+    .constructor = prv_create_conversation_node,
+  };
+  return layout_create_text_node_from_config(&layout->layout, &config.extent.node);
+}
+
 static void prv_destroy_view(NotificationLayout *layout) {
   graphics_text_node_destroy(layout->view_node);
   layout->view_node = nullptr;
+  graphics_text_node_destroy(layout->earlier_node);
+  layout->earlier_node = nullptr;
   kino_layer_destroy(layout->detail_icon_layer);
   layout->detail_icon_layer = nullptr;
 }
@@ -1352,22 +1429,21 @@ static void prv_card_init(NotificationLayout *layout, AttributeList *attributes,
 }
 
 static bool prv_view_fits_one_page(NotificationLayout *layout) {
-  // Rect cards scroll, so the pills may sit below the first page
-  layout->conv_fitting = PBL_IF_RECT_ELSE(true, false);
   prv_card_render(layout, graphics_context_get_current_context(), false /* render */);
-  layout->conv_fitting = false;
   // On rect the down arrow, shown when another card follows, covers the bottom of the page
-  const bool fits =
-      layout->view_size.h <= PBL_IF_ROUND_ELSE(prv_get_swap_layer_height(), prv_get_page_height());
-  layout->view_size = GSizeZero;
-  // The measured size left out the pills
-  layout->view_node->cached_size = GSizeZero;
-  return fits;
+  return layout->view_size.h <=
+         PBL_IF_ROUND_ELSE(prv_get_swap_layer_height(), prv_get_page_height());
 }
 
 //! Shows the most earlier messages that fit on one page with the rest of the card. A page of
 //! earlier messages always shows at least one.
 static void prv_init_conversation_view(NotificationLayout *layout) {
+  if (layout->conv_warp) {
+    layout->conv_start = 0;
+    layout->earlier_node = prv_create_earlier_view(layout);
+    layout->view_node = prv_create_view(layout, false /* use_body_icon */);
+    return;
+  }
   const int last = layout->conv_depth ? (layout->conv_end - 1) : layout->conv_end;
   for (int start = 0;; start++) {
     layout->conv_start = start;
@@ -1420,6 +1496,8 @@ static PBL_CONST_FUNC int32_t prv_interpolate_linear(int32_t out_min, int32_t ou
   return out_min + (out_max - out_min) * (progress - in_min) / (in_max - in_min);
 }
 
+static void prv_draw_banner_title_round(NotificationLayout *layout, GContext *ctx);
+
 static void prv_draw_banner_round(NotificationLayout *notification_layout, GContext *ctx,
                                   const GRect *const notification_layout_frame,
                                   LayoutColors colors) {
@@ -1449,12 +1527,15 @@ static void prv_draw_banner_round(NotificationLayout *notification_layout, GCont
       GRect(half_screen_width - banner_radius, banner_center_y - banner_radius, banner_diameter,
             banner_diameter);
   graphics_fill_oval(ctx, banner_frame, GOvalScaleModeFitCircle);
+  if (banner_movement_raw_offset == banner_peek_static_y) {
+    prv_draw_banner_title_round(notification_layout, ctx);
+  }
   ctx->draw_state.clip_box.origin.y = saved_clip_box_origin_y;
   ctx->draw_state.clip_box.size.h = saved_clip_box_size_h;
 }
 #endif
 
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 // The scroll stretches the title like a rubber band, then lets go: it whips back slightly past
 // the start and settles cleanly.
 #define MARQUEE_TICK_MS        33
@@ -1486,20 +1567,33 @@ static bool prv_banner_title_get(const NotificationLayout *layout, BannerTitle *
     return false;
   }
 
-  const NotificationStyle *style = &s_notification_styles[prv_content_size()];
-  title->font = fonts_get_system_font(style->banner_font_key);
+#if PBL_ROUND
+  title->font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+#else
+  title->font = fonts_get_system_font(s_notification_styles[prv_content_size()].banner_font_key);
+#endif
   const int16_t font_height = fonts_get_font_height(title->font);
   // Gothic caps are centered about half the font height below the cap offset
   const int16_t cap_center_y = fonts_get_font_cap_offset(title->font) + (font_height / 2);
 
   KinoReel *reel = kino_layer_get_reel((KinoLayer *)&layout->icon_layer);
   const int16_t icon_w = reel ? kino_reel_get_size(reel).w : NOTIFICATION_TINY_RESOURCE_HEIGHT;
-  const int16_t text_x = CARD_ICON_LEFT_PADDING + icon_w + BANNER_TITLE_LEFT_GAP;
   // Center the caps on the icon
   const int16_t icon_center_y = CARD_ICON_UPPER_PADDING + NOTIFICATION_TINY_RESOURCE_HEIGHT / 2;
+#if PBL_ROUND
+  // The cap's width at the bottom of the title row, where it is narrowest
+  const int32_t dy = icon_center_y - cap_center_y + font_height - LAYOUT_TOP_BANNER_ORIGIN_Y;
+  const int16_t half_w =
+      integer_sqrt(BANNER_CIRCLE_RADIUS * BANNER_CIRCLE_RADIUS - dy * dy) - BANNER_TITLE_ROUND_INSET;
+  const int16_t text_x = PBL_DISPLAY_WIDTH / 2 - half_w + icon_w + BANNER_TITLE_LEFT_GAP;
+  const int16_t text_w = 2 * half_w - icon_w - BANNER_TITLE_LEFT_GAP;
+#else
+  const int16_t text_x = CARD_ICON_LEFT_PADDING + icon_w + BANNER_TITLE_LEFT_GAP;
+  const int16_t text_w = PBL_DISPLAY_WIDTH - text_x - BANNER_TITLE_RIGHT_MARGIN;
+#endif
   title->box = (GRect){
     .origin = {text_x, icon_center_y - cap_center_y},
-    .size = {PBL_DISPLAY_WIDTH - text_x - BANNER_TITLE_RIGHT_MARGIN, font_height},
+    .size = {text_w, font_height},
   };
   return true;
 }
@@ -1510,6 +1604,57 @@ static void prv_banner_title_put(const NotificationLayout *layout, const BannerT
   }
 }
 
+#if PBL_ROUND
+//! The icon and title in the round banner's cap, centered when they fit; otherwise they start at
+//! the cap's left edge, cut at its right, and the marquee moves them as one.
+static void prv_draw_banner_title_round(NotificationLayout *layout, GContext *ctx) {
+  BannerTitle title;
+  if (!prv_banner_title_get(layout, &title)) {
+    prv_banner_title_put(layout, &title);
+    return;
+  }
+  // Drawn here so it moves with the title
+  layer_set_hidden(&layout->icon_layer.layer, true);
+  KinoReel *reel = kino_layer_get_reel(&layout->icon_layer);
+  const int16_t icon_w = reel ? kino_reel_get_size(reel).w : 0;
+  const int16_t lead = icon_w + BANNER_TITLE_LEFT_GAP;
+  const NotificationBannerMarquee *marquee = layout->banner_marquee;
+  const bool scrolling = marquee && marquee->scrolling;
+  const int16_t text_w = graphics_text_layout_get_max_used_size(
+      ctx, title.text, title.font, GRect(0, 0, INT16_MAX, title.box.size.h), GTextOverflowModeFill,
+      GTextAlignmentLeft, nullptr).w;
+  const int16_t cap_x = title.box.origin.x - lead;
+  const int16_t cap_w = title.box.size.w + lead;
+  int16_t x = (lead + text_w <= cap_w) ? (PBL_DISPLAY_WIDTH - lead - text_w) / 2 : cap_x;
+  GRect box = title.box;
+  if (scrolling) {
+    x -= marquee->offset;
+    box.size.w = text_w;
+  }
+  box.origin.x = x + lead;
+
+  const GRect saved_clip = ctx->draw_state.clip_box;
+  const GPoint origin = ctx->draw_state.drawing_box.origin;
+  GRect clip = {
+    .origin = {origin.x + cap_x, saved_clip.origin.y},
+    .size = {cap_w, saved_clip.size.h},
+  };
+  grect_clip(&clip, &saved_clip);
+  ctx->draw_state.clip_box = clip;
+  if (reel) {
+    kino_reel_draw(reel, ctx, GPoint(x, CARD_ICON_UPPER_PADDING));
+  }
+  const GColor saved_text_color = ctx->draw_state.text_color;
+  graphics_context_set_text_color(ctx, gcolor_legible_over(layout->colors.bg_color));
+  graphics_draw_text(ctx, title.text, title.font, box, GTextOverflowModeFill, GTextAlignmentLeft,
+                     nullptr);
+  ctx->draw_state.text_color = saved_text_color;
+  ctx->draw_state.clip_box = saved_clip;
+  prv_banner_title_put(layout, &title);
+}
+#endif
+
+#if NOTIFICATION_LAYOUT_BANNER_TITLE
 //! Draws the banner title with its banner top at banner_top_y; while scrolling, it is shifted
 //! left by offset (right when negative) and cut at the title box.
 static void prv_draw_banner_title(const NotificationLayout *layout, GContext *ctx,
@@ -1549,9 +1694,12 @@ static void prv_draw_banner_title(const NotificationLayout *layout, GContext *ct
   ctx->draw_state.clip_box = saved_clip;
   prv_banner_title_put(layout, &title);
 }
+#endif
 
 static bool prv_banner_is_at_rest(const NotificationLayout *layout) {
-  return (layout->layout.layer.frame.origin.y == 0);
+  // The conversation scrolls under a banner that stays put
+  const int16_t y = layout->layout.layer.frame.origin.y;
+  return (y == 0) || (layout->conv_warp && (y < 0));
 }
 
 static void prv_marquee_stop(NotificationLayout *layout) {
@@ -1664,7 +1812,7 @@ static void prv_marquee_cb(void *context) {
 #endif
 
 bool notification_layout_has_banner_title(const LayoutLayer *layout_ref) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   return prv_has_banner_title((const NotificationLayout *)layout_ref);
 #else
   return false;
@@ -1722,7 +1870,7 @@ void notification_layout_draw_banner_title_in_box(const LayoutLayer *layout_ref,
 }
 
 void notification_layout_start_banner_marquee(LayoutLayer *layout_ref) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   NotificationLayout *layout = (NotificationLayout *)layout_ref;
   prv_marquee_stop(layout);
   if (layout->layout.mode != LayoutLayerModeCard || !prv_banner_is_at_rest(layout)) {
@@ -1753,7 +1901,7 @@ void notification_layout_start_banner_marquee(LayoutLayer *layout_ref) {
 }
 
 void notification_layout_stop_banner_marquee(LayoutLayer *layout_ref) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   NotificationLayout *layout = (NotificationLayout *)layout_ref;
   if (layout->banner_marquee) {
     prv_marquee_stop(layout);
@@ -1761,6 +1909,137 @@ void notification_layout_stop_banner_marquee(LayoutLayer *layout_ref) {
   }
 #endif
 }
+
+#if PBL_ROUND
+typedef struct {
+  NotificationLayout *layout;
+  //! Where the layout's top is in the warp region
+  int16_t layout_top;
+} ConvWarpDraw;
+
+static void prv_conv_warp_strip(GContext *ctx, int y0, void *data) {
+  const ConvWarpDraw *draw = data;
+  const GRect box = {
+    .origin = {CARD_MARGIN, draw->layout_top + LAYOUT_TOP_BANNER_HEIGHT - y0},
+    .size = {PBL_DISPLAY_WIDTH - 2 * CARD_MARGIN, LAYOUT_MAX_HEIGHT},
+  };
+  const GTextNodeDrawConfig flat = {.content_inset = 8};
+  // The warp takes only fully covered pixels as the content's; anti-aliased edges vanish
+  graphics_context_set_antialiased(ctx, false);
+  // The pills leave their accent color behind
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  graphics_text_node_draw(draw->layout->earlier_node, ctx, &box, &flat, nullptr);
+}
+
+#define CONV_REST_BOTTOM_MARGIN 34
+
+//! The newest message is laid out like a single notification, a page at a time, and opens where
+//! one would. The earlier messages above it are squeezed into the circle like the chat app.
+static void prv_conv_warp_render(NotificationLayout *layout, GContext *ctx, bool render) {
+  static const GRect box = {
+    .origin = {CARD_MARGIN, LAYOUT_TOP_BANNER_HEIGHT},
+    .size = {PBL_DISPLAY_WIDTH - 2 * CARD_MARGIN, LAYOUT_MAX_HEIGHT},
+  };
+  const GTextNodeDrawConfig flat = {.content_inset = 8};
+  GSize earlier;
+  graphics_text_node_get_size(layout->earlier_node, ctx, &box, &flat, &earlier);
+  const int16_t status_bar_height = prv_notif_status_bar_height();
+  const int16_t page_height = prv_get_page_height();
+  const int16_t home = earlier.h;
+  const int16_t newest_top = LAYOUT_TOP_BANNER_HEIGHT + home;
+  const GRect page_frame = {
+    .origin = {0, status_bar_height},
+    .size = {PBL_DISPLAY_WIDTH, page_height},
+  };
+  GPoint origin_on_screen;
+  const GTextNodeDrawConfig paged = {
+    .page_frame = &page_frame,
+    .origin_on_screen = &origin_on_screen,
+    .content_inset = 8,
+    .text_flow = true,
+    .paging = true,
+  };
+  const GRect newest_box = {.origin = {CARD_MARGIN, newest_top}, .size = box.size};
+  // A newest message that fits on the first page rests as low as it can, leaving the room above
+  // it to earlier messages. Paged from where the card rests, so its text follows the circle.
+  int16_t rest = home;
+  GSize newest;
+  for (int i = 0; i < 4; i++) {
+    origin_on_screen = (GPoint){0, status_bar_height - rest};
+    graphics_text_node_get_size(layout->view_node, ctx, &newest_box, &paged, &newest);
+    const int16_t slack =
+        page_height - CONV_REST_BOTTOM_MARGIN - LAYOUT_TOP_BANNER_HEIGHT - newest.h;
+    const int16_t fit = PBL_CLAMP(home - slack, 0, home);
+    if (fit == rest) {
+      break;
+    }
+    // Lower lines are narrower on the circle, so only ever move it back up
+    rest = (i == 0) ? fit : PBL_MAX(fit, rest);
+  }
+  const int16_t slack = home - rest;
+  if (render) {
+    graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+    graphics_text_node_draw(layout->view_node, ctx, &newest_box, &paged, &newest);
+  }
+  layout->layout.scroll_start = rest;
+  layout->view_size.h = rest +
+      PBL_ROUNDUP(LAYOUT_TOP_BANNER_HEIGHT + slack + newest.h, page_height) + LAYOUT_ARROW_HEIGHT;
+  // The layout's top, in the region under the status bar
+  const int16_t layout_top = ctx->draw_state.drawing_box.origin.y - status_bar_height;
+  const int16_t newest_row = layout_top + newest_top;
+  // Resting on the newest message, the arrow alone says there is more above
+  layout->conv_more_above = (newest_row <= LAYOUT_TOP_BANNER_HEIGHT);
+  if (!render || layout->conv_more_above) {
+    return;
+  }
+  // Each line scales as one, so its text keeps its shape while a long message shrinks only
+  // where it nears the edge
+  ChatWarpItem items[CHAT_WARP_MAX_ITEMS];
+  int n = 0;
+  const int16_t *marks = layout->conv_marks;
+  const int16_t line_h = PBL_MAX(layout->conv_line_h, 1);
+  for (int i = 0; i < layout->conv_end && n < CHAT_WARP_MAX_ITEMS; i++) {
+    const int16_t body_top = layout->conv_body_tops[i];
+    // Glyphs reach a little past their node's bottom
+    const int16_t bottom = marks[2 * i + 1] + 6;
+    if (body_top > marks[2 * i]) {
+      items[n++] = (ChatWarpItem){layout_top + marks[2 * i], layout_top + body_top};
+    }
+    int16_t y = body_top;
+    while (n < CHAT_WARP_MAX_ITEMS) {
+      const int16_t next = y + line_h + ((y == body_top) ? layout->conv_line_shift : 0);
+      const bool last = (next + line_h > marks[2 * i + 1]);
+      items[n++] = (ChatWarpItem){layout_top + y, layout_top + (last ? bottom : next)};
+      if (last) {
+        break;
+      }
+      y = next;
+    }
+  }
+  const int16_t region_h = prv_get_swap_layer_height();
+  static ChatWarpMap s_map;
+  chat_warp_build_above(&s_map, PBL_MIN(newest_row, region_h - 1),
+                        PBL_DISPLAY_HEIGHT / 2 - status_bar_height, PBL_DISPLAY_WIDTH / 2,
+                        PBL_DISPLAY_WIDTH / 2 - CHAT_WARP_SIDE_INSET + 6 + CHAT_WARP_BEZEL_GAP,
+                        items, n);
+  // Under half of the first line hidden still reads as all of it
+  const int16_t under_banner = s_map.src_y[LAYOUT_TOP_BANNER_HEIGHT] / 256;
+  layout->conv_more_above = (n > 0 && under_banner > items[0].top + line_h / 2);
+  ConvWarpDraw draw = {layout, layout_top};
+  chat_warp_draw(ctx, &s_map, GRect(0, status_bar_height, PBL_DISPLAY_WIDTH, region_h),
+                 PBL_DISPLAY_WIDTH / 2, system_theme_get_bg_color(), prv_conv_warp_strip, &draw);
+}
+
+//! A small arrow under the banner while there are earlier messages above
+static void prv_draw_more_above(GContext *ctx) {
+  const int16_t y = LAYOUT_TOP_BANNER_HEIGHT_ROUND - STATUS_BAR_LAYER_HEIGHT + 3;
+  const int16_t cx = PBL_DISPLAY_WIDTH / 2;
+  graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
+  for (int16_t i = 0; i < 5; i++) {
+    graphics_fill_rect(ctx, &GRect(cx - i, y + i, 2 * i + 1, 1));
+  }
+}
+#endif
 
 static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GContext *ctx,
                                                   bool render) {
@@ -1798,6 +2077,27 @@ static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GC
   }
 
 #if PBL_ROUND
+  if (layout->conv_warp) {
+    if (render) {
+      ctx->draw_state.clip_box.size.h = orig_clip_height;
+    }
+    prv_conv_warp_render(layout, ctx, render);
+    if (render) {
+      // The banner stays at the top while the conversation scrolls behind it, and leaves with the
+      // newest message's first page
+      const int16_t scrolled = PBL_CLAMP(notification_layout_frame->origin.y,
+                                         -layout->layout.scroll_start, 0);
+      GRect pinned = *notification_layout_frame;
+      pinned.origin.y -= scrolled;
+      ctx->draw_state.drawing_box.origin.y -= scrolled;
+      prv_draw_banner_round(layout, ctx, &pinned, *prv_layout_get_colors((LayoutLayer *)layout));
+      if (scrolled < 0 && layout->conv_more_above) {
+        prv_draw_more_above(ctx);
+      }
+      ctx->draw_state.drawing_box.origin.y += scrolled;
+    }
+    return;
+  }
   const bool text_visible =
       (render && PBL_IN_RANGE(notification_layout_frame->origin.y,
                               TEXT_VISIBLE_LOWER_THRESHOLD(notification_layout_frame->size.h,
@@ -1947,7 +2247,7 @@ static GSize prv_layout_get_content_size(GContext *ctx, LayoutLayer *layout_ref)
 
 static void prv_layout_destroy(LayoutLayer *layout) {
   NotificationLayout *notification_layout = (NotificationLayout *)layout;
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   prv_marquee_stop(notification_layout);
 #endif
   prv_destroy_view(notification_layout);
@@ -1986,6 +2286,8 @@ static void prv_layout_init(NotificationLayout *layout, const LayoutLayerConfig 
   layout->info = *layout_info;
   if (layout->info.conversation) {
     layout->conv_end = layout->info.conversation->num_earlier;
+    layout->conv_warp = PBL_IF_ROUND_ELSE(layout->conv_end > 0, false);
+    layout->layout.scroll_free = layout->conv_warp;
   }
   prv_resolve_fields(layout);
 
@@ -2011,7 +2313,7 @@ static void prv_layout_init(NotificationLayout *layout, const LayoutLayerConfig 
 
 bool notification_layout_page_conversation(LayoutLayer *layout_ref, bool up) {
   NotificationLayout *layout = (NotificationLayout *)layout_ref;
-  if (!layout->info.conversation) {
+  if (!layout->info.conversation || layout->conv_warp) {
     return false;
   }
   if (up) {

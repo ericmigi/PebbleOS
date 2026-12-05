@@ -1398,6 +1398,23 @@ static void prv_hold_step(void *context) {
   prv_perform_pill(data, pill);
 }
 
+// A tap shows the pills; reloading resets the swap layer, so only after the gesture ends
+static void prv_tap_handler(SwapLayer *swap_layer, GPoint point_on_screen, void *context) {
+  NotificationWindowData *data = context;
+  LayoutLayer *layout = swap_layer_get_current_layout(swap_layer);
+  if (data->pills_shown || !layout || data->action_menu) {
+    return;
+  }
+  const int16_t offset = -layout->layer.frame.origin.y;
+  data->pills_shown = true;
+  notification_layout_set_pills_shown(true);
+  swap_layer_reload_data(swap_layer);
+  layout = swap_layer_get_current_layout(swap_layer);
+  if (layout) {
+    swap_layer_touch_scroll_by(swap_layer, -layout->layer.frame.origin.y - offset);
+  }
+}
+
 // Pills act only after a hold, so a stray touch while reading can't reply or dismiss
 static void prv_press_handler(SwapLayer *swap_layer, bool pressed, GPoint point_on_screen,
                               void *context) {
@@ -1414,11 +1431,7 @@ static void prv_press_handler(SwapLayer *swap_layer, bool pressed, GPoint point_
   if (!layout || data->action_menu) {
     return;
   }
-  // The first touch only shows the pills
   if (!data->pills_shown) {
-    data->pills_shown = true;
-    notification_layout_set_pills_shown(true);
-    layer_mark_dirty(swap_layer_get_layer(swap_layer));
     return;
   }
   const NotificationPill pill =
@@ -1792,6 +1805,7 @@ static void prv_init_notification_window(bool is_modal, bool allow_dismiss_all) 
                              .interaction_handler = prv_interaction_handler,
 #ifdef CONFIG_TOUCH
                              .press_handler = prv_press_handler,
+                             .tap_handler = prv_tap_handler,
 #endif
                              .click_config_provider = prv_click_config_provider,
                              .page_handler = prv_page_handler,

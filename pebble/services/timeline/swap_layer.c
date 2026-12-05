@@ -566,6 +566,9 @@ static int16_t prv_get_initial_scroll_px(const SwapLayer *swap_layer) {
 
 //! Max pixel scroll amount: a fixed step on rect, a page on round.
 static int16_t prv_get_scroll_px(const SwapLayer *swap_layer) {
+  if (swap_layer->current && swap_layer->current->scroll_free) {
+    return 48;
+  }
   return PBL_IF_RECT_ELSE(48, prv_get_page_height(swap_layer));
 }
 
@@ -580,7 +583,9 @@ static int16_t prv_get_max_scroll_dy(SwapLayer *swap_layer) {
   } else {
 #if PBL_ROUND
     // The last notification has to be able to scroll past content to stay page aligned
-    max_dy = PBL_ROUNDUP(max_dy, prv_get_page_height(swap_layer));
+    if (!swap_layer->current->scroll_free) {
+      max_dy = PBL_ROUNDUP(max_dy, prv_get_page_height(swap_layer));
+    }
 #endif
   }
 
@@ -625,9 +630,55 @@ static void prv_handle_swap_attempt(SwapLayer *swap_layer, ScrollDirection direc
   }
 }
 
+#if PBL_ROUND
+#ifdef CONFIG_TOUCH
+//! Where a scroll_free layout rests: freely above its scroll_start, a page at a time below it.
+static int16_t prv_free_settle(const SwapLayer *swap_layer, int16_t offset, int16_t max_dy) {
+  const int16_t home = swap_layer->current->scroll_start;
+  if (offset <= home) {
+    return offset;
+  }
+  const int16_t page = prv_get_page_height(swap_layer);
+  return PBL_MIN(home + ((offset - home + page / 2) / page) * page, max_dy);
+}
+#endif
+
+//! Buttons on a scroll_free layout: small steps above its scroll_start, pages below it.
+static bool prv_attempt_free_scroll(SwapLayer *swap_layer, ScrollDirection direction) {
+  const int16_t home = swap_layer->current->scroll_start;
+  const int16_t page = prv_get_page_height(swap_layer);
+  const int16_t offset = prv_get_current_notification_offset(swap_layer);
+  const int16_t max_dy = prv_get_max_scroll_dy(swap_layer);
+  int16_t target;
+  if (direction == ScrollDirectionUp) {
+    if (offset == 0) {
+      return false;
+    }
+    target = (offset > home) ? PBL_MAX(offset - page, home) : PBL_MAX(offset - 48, 0);
+  } else {
+    if (offset >= max_dy) {
+      return false;
+    }
+    target = (offset >= home) ? (offset + page) : PBL_MIN(offset + 48, home);
+    target = PBL_MIN(target, max_dy);
+  }
+  prv_scroll(swap_layer, offset - target, AnimationCurveEaseOut);
+  return true;
+}
+#endif
+
 PBL_T_STATIC void prv_attempt_scroll(SwapLayer *swap_layer, ScrollDirection direction,
                                      bool is_repeating) {
   prv_finish_animation(swap_layer);
+
+#if PBL_ROUND
+  if (swap_layer->current && swap_layer->current->scroll_free) {
+    if (!prv_attempt_free_scroll(swap_layer, direction)) {
+      prv_handle_swap_attempt(swap_layer, direction, false /* is_repeating */);
+    }
+    return;
+  }
+#endif
 
 #if PBL_ROUND
   is_repeating = false;
@@ -663,7 +714,9 @@ PBL_T_STATIC void prv_attempt_scroll(SwapLayer *swap_layer, ScrollDirection dire
         return;
       }
 #else
-      if (offset >= swap_layer->current->layer.bounds.size.h - PBL_DISPLAY_HEIGHT) {
+      if (swap_layer->current->scroll_free ? (offset >= max_dy)
+                                           : (offset >= swap_layer->current->layer.bounds.size.h -
+                                                            PBL_DISPLAY_HEIGHT)) {
         prv_handle_swap_attempt(swap_layer, direction, is_repeating);
         return;
       }
@@ -685,7 +738,7 @@ PBL_T_STATIC void prv_attempt_scroll(SwapLayer *swap_layer, ScrollDirection dire
         const GRect *cur_frame = &swap_layer->current->layer.frame;
 
         // scroll only the banner when it's the first scroll on a notification
-        if (cur_frame->origin.y == 0) {
+        if (cur_frame->origin.y == 0 && !swap_layer->current->scroll_free) {
           dy = -prv_get_initial_scroll_px(swap_layer);
         } else {
           dy = (is_repeating) ? -REPEATING_SCROLL_PX : -prv_get_scroll_px(swap_layer);
@@ -834,6 +887,15 @@ void swap_layer_reload_data(SwapLayer *swap_layer) {
     layer_add_child(&swap_layer->layer, (Layer *)next);
     layer_insert_below_sibling((Layer *)next, &swap_layer->arrow_layer.layer);
     swap_layer->next = next;
+  }
+  if (current->scroll_start) {
+    current_frame.origin.y = -PBL_MIN(current->scroll_start, prv_get_max_scroll_dy(swap_layer));
+    prv_layout_set_frame(current, &current_frame);
+    if (next) {
+      GRect next_frame = next->layer.frame;
+      next_frame.origin.y = current_frame.origin.y + current_frame.size.h;
+      prv_layout_set_frame(next, &next_frame);
+    }
   }
 }
 
@@ -987,8 +1049,16 @@ static void prv_swap_touch_liftoff(SwapLayer *swap_layer, int16_t base_offset, i
       // Round text flow is computed for page-aligned rest positions (the paging fold in
       // prv_walk_lines_down), so a touch settle must land on a page boundary or the line chords
       // no longer match where the content actually sits on the circle. Rect settles freely.
-      const int16_t target_offset = swap_layer_touch_settle_offset(
-          base_offset, delta_y, max_dy, PBL_IF_RECT_ELSE(0, prv_get_page_height(swap_layer)));
+      int16_t target_offset = swap_layer_touch_settle_offset(
+          base_offset, delta_y, max_dy,
+          PBL_IF_RECT_ELSE(0, swap_layer->current->scroll_free
+                                  ? 0
+                                  : prv_get_page_height(swap_layer)));
+#if PBL_ROUND
+      if (swap_layer->current->scroll_free) {
+        target_offset = prv_free_settle(swap_layer, target_offset, max_dy);
+      }
+#endif
       const int16_t cur = prv_get_current_notification_offset(swap_layer);
       prv_scroll(swap_layer, cur - target_offset, AnimationCurveEaseOut);
       break;

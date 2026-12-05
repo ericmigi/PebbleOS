@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include "chat_warp.h"
+#include <pebble/services/timeline/chat_warp.h>
 
 typedef struct {
   int radius;
@@ -69,7 +69,7 @@ static int prv_item_inv(const Geometry *g, int y_q8, int rest, int dir) {
   return inv;
 }
 
-#define MAX_ITEMS 16
+#define MAX_ITEMS CHAT_WARP_MAX_ITEMS
 
 typedef struct {
   const ChatWarpItem *items;
@@ -134,4 +134,17 @@ void chat_warp_build(ChatWarpMap *map, int rows, int center_y, int radius, int h
   map->inv_scale[c] = centre_inv;
   prv_walk(map, &g, c, 1, &it);
   prv_walk(map, &g, c, -1, &it);
+}
+
+void chat_warp_build_above(ChatWarpMap *map, int anchor, int center_y, int radius, int half_width,
+                           const ChatWarpItem *items, int num_items) {
+  if (anchor > CHAT_WARP_MAX_ROWS - 1) {
+    anchor = CHAT_WARP_MAX_ROWS - 1;
+  }
+  map->rows = anchor;
+  const Geometry g = {radius, half_width, center_y * 256};
+  map->src_y[anchor] = anchor * 256 + 128;
+  map->inv_scale[anchor] = 256;
+  Items it = {items, num_items, {0}};
+  prv_walk(map, &g, anchor, -1, &it);
 }

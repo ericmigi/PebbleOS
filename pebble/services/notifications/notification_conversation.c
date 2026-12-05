@@ -89,6 +89,14 @@ void notification_conversation_add(NotificationConversation *conversation, const
   *msg = (NotificationConversationMessage){.id = *id, .timestamp = timestamp};
   strncpy(msg->sender, sender ?: "", sizeof(msg->sender) - 1);
   strncpy(msg->body, body, sizeof(msg->body) - 1);
+  if (strlen(body) >= sizeof(msg->body) - 1) {
+    // Cut off: end on a whole character, then an ellipsis
+    size_t end = sizeof(msg->body) - 4;
+    while ((end > 0) && (((uint8_t)msg->body[end] & 0xC0) == 0x80)) {
+      end--;
+    }
+    memcpy(&msg->body[end], "\xE2\x80\xA6", 4);
+  }
 }
 
 typedef struct {

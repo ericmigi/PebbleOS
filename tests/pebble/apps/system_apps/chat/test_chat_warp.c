@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include "apps/system/chat/chat_warp.h"
+#include <pebble/services/timeline/chat_warp.h>
 
 #include <clar.h>
 

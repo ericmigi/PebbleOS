@@ -8,7 +8,7 @@
 #include <string.h>
 
 #include "kb_words.h"
-#include "chat_warp.h"
+#include <pebble/services/timeline/chat_warp.h>
 
 #include <pebble/services/notifications/alerts_preferences_private.h>
 #include <applib/dark_mode_service.h>

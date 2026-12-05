@@ -338,6 +338,8 @@ pbl_clar_test(test_notification_window
     pebble/services/timeline/attribute.c
     pebble/services/timeline/layout_layer.c
     pebble/services/timeline/layout_node.c
+    pebble/services/timeline/chat_warp.c
+    pebble/services/timeline/chat_warp_map.c
     pebble/services/timeline/notification_layout.c
     pebble/services/timeline/swap_layer.c
     pebble/services/timeline/timeline_layout.c
@@ -533,6 +535,8 @@ pbl_clar_test(test_jumboji
   SOURCES
     pebble/applib/fonts/codepoint.c
     pebble/applib/graphics/utf8.c
+    pebble/services/timeline/chat_warp.c
+    pebble/services/timeline/chat_warp_map.c
     pebble/services/timeline/notification_layout.c
 )
 

@@ -18,6 +18,8 @@
 #define CHAT_WARP_BEZEL_GAP 8
 //! How far into an item (rows, about three lines) its scale must fit the circle
 #define CHAT_WARP_FIT_ROWS 56
+//! Items given their own scale; rows of any past these follow the circle
+#define CHAT_WARP_MAX_ITEMS 48
 
 typedef struct {
   int rows;
@@ -41,7 +43,11 @@ typedef struct {
 void chat_warp_build(ChatWarpMap *map, int rows, int center_y, int radius, int half_width,
                      const ChatWarpItem *items, int num_items);
 
-#if !UNITTEST
+//! Like chat_warp_build, but only for the rows [0, anchor), walking up from row anchor, which
+//! shows content row anchor unsqueezed: content from there down is drawn flat by the caller.
+void chat_warp_build_above(ChatWarpMap *map, int anchor, int center_y, int radius, int half_width,
+                           const ChatWarpItem *items, int num_items);
+
 #include <applib/graphics/gtypes.h>
 
 //! Draws the content rows starting at content row y0 of the region (region coordinates; may be
@@ -53,4 +59,3 @@ typedef void (*ChatWarpDrawFn)(GContext *ctx, int y0, void *data);
 //! centre column on screen; bg the colour the content is drawn over (for anti-aliasing).
 void chat_warp_draw(GContext *ctx, const ChatWarpMap *map, GRect region, int cx, GColor bg,
                     ChatWarpDrawFn draw, void *data);
-#endif
