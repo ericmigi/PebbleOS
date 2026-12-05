@@ -391,6 +391,15 @@
       "color_argb8": "GColorBlueMoonARGB8"
     },
     {
+      "id": -195,
+      "enum": "CHAT",
+      "md_fn": "chat_app_get_info",
+      "color_argb8": "GColorPurpleARGB8",
+      "ifdefs": [
+        "CONFIG_PLATFORM_TOUCH"
+      ]
+    },
+    {
       "id": -95,
       "enum": "WORKOUT",
       "md_fn": "workout_app_get_info",
@@ -599,20 +608,11 @@
     },
     {
       "id": -89,
-      "enum": "HRM_DEMO",
-      "md_fn": "hrm_demo_get_app_info",
+      "enum": "HRM_TEST",
+      "md_fn": "hrm_test_get_app_info",
       "ifdefs": [
-        "CONFIG_DEMO_APP_HRM_DEMO",
-        "CONFIG_HRM"
-      ]
-    },
-    {
-      "id": -193,
-      "enum": "SPO2_TEST",
-      "md_fn": "spo2_test_get_app_info",
-      "ifdefs": [
-        "CONFIG_DEMO_APP_SPO2_TEST",
-        "CONFIG_HRM"
+        "CONFIG_DEMO_APP_HRM_TEST",
+        "CONFIG_SERVICE_HRM"
       ]
     },
     {
