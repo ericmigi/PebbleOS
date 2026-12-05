@@ -247,6 +247,8 @@ typedef struct {
   uint8_t conv_end;
   /** Pages of earlier messages Up has moved through; 0 on the newest message. */
   uint8_t conv_depth;
+  //! Set while measuring whether the conversation fits, which leaves out the pills on rect
+  bool conv_fitting;
   /** conv_end of each page Up left, to return with Down. */
   uint8_t conv_page_ends[NOTIFICATION_CONVERSATION_MAX_EARLIER];
   /** Round: the whole conversation is one column, squeezed into the circle like the chat app. */
@@ -258,6 +260,9 @@ typedef struct {
   int16_t conv_line_h;
   int16_t conv_line_shift;
   bool conv_more_above;
+  /** Where the round conversation rests, worked out once so it doesn't move while shown. */
+  int16_t conv_rest;
+  bool conv_rest_set;
 } NotificationLayout;
 
 /** @brief Default notification background color. */
@@ -340,6 +345,13 @@ bool notification_action_is_offered(const TimelineItem *item, const TimelineItem
 TimelineItemAction *notification_layout_pill_action(const TimelineItem *item, bool is_modal);
 
 /**
+ * @brief Whether the card has pills on its current page, once they are shown.
+ *
+ * @param layout Notification layout.
+ */
+bool notification_layout_has_pills(const LayoutLayer *layout);
+
+/**
  * @brief The pill under a point.
  *
  * @param layout_ref Notification layout.
@@ -351,7 +363,7 @@ NotificationPill notification_layout_pill_at(const LayoutLayer *layout_ref, GPoi
 /**
  * @brief Show or hide the pills of every notification layout.
  *
- * Hidden pills keep their space, so nothing moves when they appear, and can't be held.
+ * Hidden pills take no space and can't be held; lay the cards out again after showing them.
  *
  * @param shown true to draw them.
  */

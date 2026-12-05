@@ -1402,15 +1402,18 @@ static void prv_hold_step(void *context) {
 static void prv_tap_handler(SwapLayer *swap_layer, GPoint point_on_screen, void *context) {
   NotificationWindowData *data = context;
   LayoutLayer *layout = swap_layer_get_current_layout(swap_layer);
-  if (data->pills_shown || !layout || data->action_menu) {
+  if (data->pills_shown || !layout || data->action_menu ||
+      !notification_layout_has_pills(layout)) {
     return;
   }
   const int16_t offset = -layout->layer.frame.origin.y;
+  const bool at_rest = (offset == layout->scroll_start);
   data->pills_shown = true;
   notification_layout_set_pills_shown(true);
   swap_layer_reload_data(swap_layer);
   layout = swap_layer_get_current_layout(swap_layer);
-  if (layout) {
+  // At rest it stays at rest, which the pills may have moved up
+  if (layout && !at_rest) {
     swap_layer_touch_scroll_by(swap_layer, -layout->layer.frame.origin.y - offset);
   }
 }

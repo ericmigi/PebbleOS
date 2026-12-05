@@ -141,6 +141,10 @@ void chat_warp_build_above(ChatWarpMap *map, int anchor, int center_y, int radiu
   if (anchor > CHAT_WARP_MAX_ROWS - 1) {
     anchor = CHAT_WARP_MAX_ROWS - 1;
   }
+  if (anchor <= 0) {
+    map->rows = 0;
+    return;
+  }
   map->rows = anchor;
   const Geometry g = {radius, half_width, center_y * 256};
   map->src_y[anchor] = anchor * 256 + 128;

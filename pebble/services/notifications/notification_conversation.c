@@ -89,7 +89,7 @@ void notification_conversation_add(NotificationConversation *conversation, const
   *msg = (NotificationConversationMessage){.id = *id, .timestamp = timestamp};
   strncpy(msg->sender, sender ?: "", sizeof(msg->sender) - 1);
   strncpy(msg->body, body, sizeof(msg->body) - 1);
-  if (strlen(body) >= sizeof(msg->body) - 1) {
+  if (strlen(body) > sizeof(msg->body) - 1) {
     // Cut off: end on a whole character, then an ellipsis
     size_t end = sizeof(msg->body) - 4;
     while ((end > 0) && (((uint8_t)msg->body[end] & 0xC0) == 0x80)) {
@@ -135,9 +135,10 @@ NotificationConversation *notification_conversation_create(const TimelineItem *n
     return nullptr;
   }
   NotificationConversation *conversation = applib_zalloc(sizeof(*conversation));
-  // Off the stack: the caller is already deep in layout code
-  char (*strings)[NOTIFICATION_CONVERSATION_TEXT_SIZE] =
-      applib_malloc(5 * NOTIFICATION_CONVERSATION_TEXT_SIZE);
+  // Off the stack: the caller is already deep in layout code. A byte over the kept size tells a
+  // body that fits from one that was cut.
+  char (*strings)[NOTIFICATION_CONVERSATION_TEXT_SIZE + 1] =
+      applib_malloc(5 * (NOTIFICATION_CONVERSATION_TEXT_SIZE + 1));
   if (!conversation || !strings) {
     applib_free(conversation);
     applib_free(strings);
@@ -157,7 +158,7 @@ NotificationConversation *notification_conversation_create(const TimelineItem *n
   GatherContext ctx = {.newest = &newest->header, .key = key, .conversation = conversation};
   notification_storage_iterate_strings_after(
       newest->header.timestamp - NOTIFICATION_CONVERSATION_WINDOW_S, &attr_list,
-      NOTIFICATION_CONVERSATION_TEXT_SIZE, prv_gather_callback, &ctx);
+      NOTIFICATION_CONVERSATION_TEXT_SIZE + 1, prv_gather_callback, &ctx);
   applib_free(strings);
   if (conversation->num_earlier == 0) {
     applib_free(conversation);

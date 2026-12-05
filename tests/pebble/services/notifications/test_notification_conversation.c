@@ -208,3 +208,38 @@ void test_notification_conversation__same_second_only_takes_earlier_arrivals(voi
   cl_assert_equal_s(conversation->earlier[0].body, "before");
   applib_free(conversation);
 }
+
+void test_notification_conversation__long_bodies_end_in_an_ellipsis(void) {
+  NotificationConversation conversation = {};
+  const Uuid id = UUID_INVALID;
+  char body[NOTIFICATION_CONVERSATION_TEXT_SIZE + 20];
+  const size_t keep = NOTIFICATION_CONVERSATION_TEXT_SIZE - 1;
+
+  // Exactly what fits is kept whole
+  memset(body, 'a', keep);
+  body[keep] = '\0';
+  notification_conversation_add(&conversation, &id, 10, nullptr, body);
+  cl_assert_equal_s(conversation.earlier[0].body, body);
+
+  // Longer is cut, with an ellipsis
+  memset(body, 'a', sizeof(body) - 1);
+  body[sizeof(body) - 1] = '\0';
+  notification_conversation_add(&conversation, &id, 20, nullptr, body);
+  const char *cut = conversation.earlier[1].body;
+  cl_assert_equal_i(strlen(cut), keep);
+  cl_assert(strcmp(&cut[keep - 3], "\xE2\x80\xA6") == 0);
+
+  // A multi-byte character isn't split by the cut: one ASCII byte, then é (two bytes) after it,
+  // puts the cut on an é's second byte
+  body[0] = 'a';
+  for (size_t i = 1; i + 1 < sizeof(body); i += 2) {
+    body[i] = '\xC3';
+    body[i + 1] = '\xA9';
+  }
+  body[sizeof(body) - 1] = '\0';
+  notification_conversation_add(&conversation, &id, 30, nullptr, body);
+  cut = conversation.earlier[2].body;
+  const size_t end = strlen(cut) - 3;
+  cl_assert(strcmp(&cut[end], "\xE2\x80\xA6") == 0);
+  cl_assert_equal_i(end, NOTIFICATION_CONVERSATION_TEXT_SIZE - 5);
+}

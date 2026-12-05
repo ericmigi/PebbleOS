@@ -194,7 +194,11 @@ static void prv_update_status_bar_color(SwapLayer *swap_layer) {
     color_status_bar = PBL_IN_RANGE(cur_frame->origin.y, -(3 * LAYOUT_BANNER_HEIGHT_RECT / 2) - 1,
                                     LAYOUT_BANNER_HEIGHT_RECT / 2 - 1);
 #else
-    color_status_bar = PBL_IN_RANGE(cur_frame->origin.y, -96, 66) || swap_layer->swap_in_progress;
+    // A conversation's banner stays put while it scrolls down to its newest message
+    const int16_t banner_y =
+        cur_frame->origin.y -
+        PBL_CLAMP(cur_frame->origin.y, -swap_layer->current->scroll_start, 0);
+    color_status_bar = PBL_IN_RANGE(banner_y, -96, 66) || swap_layer->swap_in_progress;
 #endif
     bg_color = layout_get_colors(swap_layer->current)->bg_color;
 
@@ -363,6 +367,12 @@ static void prv_swap_up_complete(Animation *animation, bool finished, void *cont
   prv_refresh_next_layer(swap_layer);
 }
 
+//! How far down a layout opens; it can't scroll past its end.
+static int16_t prv_rest_offset(const SwapLayer *swap_layer, const LayoutLayer *layout) {
+  return PBL_CLAMP(layout->scroll_start, 0,
+                   PBL_MAX(layout->layer.frame.size.h - swap_layer->layer.frame.size.h, 0));
+}
+
 static Animation *prv_create_swap_up_animation(SwapLayer *swap_layer, bool full_swap) {
   int16_t dy;
 
@@ -370,7 +380,8 @@ static Animation *prv_create_swap_up_animation(SwapLayer *swap_layer, bool full_
   const GRect *current_frame = &swap_layer->current->layer.frame;
 
   if (full_swap) {
-    dy = prev_frame->size.h - current_frame->origin.y;
+    dy = prev_frame->size.h - current_frame->origin.y -
+         prv_rest_offset(swap_layer, swap_layer->previous);
   } else {
     dy = swap_layer->layer.frame.size.h - PEEK_PX;
   }
@@ -432,7 +443,8 @@ static Animation *prv_create_swap_down_animation(SwapLayer *swap_layer) {
   // Compute the animation distance
   const GRect *prev_frame = &swap_layer->previous->layer.frame;
 
-  int16_t dy = -(prev_frame->origin.y + prev_frame->size.h);
+  int16_t dy = -(prev_frame->origin.y + prev_frame->size.h) -
+               prv_rest_offset(swap_layer, swap_layer->current);
   ScrollAnimationCurve swap_down_scroll_curve = (ScrollAnimationCurve){
     .swap_curve_kind = ScrollAnimationCurveKind_Curve,
     .curve = AnimationCurveEaseOut
@@ -642,7 +654,26 @@ static int16_t prv_free_settle(const SwapLayer *swap_layer, int16_t offset, int1
   return PBL_MIN(home + ((offset - home + page / 2) / page) * page, max_dy);
 }
 #endif
+#endif
 
+#ifdef CONFIG_TOUCH
+//! Where a touch lets the current layout rest. Round text flow is computed for page-aligned rest
+//! positions, so on round it lands on a page boundary (from scroll_start for a scroll_free
+//! layout, freely above it); rect settles freely.
+static int16_t prv_touch_settle(SwapLayer *swap_layer, int16_t base_offset, int16_t delta_y,
+                                int16_t max_dy) {
+#if PBL_ROUND
+  if (swap_layer->current->scroll_free) {
+    return prv_free_settle(
+        swap_layer, swap_layer_touch_settle_offset(base_offset, delta_y, max_dy, 0), max_dy);
+  }
+#endif
+  return swap_layer_touch_settle_offset(base_offset, delta_y, max_dy,
+                                        PBL_IF_RECT_ELSE(0, prv_get_page_height(swap_layer)));
+}
+#endif
+
+#if PBL_ROUND
 //! Buttons on a scroll_free layout: small steps above its scroll_start, pages below it.
 static bool prv_attempt_free_scroll(SwapLayer *swap_layer, ScrollDirection direction) {
   const int16_t home = swap_layer->current->scroll_start;
@@ -795,7 +826,7 @@ static void prv_down_multi_click_handler(ClickRecognizerRef recognizer, void *co
 
   // If our first click caused a swap, then ignore the double click
   int16_t offset = prv_get_current_notification_offset(swap_layer);
-  if (offset != 0) {
+  if (offset != prv_rest_offset(swap_layer, swap_layer->current)) {
     prv_announce_interaction(swap_layer);
     if (!prv_attempt_page(swap_layer, ScrollDirectionDown)) {
       prv_attempt_swap(swap_layer, ScrollDirectionDown, true /* to_top */);
@@ -1046,19 +1077,7 @@ static void prv_swap_touch_liftoff(SwapLayer *swap_layer, int16_t base_offset, i
       prv_handle_swap_attempt(swap_layer, ScrollDirectionDown, false /* is_repeating */);
       break;
     case SwapTouchLiftoff_Settle: {
-      // Round text flow is computed for page-aligned rest positions (the paging fold in
-      // prv_walk_lines_down), so a touch settle must land on a page boundary or the line chords
-      // no longer match where the content actually sits on the circle. Rect settles freely.
-      int16_t target_offset = swap_layer_touch_settle_offset(
-          base_offset, delta_y, max_dy,
-          PBL_IF_RECT_ELSE(0, swap_layer->current->scroll_free
-                                  ? 0
-                                  : prv_get_page_height(swap_layer)));
-#if PBL_ROUND
-      if (swap_layer->current->scroll_free) {
-        target_offset = prv_free_settle(swap_layer, target_offset, max_dy);
-      }
-#endif
+      const int16_t target_offset = prv_touch_settle(swap_layer, base_offset, delta_y, max_dy);
       const int16_t cur = prv_get_current_notification_offset(swap_layer);
       prv_scroll(swap_layer, cur - target_offset, AnimationCurveEaseOut);
       break;
@@ -1160,9 +1179,8 @@ static void prv_swap_ops_pan_cancel(void *w) {
   }
   const int16_t cur = prv_get_current_notification_offset(swap_layer);
   const int16_t max_dy = prv_get_max_scroll_dy(swap_layer);
-  // Same page alignment as the liftoff settle: a cancelled pan must not rest off-grid on round.
-  const int16_t target = swap_layer_touch_settle_offset(
-      cur, 0, max_dy, PBL_IF_RECT_ELSE(0, prv_get_page_height(swap_layer)));
+  // Same alignment as the liftoff settle: a cancelled pan must not rest off-grid on round.
+  const int16_t target = prv_touch_settle(swap_layer, cur, 0, max_dy);
   prv_scroll(swap_layer, cur - target, AnimationCurveEaseOut);
 }
 
@@ -1172,6 +1190,8 @@ static void prv_swap_ops_tap(void *w, GPoint point_on_screen) {
   // kept in the vtable (rather than NULL) so the tap gesture is still consumed here instead of
   // leaking to another handler.
   SwapLayer *swap_layer = w;
+  // The handler may reload from where the card is; not from part way through a swap or scroll
+  prv_finish_animation(swap_layer);
   if (swap_layer->current && swap_layer->callbacks.tap_handler) {
     swap_layer->callbacks.tap_handler(swap_layer, point_on_screen, swap_layer->context);
     prv_announce_interaction(swap_layer);
