@@ -731,6 +731,9 @@ static void prv_strip_finish(void) {
   fake_graphics_context_get_context()->dest_bitmap = *s_strip_bitmap;
 }
 
+#endif
+
+#if NOTIFICATION_BANNER_HAS_TITLE
 static NotificationLayout *prv_show_window(void) {
   notification_window_init(false /* is_modal */);
   window_set_on_screen(&s_notification_window_data.window, true, true);
@@ -738,7 +741,6 @@ static NotificationLayout *prv_show_window(void) {
   return (NotificationLayout *)swap_layer_get_current_layout(
       &s_notification_window_data.swap_layer);
 }
-
 #endif
 
 static const NotificationWindowTestData s_long_banner_data = {
@@ -819,28 +821,67 @@ void test_notification_window__banner_marquee(void) {
 
   // Settles back monotonically toward 0 without recoiling positive
   int16_t prev_settle = marquee->offset;
-  while (marquee->scrolling) {
+  while (layout->banner_marquee) {
     cl_assert(app_timer_trigger(marquee->timer));
-    if (marquee->scrolling) {
+    if (layout->banner_marquee) {
       cl_assert(marquee->offset >= prev_settle && marquee->offset <= 0);
       prev_settle = marquee->offset;
     }
   }
-  // The second cycle starts with the ellipsis back in the start hold
-  cl_assert(layout->banner_marquee);
-  cl_assert_equal_i(marquee->offset, 0);
+  // A second cycle of a title this long would not end in time: it settles on the ellipsis
+  // without a timer
+  cl_assert(!s_fake_app_timer_head);
   prv_strip_render(4);
   cl_assert(prv_strip_frames_equal(0, 4, DISP_FRAME));
-
-  // Then it settles on the ellipsis without a timer
-  MARQUEE_RUN_UNTIL(layout, false);
-  cl_assert(!layout->banner_marquee);
-  cl_assert(!s_fake_app_timer_head);
   prv_strip_render(5);
   cl_assert(prv_strip_frames_equal(0, 5, DISP_FRAME));
 
   prv_strip_finish();
   FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
+#endif
+}
+
+#if NOTIFICATION_BANNER_HAS_TITLE
+//! Runs the marquee until it settles, returning how long it ran and how many cycles it started
+static uint32_t prv_marquee_run(NotificationLayout *layout, int *cycles) {
+  uint32_t total_ms = 0;
+  *cycles = 0;
+  for (int i = 0; layout->banner_marquee && i < 1000; i++) {
+    const uint32_t timeout_ms = fake_app_timer_get_timeout(layout->banner_marquee->timer);
+    total_ms += timeout_ms;
+    *cycles += (timeout_ms == 750);
+    cl_assert(app_timer_trigger(layout->banner_marquee->timer));
+  }
+  cl_assert(!layout->banner_marquee);
+  cl_assert(!s_fake_app_timer_head);
+  return total_ms;
+}
+#endif
+
+void test_notification_window__banner_marquee_time_cap(void) {
+#if NOTIFICATION_BANNER_HAS_TITLE
+  // A title a little too long scrolls twice
+  s_test_data = s_long_banner_data;
+  s_test_data.app_name = "A Rather Long Application";
+  NotificationLayout *layout = prv_show_window();
+  cl_assert(layout);
+  cl_assert(layout->banner_marquee);
+  int cycles;
+  cl_assert(prv_marquee_run(layout, &cycles) <= 10100);
+  cl_assert_equal_i(cycles, 2);
+
+  // A title too long to scroll in time is cut short
+  attribute_list_destroy_list(&s_test_data.statics.attr_list);
+  s_test_data = s_long_banner_data;
+  s_test_data.app_name = "An Application With A Name So Very Long That Scrolling All Of It "
+                         "Once Takes Far Longer Than Anyone Should Have To Wait For A Banner";
+  s_in_use = false;
+  layout = prv_show_window();
+  cl_assert(layout);
+  cl_assert(layout->banner_marquee);
+  const uint32_t total_ms = prv_marquee_run(layout, &cycles);
+  cl_assert(total_ms > 9000 && total_ms <= 10100);
+  cl_assert_equal_i(cycles, 1);
 #endif
 }
 
@@ -1148,20 +1189,6 @@ void test_notification_window__banner_marquee_stops(void) {
   notification_layout_start_banner_marquee(&layout->layout);
   cl_assert(layout->banner_marquee);
   s_notification_window_data.window.window_handlers.disappear(&s_notification_window_data.window);
-  cl_assert(!layout->banner_marquee);
-  cl_assert(!s_fake_app_timer_head);
-
-  // Very long titles run a single marquee cycle
-  attribute_list_destroy_list(&s_test_data.statics.attr_list);
-  s_test_data = s_long_banner_data;
-  s_test_data.app_name =
-      "An Exceptionally Long Application Notification Title That Exceeds Four Hundred Fifty Pixels";
-  s_in_use = false;
-  layout = prv_show_window();
-  cl_assert(layout && layout->banner_marquee && layout->banner_marquee->span > 450);
-  // Advance past the start hold into scrolling, then until the end of the first cycle
-  MARQUEE_RUN_UNTIL(layout, layout->banner_marquee->scrolling);
-  MARQUEE_RUN_UNTIL(layout, !layout->banner_marquee->scrolling);
   cl_assert(!layout->banner_marquee);
   cl_assert(!s_fake_app_timer_head);
 

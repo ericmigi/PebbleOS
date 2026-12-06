@@ -1560,10 +1560,8 @@ static void prv_draw_banner_round(NotificationLayout *notification_layout, GCont
 #define MARQUEE_PAUSE_END_MS   550
 #define MARQUEE_SETTLE_MS      99
 #define MARQUEE_CYCLES         2
-//! However long the title, it stops scrolling after this
-#define MARQUEE_MAX_MS         10000
-// Very long titles scroll once to avoid extended 30 Hz redraws
-#define MARQUEE_LONG_SPAN_PX 450
+// Scrolling stops here, cutting a very long title short, to bound the 30 Hz redraws
+#define MARQUEE_MAX_MS 10000
 // Fixed-point one of the segment progress
 #define MARQUEE_ONE 1024
 
@@ -1807,10 +1805,11 @@ static void prv_marquee_cb(void *context) {
 
   const MarqueeTiming timing = prv_marquee_timing(marquee->span);
   const uint32_t cycle_ms = prv_marquee_cycle_ms(&timing);
-  const uint32_t max_cycles = (marquee->span > MARQUEE_LONG_SPAN_PX) ? 1 : MARQUEE_CYCLES;
+  // Only repeat a cycle that ends in time
+  const uint32_t max_cycles = PBL_CLAMP(MARQUEE_MAX_MS / cycle_ms, 1, MARQUEE_CYCLES);
   if (!prv_banner_is_at_rest(layout) || (marquee->elapsed_ms / cycle_ms >= max_cycles) ||
       (marquee->elapsed_ms >= MARQUEE_MAX_MS)) {
-    // Scrolled away or done: settle on the ellipsis
+    // Scrolled away, done or out of time: settle on the ellipsis
     prv_marquee_stop(layout);
     layer_mark_dirty(&layout->layout.layer);
     return;
@@ -1825,8 +1824,10 @@ static void prv_marquee_cb(void *context) {
     marquee->scrolling = scrolling;
     layer_mark_dirty(&layout->layout.layer);
   }
-  marquee->elapsed_ms += sleep_ms;
-  marquee->timer = app_timer_register(sleep_ms, prv_marquee_cb, layout);
+  // The end hold can't run past the cap either
+  const uint32_t wait_ms = PBL_MIN(sleep_ms, MARQUEE_MAX_MS - marquee->elapsed_ms);
+  marquee->elapsed_ms += wait_ms;
+  marquee->timer = app_timer_register(wait_ms, prv_marquee_cb, layout);
 }
 #endif
 
