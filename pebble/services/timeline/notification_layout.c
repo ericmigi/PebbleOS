@@ -868,7 +868,9 @@ static int16_t prv_pills_row(GContext *ctx, const GRect *box, const GTextNodeDra
 #endif
   if (layout->conv_warp) {
     // The warp shrinks nothing in the middle of the screen, so the pills stay a finger's width
-    row_w = PBL_MIN(row_w, count * 64 + (count - 1) * PILL_GAP);
+    // A lone pill (Open chat) is as wide as a pair, to fit its label
+    const int cells = PBL_MAX(count, 2);
+    row_w = PBL_MIN(row_w, cells * 64 + (cells - 1) * PILL_GAP);
   }
   const int16_t pill_w = (row_w - (count - 1) * PILL_GAP) / count;
   int16_t x = box->origin.x + (box->size.w - row_w) / 2;
@@ -1986,6 +1988,39 @@ static PBL_NOINLINE bool prv_conv_warp_build(const NotificationLayout *layout, C
   return (n > 0) && (map->src_y[LAYOUT_TOP_BANNER_HEIGHT] / 256 > items[0].top + line_h / 2);
 }
 
+//! Squeezed, the earlier messages take less room than laid out flat, so scrolled to the top
+//! they would end below the banner. How far down the card can start so they still reach it, up to
+//! where it rests.
+static int16_t prv_conv_top_trim(const NotificationLayout *layout, int16_t home, int16_t rest) {
+  if (rest <= 0 || layout->conv_end == 0) {
+    return 0;
+  }
+  ChatWarpMap *map = applib_malloc(sizeof(ChatWarpMap));
+  if (!map) {
+    return 0;
+  }
+  const int16_t region_h = prv_get_swap_layer_height();
+  int16_t lo = 0;
+  int16_t hi = rest;
+  while (lo < hi) {
+    const int16_t offset = (lo + hi) / 2;
+    const int16_t newest_row = LAYOUT_TOP_BANNER_HEIGHT + home - offset;
+    bool gap = false;
+    if (newest_row > LAYOUT_TOP_BANNER_HEIGHT) {
+      prv_conv_warp_build(layout, map, -offset, PBL_MIN(newest_row, region_h - 1));
+      gap = (map->rows > LAYOUT_TOP_BANNER_HEIGHT) &&
+            (map->src_y[LAYOUT_TOP_BANNER_HEIGHT] < (LAYOUT_TOP_BANNER_HEIGHT - offset) * 256);
+    }
+    if (gap) {
+      lo = offset + 1;
+    } else {
+      hi = offset;
+    }
+  }
+  applib_free(map);
+  return lo;
+}
+
 //! The newest message is laid out like a single notification, a page at a time, and opens where
 //! one would. The earlier messages above it are squeezed into the circle like the chat app.
 static void prv_conv_warp_render(NotificationLayout *layout, GContext *ctx, bool render) {
@@ -1999,7 +2034,6 @@ static void prv_conv_warp_render(NotificationLayout *layout, GContext *ctx, bool
   const int16_t status_bar_height = prv_notif_status_bar_height();
   const int16_t page_height = prv_get_page_height();
   const int16_t home = earlier.h;
-  const int16_t newest_top = LAYOUT_TOP_BANNER_HEIGHT + home;
   const GRect page_frame = {
     .origin = {0, status_bar_height},
     .size = {PBL_DISPLAY_WIDTH, page_height},
@@ -2012,21 +2046,25 @@ static void prv_conv_warp_render(NotificationLayout *layout, GContext *ctx, bool
     .text_flow = true,
     .paging = true,
   };
-  const GRect newest_box = {.origin = {CARD_MARGIN, newest_top}, .size = box.size};
   GSize newest;
   if (!layout->conv_rest_set) {
     // A newest message that fits on the first page rests as low as it can, leaving the room
     // above it to earlier messages; the margin leaves room for its lines narrowing lower down
+    const GRect untrimmed = {{CARD_MARGIN, LAYOUT_TOP_BANNER_HEIGHT + home}, box.size};
     origin_on_screen = (GPoint){0, status_bar_height - home};
-    graphics_text_node_get_size(layout->view_node, ctx, &newest_box, &paged, &newest);
+    graphics_text_node_get_size(layout->view_node, ctx, &untrimmed, &paged, &newest);
     const int16_t slack =
         page_height - CONV_REST_BOTTOM_MARGIN - LAYOUT_TOP_BANNER_HEIGHT - newest.h;
     layout->conv_rest = PBL_CLAMP(home - slack, 0, home);
+    layout->conv_trim = prv_conv_top_trim(layout, home, layout->conv_rest);
+    layout->conv_rest -= layout->conv_trim;
     layout->conv_rest_set = true;
     // Laid out again from where it rests
     graphics_text_node_clear_cached_size(layout->view_node);
   }
   const int16_t rest = layout->conv_rest;
+  const int16_t newest_top = LAYOUT_TOP_BANNER_HEIGHT + home - layout->conv_trim;
+  const GRect newest_box = {.origin = {CARD_MARGIN, newest_top}, .size = box.size};
   // Paged from where the card rests, so its text follows the circle
   origin_on_screen = (GPoint){0, status_bar_height - rest};
   if (render) {
@@ -2036,11 +2074,12 @@ static void prv_conv_warp_render(NotificationLayout *layout, GContext *ctx, bool
     graphics_text_node_get_size(layout->view_node, ctx, &newest_box, &paged, &newest);
   }
   layout->layout.scroll_start = rest;
-  layout->view_size.h = rest + PBL_ROUNDUP(LAYOUT_TOP_BANNER_HEIGHT + home - rest + newest.h,
-                                           page_height) + LAYOUT_ARROW_HEIGHT;
-  // The layout's top, in the region under the status bar
-  const int16_t layout_top = ctx->draw_state.drawing_box.origin.y - status_bar_height;
-  const int16_t newest_row = layout_top + newest_top;
+  layout->view_size.h = rest + PBL_ROUNDUP(newest_top - rest + newest.h, page_height) +
+                        LAYOUT_ARROW_HEIGHT;
+  // The earlier messages' top, in the region under the status bar
+  const int16_t layout_top =
+      ctx->draw_state.drawing_box.origin.y - status_bar_height - layout->conv_trim;
+  const int16_t newest_row = layout_top + newest_top + layout->conv_trim;
   // Resting on the newest message, the arrow alone says there is more above
   layout->conv_more_above = (newest_row <= LAYOUT_TOP_BANNER_HEIGHT);
   if (!render || layout->conv_more_above) {

@@ -262,6 +262,8 @@ typedef struct {
   bool conv_more_above;
   /** Where the round conversation rests, worked out once so it doesn't move while shown. */
   int16_t conv_rest;
+  /** How far the top is cut off: room the squeezed earlier messages don't need. */
+  int16_t conv_trim;
   bool conv_rest_set;
 } NotificationLayout;
 
