@@ -194,10 +194,13 @@ static void prv_update_status_bar_color(SwapLayer *swap_layer) {
     color_status_bar = PBL_IN_RANGE(cur_frame->origin.y, -(3 * LAYOUT_BANNER_HEIGHT_RECT / 2) - 1,
                                     LAYOUT_BANNER_HEIGHT_RECT / 2 - 1);
 #else
-    // A conversation's banner stays put while it scrolls down to its newest message
+    // A conversation's banner stays put while it scrolls
     const int16_t banner_y =
         cur_frame->origin.y -
-        PBL_CLAMP(cur_frame->origin.y, -swap_layer->current->scroll_start, 0);
+        (swap_layer->current->scroll_free
+             ? PBL_CLAMP(cur_frame->origin.y,
+                         -(cur_frame->size.h - swap_layer->layer.frame.size.h), 0)
+             : 0);
     color_status_bar = PBL_IN_RANGE(banner_y, -96, 66) || swap_layer->swap_in_progress;
 #endif
     bg_color = layout_get_colors(swap_layer->current)->bg_color;
@@ -643,6 +646,11 @@ static void prv_handle_swap_attempt(SwapLayer *swap_layer, ScrollDirection direc
 }
 
 #if PBL_ROUND
+//! A scroll_free layout's page: its pages start under the banner it keeps on screen.
+static int16_t prv_get_free_page_height(const SwapLayer *swap_layer) {
+  return prv_get_page_height(swap_layer) - LAYOUT_TOP_BANNER_HEIGHT;
+}
+
 #ifdef CONFIG_TOUCH
 //! Where a scroll_free layout rests: freely above its scroll_start, a page at a time below it.
 static int16_t prv_free_settle(const SwapLayer *swap_layer, int16_t offset, int16_t max_dy) {
@@ -650,7 +658,7 @@ static int16_t prv_free_settle(const SwapLayer *swap_layer, int16_t offset, int1
   if (offset <= home) {
     return offset;
   }
-  const int16_t page = prv_get_page_height(swap_layer);
+  const int16_t page = prv_get_free_page_height(swap_layer);
   return PBL_MIN(home + ((offset - home + page / 2) / page) * page, max_dy);
 }
 #endif
@@ -677,7 +685,7 @@ static int16_t prv_touch_settle(SwapLayer *swap_layer, int16_t base_offset, int1
 //! Buttons on a scroll_free layout: small steps above its scroll_start, pages below it.
 static bool prv_attempt_free_scroll(SwapLayer *swap_layer, ScrollDirection direction) {
   const int16_t home = swap_layer->current->scroll_start;
-  const int16_t page = prv_get_page_height(swap_layer);
+  const int16_t page = prv_get_free_page_height(swap_layer);
   const int16_t offset = prv_get_current_notification_offset(swap_layer);
   const int16_t max_dy = prv_get_max_scroll_dy(swap_layer);
   int16_t target;

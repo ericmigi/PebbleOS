@@ -590,12 +590,17 @@ static int16_t prv_get_page_height(void) {
 //! Checking the rectangle's own corners against the circle rather than bounding it by the inscribed
 //! square: a landscape photo is far wider than the square that fits the same circle, and photos are
 //! mostly landscape.
-static bool prv_image_fits_circle(int16_t width, uint8_t aspect) {
+static bool prv_image_fits_circle(const NotificationLayout *layout, int16_t width, uint8_t aspect) {
   const int32_t half_w = width / 2;
   const int32_t half_h = ((int32_t)width * aspect) / 32;
-  // The image's page sits between the status bar and the paging arrow, so its centre is a few
-  // pixels below the circle's own centre.
-  const int32_t page_centre_y = prv_notif_status_bar_height() + prv_get_page_height() / 2;
+  // The image's page sits between the status bar (or a conversation's banner) and the paging
+  // arrow, so its centre is below the circle's own centre.
+  const int32_t page_top = layout->conv_warp ? LAYOUT_TOP_BANNER_HEIGHT : 0;
+  const int32_t page_h = prv_get_page_height() - page_top;
+  if (half_h * 2 > page_h) {
+    return false;
+  }
+  const int32_t page_centre_y = prv_notif_status_bar_height() + page_top + page_h / 2;
   const int32_t dy = PBL_ABS(page_centre_y - PBL_DISPLAY_HEIGHT / 2) + half_h;
   const int32_t r = NOTIFICATION_IMAGE_RADIUS;
   return (half_w * half_w) + (dy * dy) <= (r * r);
@@ -620,7 +625,7 @@ static GSize prv_image_size(const NotificationLayout *layout, int16_t width) {
 #if PBL_ROUND
   // Shrink to the widest that still clears the bezel. Bounded by the content width, so this is a
   // few dozen integer comparisons at most, and the result is cached with the node's size.
-  while (size.w > 0 && !prv_image_fits_circle(size.w, aspect)) {
+  while (size.w > 0 && !prv_image_fits_circle(layout, size.w, aspect)) {
     size.w--;
     size.h = (size.w * aspect) / 16;
   }
@@ -1712,10 +1717,15 @@ static void prv_draw_banner_title(const NotificationLayout *layout, GContext *ct
 }
 #endif
 
+//! How far a conversation scrolls; its banner stays on screen all the way.
+static int16_t prv_conv_max_scroll(const NotificationLayout *layout) {
+  return PBL_MAX(layout->layout.layer.frame.size.h - prv_get_swap_layer_height(), 0);
+}
+
 static bool prv_banner_is_at_rest(const NotificationLayout *layout) {
   // The conversation scrolls under a banner that stays put
   const int16_t y = layout->layout.layer.frame.origin.y;
-  return (y == 0) || (layout->conv_warp && (y < 0) && (y >= -layout->layout.scroll_start));
+  return (y == 0) || (layout->conv_warp && (y < 0) && (y >= -prv_conv_max_scroll(layout)));
 }
 
 static void prv_marquee_stop(NotificationLayout *layout) {
@@ -2035,9 +2045,11 @@ static void prv_conv_warp_render(NotificationLayout *layout, GContext *ctx, bool
   const int16_t status_bar_height = prv_notif_status_bar_height();
   const int16_t page_height = prv_get_page_height();
   const int16_t home = earlier.h;
+  // Pages start under the banner, which stays on every page
+  const int16_t step = page_height - LAYOUT_TOP_BANNER_HEIGHT;
   const GRect page_frame = {
-    .origin = {0, status_bar_height},
-    .size = {PBL_DISPLAY_WIDTH, page_height},
+    .origin = {0, status_bar_height + LAYOUT_TOP_BANNER_HEIGHT},
+    .size = {PBL_DISPLAY_WIDTH, step},
   };
   GPoint origin_on_screen;
   const GTextNodeDrawConfig paged = {
@@ -2069,14 +2081,20 @@ static void prv_conv_warp_render(NotificationLayout *layout, GContext *ctx, bool
   // Paged from where the card rests, so its text follows the circle
   origin_on_screen = (GPoint){0, status_bar_height - rest};
   if (render) {
+    // Lines of the pages above and below would peek out beside the banner and the arrow
+    const GRect saved_clip = ctx->draw_state.clip_box;
+    grect_clip(&ctx->draw_state.clip_box, &page_frame);
     graphics_context_set_text_color(ctx, system_theme_get_fg_color());
     graphics_text_node_draw(layout->view_node, ctx, &newest_box, &paged, &newest);
+    ctx->draw_state.clip_box = saved_clip;
   } else {
     graphics_text_node_get_size(layout->view_node, ctx, &newest_box, &paged, &newest);
   }
   layout->layout.scroll_start = rest;
-  layout->view_size.h = rest + PBL_ROUNDUP(newest_top - rest + newest.h, page_height) +
-                        LAYOUT_ARROW_HEIGHT;
+  layout->view_size.h =
+      rest + page_height +
+      PBL_ROUNDUP(PBL_MAX(newest_top + newest.h - rest - page_height, 0), step) +
+      LAYOUT_ARROW_HEIGHT;
   // The earlier messages' top, in the region under the status bar
   const int16_t layout_top =
       ctx->draw_state.drawing_box.origin.y - status_bar_height - layout->conv_trim;
@@ -2162,10 +2180,9 @@ static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GC
     // Off screen or mid-swap it only sizes: the warp writes straight to the frame buffer
     prv_conv_warp_render(layout, ctx, text_visible);
     if (render) {
-      // The banner stays at the top while the conversation scrolls behind it, and leaves with the
-      // newest message's first page
-      const int16_t scrolled = PBL_CLAMP(notification_layout_frame->origin.y,
-                                         -layout->layout.scroll_start, 0);
+      // The banner stays at the top while the conversation scrolls behind it
+      const int16_t scrolled =
+          PBL_CLAMP(notification_layout_frame->origin.y, -prv_conv_max_scroll(layout), 0);
       GRect pinned = *notification_layout_frame;
       pinned.origin.y -= scrolled;
       ctx->draw_state.drawing_box.origin.y -= scrolled;
