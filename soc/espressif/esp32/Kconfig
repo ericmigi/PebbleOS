@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+config SOC_ESP32_IDLE_XTAL_2M
+    bool "2 MHz XTAL idle DFS state with BBPLL power-down"
+    default n
+    depends on SOC_ESP32 && CPU_IDLE
+    select SOC_HAS_IDLE_STATES
+    help
+      Add a deeper CPU idle state that steps CPU/APB from 80 MHz PLL down
+      to 2 MHz XTAL, powers down the 320 MHz BBPLL and internal analog I2C,
+      drops core voltage to 1.00 V, and parks U0TXD high-Z when idle.
+      Coordinates with ESP32 Bluetooth modem sleep via TIMG0 LACT pre-wake.

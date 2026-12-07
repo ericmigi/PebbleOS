@@ -1,6 +1,9 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include "esp32_idle.h"
+#include "esp32_timer.h"
+
 #include <string.h>
 
 #include <pbl/kernel/init.h>
@@ -60,21 +63,25 @@ static void prv_disable_timer_watchdog(uintptr_t base) {
 }
 
 #if CPU_HZ == 80000000U || CPU_HZ == 160000000U
-PBL_SECTION_RAM static void prv_cpu_clock_pll(void) {
-  // Ensure we start from 40 MHz XTAL before reconfiguring BBPLL.
-  pbl_modifyl(3U << 27, 0U, RTC + 0x70);
-  ROM_UPDATE_CPU_FREQ(XTAL_HZ / 1000000U);
+// Runs strictly in IRAM with interrupts masked (early boot or idle wake).
+PBL_SECTION_RAM void esp32_clock_enable_pll(bool update_timer) {
+  if (!update_timer) {
+    // Ensure we start from 40 MHz XTAL before reconfiguring BBPLL at boot.
+    pbl_writel(pbl_readl(RTC + 0x70) & ~(3U << 27), RTC + 0x70);
+    ROM_UPDATE_CPU_FREQ(XTAL_HZ / 1000000U);
+  }
 
   // Power up internal I2C and BBPLL, then program 320 MHz from 40 MHz XTAL.
-  pbl_modifyl(RTC_BBPLL_PD_BITS, 0U, RTC + 0x00);
+  pbl_writel(pbl_readl(RTC + 0x00) & ~RTC_BBPLL_PD_BITS, RTC + 0x00);
   ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 0U, 0x18U);
   ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 1U, 0x20U);
   ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 4U, 0x9aU);
   ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 10U, 0x00U);
   ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 12U, 0x00U);
+  ROM_DELAY_US(15U);
 
   // DIG_DBIAS_80M_160M = 1.10 V (4).
-  pbl_modifyl(7U << 11, 4U << 11, RTC + 0x7c);
+  pbl_writel((pbl_readl(RTC + 0x7c) & ~(7U << 11)) | (4U << 11), RTC + 0x7c);
 
   ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 11U, 0x43U);
   ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 9U, 0x84U);
@@ -83,15 +90,25 @@ PBL_SECTION_RAM static void prv_cpu_clock_pll(void) {
   ROM_I2C_WRITE_REG(I2C_BBPLL, I2C_BBPLL_HOSTID, 5U, (3U << 6) | 6U);
   ROM_DELAY_US(160U);
 
-  // Set SPI0/SPI1 flash divider to 2 (40 MHz once APB rises to 80 MHz).
-  ROM_SPIFLASH_CONFIG_CLK(2U, 0U);
-  ROM_SPIFLASH_CONFIG_CLK(2U, 1U);
+  if (!update_timer) {
+    // Set SPI0/SPI1 flash divider to 2 (40 MHz once APB rises to 80 MHz).
+    ROM_SPIFLASH_CONFIG_CLK(2U, 0U);
+    ROM_SPIFLASH_CONFIG_CLK(2U, 1U);
+  }
 
   // Select 80 MHz (0) or 160 MHz (1) from 320 MHz PLL; APB is fixed at 80 MHz.
   pbl_writel(CPU_HZ == 160000000U ? 1U : 0U, DPORT + 0x3c);
   pbl_writel(80U - 1U, SYSCON + 0x08);
-  pbl_modifyl(3U << 27, 1U << 27, RTC + 0x70);
+  const uint32_t clk_conf = (pbl_readl(RTC + 0x70) & ~(3U << 27)) | (1U << 27);
+  if (update_timer) {
+    const uint32_t lact_cfg = esp32_timer_prep_apb_cfg(80U);
+    pbl_writel(lact_cfg, ESP32_LACT_CONFIG_REG);
+    pbl_writel(clk_conf, RTC + 0x70);
+  } else {
+    pbl_writel(clk_conf, RTC + 0x70);
+  }
   ROM_UPDATE_CPU_FREQ(CPU_HZ / 1000000U);
+  pbl_writel(RTC_STORE_VAL(APB_HZ >> 12), RTC + 0xb4);
   ROM_DELAY_US(30U);
 }
 #endif
@@ -118,7 +135,7 @@ void pbl_soc_early_init(void) {
   pbl_writel(0, RTC + 0xa4);
 
 #if CPU_HZ == 80000000U || CPU_HZ == 160000000U
-  prv_cpu_clock_pll();
+  esp32_clock_enable_pll(false);
 #else
   // Select the crystal clock without changing its divider.
   pbl_modifyl(3U << 27, 0, RTC + 0x70);

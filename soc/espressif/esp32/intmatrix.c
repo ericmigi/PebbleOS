@@ -2,16 +2,20 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include "esp32_intr.h"
+#ifdef CONFIG_SOC_ESP32_IDLE_XTAL_2M
+#include "esp32_idle.h"
+#endif
 
 #include <stdint.h>
 
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
 #include <pbl/util/bits.h>
+
 #include <pbl_arch_xtensa.h>
 
 // Route Core 0 peripheral IRQs to a single level-triggered CPU input.
-#define DPORT_BASE 0x3ff00000U
+#define DPORT_BASE      0x3ff00000U
 #define MAP_REG(source) (DPORT_BASE + 0x104U + 4U * (source))
 
 #define LINE_KERNEL   2U
@@ -110,6 +114,9 @@ void pbl_irq_clear_pending(pbl_irq_t irq) {
 }
 
 void xtensa_irq_dispatch(void) {
+#ifdef CONFIG_SOC_ESP32_IDLE_XTAL_2M
+  esp32_idle_wake_80mhz();
+#endif
   const uint32_t active = xtensa_sr_read(interrupt) & xtensa_sr_read(intenable);
   uint32_t direct = active & ~PBL_BIT(LINE_KERNEL);
   while (direct != 0U) {
@@ -146,6 +153,11 @@ void xtensa_irq_dispatch(void) {
         continue;
       }
       s_sw_pending[i] &= ~bit;
+#ifdef CONFIG_SOC_ESP32_IDLE_XTAL_2M
+      if (n == PBL_SOC_IRQN_UART0) {
+        esp32_idle_note_uart_rx();
+      }
+#endif
       xtensa_isr_table[n]();
     }
   }

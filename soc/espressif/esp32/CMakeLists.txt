@@ -25,4 +25,5 @@ add_custom_command(
 pbl_library()
 pbl_include_directories(.)
 pbl_library_sources(${boot_header} init.c intmatrix.c timer.c)
+pbl_library_sources_ifdef(CONFIG_SOC_ESP32_IDLE_XTAL_2M idle.c)
 pbl_library_sources_ifdef(CONFIG_CRC ../esp32s3/retained.c)
