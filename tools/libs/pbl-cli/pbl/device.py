@@ -51,7 +51,7 @@ def _installs_recovery(build):
     """Whether the bootloader installs the build from the recovery partition:
     the recovery firmware, on boards whose bootloader copies the firmware into
     place rather than booting it from a slot."""
-    return build.variant == "prf" and not build.config.CONFIG_PBLBOOT
+    return build.variant == "prf" and not build.config.CONFIG_BOOT_PBLBOOT
 
 
 def _recovery_image(build):
@@ -88,14 +88,14 @@ def make_runner(
     resources=False,
     erase_ranges=(),
     extra_args=(),
-    watch=None,
+    device=None,
     images=None,
     provision=False,
 ):
     """Create the runner for ``build``, honoring ``--runner``.
 
     Without it, the board's first runner that can handle the build and one
-    of ``commands`` is picked. ``watch``, the lab's (:class:`pbl.lab.Watch`),
+    of ``commands`` is picked. ``device``, the lab's (:class:`pbl.lab.Device`),
     gives the ports the command line leaves out. ``images`` names the images
     of the build to flash, all of them by default. ``provision`` installs a
     recovery firmware build the way the bootloader does, see
@@ -127,7 +127,7 @@ def make_runner(
         bin_file=build.bin,
         pbpack_file=build.pbpack if build.variant != "prf" else None,
         firmware_slot=build.config.CONFIG_FIRMWARE_SLOT
-        if build.config.CONFIG_PBLBOOT
+        if build.config.CONFIG_BOOT_PBLBOOT
         else None,
         data_files=tuple(data_files),
         erase_code=erase_code,
@@ -137,9 +137,9 @@ def make_runner(
         gdb_port=getattr(args, "gdb_port", None),
         build=build,
         extra_args=tuple(extra_args),
-        tty=getattr(args, "tty", None) or (watch.serial if watch else None),
-        probe=getattr(args, "probe", None) or (watch.probe if watch else None),
-        watch=watch,
+        tty=getattr(args, "tty", None) or (device.serial if device else None),
+        probe=getattr(args, "probe", None) or (device.probe if device else None),
+        device=device,
         dry_run=getattr(args, "dry_run", False),
     )
 
@@ -167,12 +167,12 @@ def make_runner(
             f"the {selected} runner cannot run this {build.board} build"
         )
     runner = runners.create(selected, cfg, args)
-    if watch is not None and runner.lab_ports:
-        util.inf(f"lab: watch {watch.name} ({watch.board})")
+    if device is not None and runner.lab_ports:
+        util.inf(f"lab: device {device.name} ({device.board})")
     return runner
 
 
-def run_on_device(build, args, command, resources=False, erase_ranges=(), watch=None):
+def run_on_device(build, args, command, resources=False, erase_ranges=(), device=None):
     """Dispatch one runner command, reporting failures as command errors."""
     try:
         make_runner(
@@ -181,7 +181,7 @@ def run_on_device(build, args, command, resources=False, erase_ranges=(), watch=
             (command,),
             resources=resources,
             erase_ranges=erase_ranges,
-            watch=watch,
+            device=device,
         ).run(command)
     except runners.RunnerError as e:
         raise CommandContextError(str(e)) from e
