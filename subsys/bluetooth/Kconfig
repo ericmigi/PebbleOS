@@ -32,6 +32,15 @@ module = BT
 module-str = Bluetooth
 source "subsys/logging/Kconfig.template.log_level"
 
+config BT_IDLE_SLAVE_LATENCY
+    int "Idle BLE peripheral latency"
+    default 4
+    range 0 30
+    help
+      Number of connection events the peripheral may skip when the link is
+      idle (PBL_BT_RESPONSE_TIME_MAX, 45 to 60 ms interval). Higher values
+      reduce radio and clock wakeups at the cost of notification latency.
+
 config BT_REPEAT_PAIRING_ALWAYS
     bool "Always accept repeat pairing"
     help

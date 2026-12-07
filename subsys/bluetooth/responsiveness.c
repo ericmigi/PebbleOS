@@ -43,12 +43,16 @@ struct params {
   uint16_t supervision_timeout;
 };
 
+#ifndef CONFIG_BT_IDLE_SLAVE_LATENCY
+#define CONFIG_BT_IDLE_SLAVE_LATENCY 4
+#endif
+
 static const struct params s_params[PBL_BT_RESPONSE_TIME_NUM] = {
   [PBL_BT_RESPONSE_TIME_MAX] =
       {
         .itvl_min = BLE_GAP_CONN_ITVL_MS(45),
         .itvl_max = BLE_GAP_CONN_ITVL_MS(60),
-        .latency = 4,
+        .latency = CONFIG_BT_IDLE_SLAVE_LATENCY,
         .supervision_timeout = BLE_GAP_SUPERVISION_TIMEOUT_MS(6000),
       },
   [PBL_BT_RESPONSE_TIME_MIDDLE] =
