@@ -23,6 +23,21 @@ config FW_FLASH_SIZE
     default $(dt_partition_size,firmware-slot-1) if PBLBOOT && FIRMWARE_SLOT = 1
     default $(dt_partition_size,firmware-slot-0) if PBLBOOT
 
+config SENSOR_ACCEL
+    default y
+
+config VIBE
+    default y
+
+config ALS
+    default y
+
+config BACKLIGHT
+    default y
+
+config CHARGER
+    default y
+
 config CONSOLE
     default y if !RELEASE || MFG
 
@@ -275,12 +290,14 @@ config BACKLIGHT_STANDARD_INTENSITY
 
 config DYNAMIC_BACKLIGHT
     bool "Dynamic backlight"
+    depends on ALS && BACKLIGHT
     help
       Adjust backlight intensity based on ambient light readings.
       Requires an ambient light sensor.
 
 config ACCEL_SENSITIVITY
     bool "Accelerometer sensitivity setting"
+    depends on SENSOR_ACCEL
     help
       Expose the accelerometer tap/shake sensitivity adjustment in
       Settings.

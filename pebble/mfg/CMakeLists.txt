@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The active board's manufacturing sources.
-if(CONFIG_QEMU OR CONFIG_SOC_POSIX)
+if(CONFIG_SOC_QEMU_PEBBLE OR CONFIG_SOC_POSIX)
   set(mfg_board qemu)
 elseif(CONFIG_BOARD_ASTERIX)
   set(mfg_board asterix)
@@ -14,12 +14,7 @@ else()
   message(FATAL_ERROR "No MFG configuration for board ${PBL_BOARD}")
 endif()
 
-file(GLOB sources CONFIGURE_DEPENDS *.c ${mfg_board}/*.c)
-# Factory mode only goes into the recovery firmware.
-if(CONFIG_RECOVERY_FW)
-  file(GLOB mfg_mode_sources CONFIGURE_DEPENDS mfg_mode/*.c)
-  list(APPEND sources ${mfg_mode_sources})
-endif()
-
 pbl_library()
-pbl_library_sources(${sources})
+pbl_library_sources_glob(*.c ${mfg_board}/*.c)
+# Factory mode only goes into the recovery firmware.
+pbl_library_sources_glob_ifdef(CONFIG_RECOVERY_FW mfg_mode/*.c)

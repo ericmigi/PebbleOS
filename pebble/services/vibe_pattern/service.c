@@ -39,12 +39,16 @@ typedef struct {
 // lowest sampling rate) in milliseconds and the maximum number of accel samples per update.
 // Takes the accelerometer lock, so it must not be called with the history mutex held.
 static uint32_t prv_max_history_ms(void) {
+#ifdef CONFIG_SENSOR_ACCEL
   int32_t val = 0;
 
   (void)pbl_sensor_attr_get(ACCEL, PBL_SENSOR_SPEC(PBL_SENSOR_ACCEL), PBL_SENSOR_ATTR_BATCH_MAX,
                             &val);
 
   return (uint32_t)val * 1000 / ACCEL_MINIMUM_SAMPLING_RATE;
+#else
+  return 0U;
+#endif
 }
 
 static PBL_MUTEX_DEFINE(s_vibe_history_mutex);
@@ -236,7 +240,9 @@ static void prv_vibes_set_vibe_strength(int32_t new_strength) {
   prv_update_strength_analytics(new_strength_pct);
 
   if (new_strength != VIBE_STRENGTH_OFF) {
+#ifdef CONFIG_VIBE
     (void)pbl_vibe_start(VIBE, new_strength);
+#endif
     s_last_vibe_active_tick = pbl_uptime_ticks();
     if (s_vibe_strength == VIBE_STRENGTH_OFF) {
       // Transitioning from off to on
@@ -244,7 +250,9 @@ static void prv_vibes_set_vibe_strength(int32_t new_strength) {
       prv_vibe_history_start_event();
     }
   } else {
+#ifdef CONFIG_VIBE
     (void)pbl_vibe_stop(VIBE);
+#endif
     if (s_vibe_strength != VIBE_STRENGTH_OFF) {
       // Transitioning from on to off; stamp the end so the shake holdoff runs
       // from when the motor actually stopped.

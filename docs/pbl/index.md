@@ -98,12 +98,16 @@ board can be flashed with one runner and debugged with another;
 
 For the OpenOCD runner, the probe and target configuration lives in the
 board's `support/openocd.cfg`, and how to write files such as the resources
-to the external flash and erase ranges of it, in `support/flash.cfg`.
+to the external flash and erase ranges of it, in `support/flash.cfg`. A
+`pbl_shutdown` proc in `support/openocd.cfg` runs before OpenOCD shuts down,
+e.g. to leave the target at baseline power.
 
 The `nrfutil` runner needs a J-Link probe. To write files such as the
 resources to the external flash it takes
 the external flash configuration from the board's
 `support/nrfutil_ext_mem.json`.
+
+The `sftool` runner takes the chip from the board's `support/sftool.yml`.
 
 The `probe-rs` runner needs [probe-rs](https://probe.rs). It takes the
 chip from the board's `support/probe-rs.yml`. Some platforms have a
