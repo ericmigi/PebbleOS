@@ -3,7 +3,8 @@
 A GPIO port is an SoC port or a peripheral with GPIOs on it. A pin carries
 its wiring flags (polarity, pulls, open drain), so callers deal in logical
 levels. GPIO ports also provide interrupt lines, through the
-{doc}`interrupt controller <intc>` class.
+{doc}`interrupt controller <intc>` class. An optional pin may be absent, in
+which case configuring and driving it do nothing and it reads as inactive.
 
 A pin interrupts only if its port has a line for it. Where the lines come
 from a controller keeping state only for those the devicetree uses, an
@@ -28,6 +29,7 @@ the port structure, its operations and the hogs.
 | Nordic nRF5 | `nordic,nrf52832-gpio` | `CONFIG_GPIO_NRF5` |
 | SiFli SF32LB | `sifli,sf32lb57-gpio`, `sifli,sf32lb52-gpio` | `CONFIG_GPIO_SF32LB` |
 | ST STM32 | `st,stm32g431-pinctrl`, `st,stm32h743-pinctrl` | `CONFIG_GPIO_STM32` |
+| Raspberry Pi RP2350 | `raspberrypi,rp2350a-pinctrl`, `raspberrypi,rp2350b-pinctrl` | `CONFIG_GPIO_RP2350` |
 | QEMU GPIO | `qemu,pebble-gpio` | `CONFIG_GPIO_QEMU` |
 | Nordic nPM1300 GPIO | `nordic,npm1300` | `CONFIG_GPIO_NPM1300` |
 
