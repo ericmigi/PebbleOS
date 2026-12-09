@@ -13,6 +13,7 @@
 #include <pebble/services/notifications/alerts_preferences_private.h>
 #include <applib/dark_mode_service.h>
 #include <shell/system_theme.h>
+#include <applib/ui/action_menu_layer.h>  // its emoji at twice the size
 #ifdef CONFIG_TOUCH
 #include <applib/ui/scroll_layer_private.h>  // the system lists' rubber band and fling
 #endif
@@ -8005,6 +8006,10 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     show_status("Reacted");
   }
 
+  if (strcmp(type, "unreacted") == 0) {
+    show_status("Removed");
+  }
+
   if (strcmp(type, "sent") == 0) {
     touch_keyboard_send_result(true);
     show_status("Sent");
@@ -9305,7 +9310,7 @@ static void main_back_click_handler(ClickRecognizerRef recognizer, void *context
 // ---------------------------------------------------------------------------
 
 #define GRID_COLS 3
-#define GRID_CELL_H PBL_IF_ROUND_ELSE(50, 46)
+#define GRID_CELL_H PBL_IF_COLOR_ELSE(60, 46)
 #define GRID_RAIL_W PBL_IF_ROUND_ELSE(0, 14)
 #define GRID_PAD_TOP PBL_IF_ROUND_ELSE(40, 6)
 
@@ -9345,7 +9350,7 @@ static int emoji_grid_row_count(void) {
 static GRect emoji_grid_cell_rect(GRect bounds, int index) {
   int left = GRID_RAIL_W + 2;
   int width = bounds.size.w - left - 2;
-#if defined(PBL_ROUND)
+#if PBL_ROUND
   left = 28;
   width = bounds.size.w - 56;
 #endif
@@ -9413,6 +9418,7 @@ static void emoji_grid_update_proc(Layer *layer, GContext *ctx) {
   int count = emoji_grid_count();
   GFont emoji_font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
   GFont text_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  uint8_t *pixels = PBL_IF_COLOR_ELSE(malloc_try(ACTION_MENU_GLYPH_SCRATCH_SIZE * ACTION_MENU_GLYPH_SCRATCH_SIZE), NULL);
   for (int i = 0; i < count; i++) {
     GRect cell = emoji_grid_cell_rect(bounds, i);
     if (cell.origin.y + cell.size.h < 0 || cell.origin.y > bounds.size.h) {
@@ -9431,11 +9437,18 @@ static void emoji_grid_update_proc(Layer *layer, GContext *ctx) {
       graphics_draw_round_rect(ctx, face, 8);
     }
     bool wide = emoji_grid_is_wide(i);
-    graphics_context_set_text_color(ctx, (selected || pressed || wide) ? GColorWhite : ACTION_TEXT);
-    graphics_draw_text(ctx, emoji_grid_label(i), wide ? text_font : emoji_font,
-                       GRect(cell.origin.x, cell.origin.y + (wide ? 8 : 4), cell.size.w, cell.size.h),
+    GColor text_color = (selected || pressed || wide) ? GColorWhite : ACTION_TEXT;
+    if (pixels && !wide) {
+      action_menu_draw_scaled_glyph(ctx, emoji_grid_label(i), emoji_font, &cell, pixels, text_color);
+      continue;
+    }
+    GFont font = wide ? text_font : emoji_font;
+    int text_y = cell.origin.y + (cell.size.h - fonts_get_font_height(font)) / 2 - fonts_get_font_cap_offset(font);
+    graphics_context_set_text_color(ctx, text_color);
+    graphics_draw_text(ctx, emoji_grid_label(i), font, GRect(cell.origin.x, text_y, cell.size.w, cell.size.h),
                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   }
+  free(pixels);
 }
 
 static void emoji_grid_close(void) {
