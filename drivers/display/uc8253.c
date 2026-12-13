@@ -1,4 +1,7 @@
+/* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
+
+#include "epd_fast.h"
 
 #include <errno.h>
 #include <string.h>
@@ -8,47 +11,44 @@
 #include <pbl/drivers/gpio.h>
 #include <pbl/drivers/spi.h>
 #include <pbl/kernel/delay.h>
-#include <pbl/kernel/work.h>
-#include <pbl/logging/logging.h>
-#include <pbl/util/misc.h>
-
-#ifdef CONFIG_DISPLAY_UC8253_PIXELDRIVE
-#include "pixeldrive.h"
-#include "pixeldrive_panel.h"
-
-#include <pbl/kernel/mutex.h>
-#include <pbl/kernel/sem.h>
 #include <pbl/kernel/thread.h>
-#include <pbl/kernel/time.h>
-#endif
+#include <pbl/logging/logging.h>
+#include <pbl/util/math.h>
+#include <pbl/util/misc.h>
 
 PBL_LOG_MODULE_DEFINE(uc8253, LOG_LEVEL_DEBUG);
 
 enum {
-  PSR = 0x00,
-  POWER_OFF = 0x02,
-  POWER_ON = 0x04,
-  OLD_IMAGE = 0x10,
-  REFRESH = 0x12,
-  NEW_IMAGE = 0x13,
-  CDI = 0x50,
-  RESOLUTION = 0x61,
-  PARTIAL_WINDOW = 0x90,
-  PARTIAL_IN = 0x91,
-  PARTIAL_OUT = 0x92,
-  CCSET = 0xe0,
-  TSSET = 0xe5,
-  POLL_MS = 20,
-  TIMEOUT_MS = 5000,
+  WIDTH = 240U,
+  HEIGHT = 320U,
+  PITCH = WIDTH / 8U,
+  FRAME_BYTES = PITCH * HEIGHT,
+  BAND_ROWS = 16U,
+
+  PSR = 0x00U,
+  PWR = 0x01U,
+  POWER_OFF = 0x02U,
+  POWER_ON = 0x04U,
+  OLD_IMAGE = 0x10U,
+  REFRESH = 0x12U,
+  NEW_IMAGE = 0x13U,
+  LUT = 0x20U,
+  PLL = 0x30U,
+  CDI = 0x50U,
+  RESOLUTION = 0x61U,
+  VDCS = 0x82U,
+  PARTIAL_WINDOW = 0x90U,
+  PARTIAL_IN = 0x91U,
+  PARTIAL_OUT = 0x92U,
+  CCSET = 0xE0U,
+  TSSET = 0xE5U,
 };
 
 struct uc8253_state {
-  struct pbl_delayed_work poll;
   const struct pbl_display *disp;
-  bool valid;
-  bool partial;
   bool rotated;
-  unsigned elapsed_ms;
+  bool powered;
+  bool traded;
 };
 
 struct uc8253 {
@@ -56,8 +56,12 @@ struct uc8253 {
   struct pbl_spi_dev spi;
   struct pbl_gpio dc, busy, sd_select, radio_select;
   struct uc8253_state *state;
-  uint8_t *shown, *next;
+  uint8_t *target;
 };
+
+static struct epd_fast s_fast;
+static uint8_t s_mono_counts[4U * FRAME_BYTES];
+PBL_THREAD_STACK_DEFINE(s_fast_stack, 2048);
 
 static const struct uc8253 *prv_panel(const struct pbl_display *disp) {
   return PBL_CONTAINER_OF(disp, const struct uc8253, disp);
@@ -65,408 +69,324 @@ static const struct uc8253 *prv_panel(const struct pbl_display *disp) {
 
 static int prv_send(const struct uc8253 *panel, uint8_t cmd, const uint8_t *data, size_t len) {
   int ret = pbl_gpio_set(&panel->dc, false);
-  if (!ret)
-    ret = pbl_spi_write(&panel->spi, &cmd, 1);
-  if (!ret && len)
+  if (!ret) {
+    ret = pbl_spi_write(&panel->spi, &cmd, 1U);
+  }
+  if (!ret && len) {
     ret = pbl_gpio_set(&panel->dc, true);
-  if (!ret && len)
-    ret = pbl_spi_write(&panel->spi, data, len);
-  return ret;
-}
-
-static int prv_wait(const struct uc8253 *panel) {
-  return PBL_POLL_SLEEP_MS(pbl_gpio_get(&panel->busy) == 0, 5U, 2000U);
-}
-
-#ifdef CONFIG_DISPLAY_UC8253_PIXELDRIVE
-// Watchface animation with PixelDrive: each pixel a frame changes is driven for a few short
-// scans of its own while the others are held, instead of one waveform per frame. The planner
-// keeps the target image in the driver's `shown` buffer, in the controller's byte order.
-// One panel: the state is not per instance.
-
-#define PD_PITCH  30U
-#define PD_HEIGHT 320U
-// Scans a changed pixel is driven for, and on top of what a pixel that turns back has to undo
-#define PD_BUDGET     5U
-#define PD_TURN_EXTRA 2U
-// Without frames for this long the controller is powered off
-#define PD_IDLE_MS 400U
-// Rows sent in one write
-#define PD_BATCH_ROWS 32U
-
-static struct {
-  // The panel, the planner and the image buffers
-  struct pbl_mutex lock;
-  struct pbl_sem wake;
-  struct pbl_thread thread;
-  struct fi_pd tb;
-  struct fi_pd_panel seq;
-  struct fi_pd_port port;
-  bool ready;
-  bool enabled;
-  // The controller's two planes trade places when a refresh ends, until the next reset
-  bool swap;
-  bool traded;
-  // Frames shown since a stock waveform last drew the image
-  bool used;
-  uint32_t used_ms;
-  // Seconds of frames before a full stock refresh clears what the scans left, 0 for never
-  uint32_t clean_s;
-  uint32_t cleans;
-  uint32_t frames;
-  uint32_t scans;
-  uint32_t scan_ms;
-  uint32_t wait_ms;
-  uint32_t write_ms;
-  uint32_t failures;
-} s_pd;
-
-static uint8_t s_pd_flight[FI_PD_FLIGHT_BYTES(PD_PITCH, PD_HEIGHT, 1U)];
-static uint8_t s_pd_left[FI_PD_TILE_BYTES(PD_PITCH, PD_HEIGHT, 1U, 8U)];
-static uint8_t s_pd_dirty[FI_PD_DIRTY_BYTES(PD_PITCH, PD_HEIGHT, 1U, 8U)];
-static uint8_t s_pd_count[FI_PD_COUNT_BYTES(PD_PITCH, PD_HEIGHT)];
-static uint8_t s_pd_rows[PD_PITCH * PD_BATCH_ROWS];
-PBL_THREAD_STACK_DEFINE(s_pd_stack, 2048);
-
-static void prv_pd_lock(void) {
-  (void)pbl_mutex_lock(&s_pd.lock, PBL_FOREVER);
-}
-
-static void prv_pd_unlock(void) {
-  pbl_mutex_unlock(&s_pd.lock);
-}
-
-static int prv_pd_command(void *ctx, uint8_t cmd, const uint8_t *data, size_t len) {
-  return prv_send(ctx, cmd, data, len);
-}
-
-static int prv_pd_window(void *ctx, const struct fi_pd_window *w) {
-  const uint8_t bounds[] = {w->x0 * 8U, w->x1 * 8U + 7U, w->y0 >> 8, w->y0, w->y1 >> 8, w->y1, 1};
-  int ret = prv_send(ctx, PARTIAL_IN, nullptr, 0);
-  if (!ret)
-    ret = prv_send(ctx, PARTIAL_WINDOW, bounds, sizeof(bounds));
-  return ret;
-}
-
-// The rows of a planner window, after the command that takes them
-static int prv_pd_rows(const struct uc8253 *panel, enum fi_pd_plane plane,
-                       const struct fi_pd_window *w) {
-  // The register that holds the plane now
-  const bool old = (plane == FI_PD_PLANE_OLD) != s_pd.traded;
-  int ret = prv_send(panel, old ? OLD_IMAGE : NEW_IMAGE, nullptr, 0);
-  if (!ret)
-    ret = pbl_gpio_set(&panel->dc, true);
-  const unsigned bytes = w->x1 - w->x0 + 1U;
-  unsigned held = 0;
-  for (unsigned y = w->y0; !ret && y <= w->y1; ++y) {
-    const struct fi_pd_window line = {.x0 = w->x0, .x1 = w->x1, .y0 = y, .y1 = y};
-    fi_pd_read(&s_pd.tb, plane, nullptr, 0, &line, &s_pd_rows[held * bytes], bytes);
-    if (++held == PD_BATCH_ROWS || y == w->y1) {
-      ret = pbl_spi_write(&panel->spi, s_pd_rows, held * bytes);
-      held = 0;
+    if (!ret) {
+      ret = pbl_spi_write(&panel->spi, data, len);
     }
   }
   return ret;
 }
 
-static int prv_pd_write_plane(void *ctx, enum fi_pd_plane plane, const struct fi_pd_window *w) {
-  const uint32_t start = (uint32_t)pbl_uptime_ms();
-  int ret = prv_pd_window(ctx, w);
-  if (!ret)
-    ret = prv_pd_rows(ctx, plane, w);
-  if (!ret)
-    ret = prv_send(ctx, PARTIAL_OUT, nullptr, 0);
-  s_pd.write_ms += (uint32_t)pbl_uptime_ms() - start;
+static int prv_wait(const struct uc8253 *panel, unsigned poll_ms) {
+  return PBL_POLL_SLEEP_MS(pbl_gpio_get(&panel->busy) == 0, poll_ms, 5000U);
+}
+
+static int prv_window(const struct uc8253 *panel, uint16_t y0, uint16_t y1) {
+  const uint8_t bounds[] = {
+    0U, WIDTH - 1U, (uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1, 1U
+  };
+  int ret = prv_send(panel, PARTIAL_IN, nullptr, 0U);
+  if (!ret) {
+    ret = prv_send(panel, PARTIAL_WINDOW, bounds, sizeof(bounds));
+  }
   return ret;
 }
 
-static int prv_pd_wait(void *ctx, bool refresh) {
+static int prv_full_clean_start(void *ctx, const struct epd_fast_plan *plan) {
   const struct uc8253 *panel = ctx;
-  const uint32_t start = (uint32_t)pbl_uptime_ms();
-  if (refresh) {
-    // BUSY takes a moment to answer the refresh command
+  int ret = prv_wait(panel, 5U);
+  if (!ret) {
+    ret = prv_send(panel, PSR, (uint8_t[]){0x1EU, 0x0DU}, 2U);
+  }
+  if (!ret) {
+    panel->state->traded = false;
+    pbl_sleep_ms(10U);
+    ret = prv_wait(panel, 5U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, PSR, (uint8_t[]){0x1FU, 0x0DU}, 2U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, RESOLUTION, (uint8_t[]){WIDTH, HEIGHT >> 8, HEIGHT & 0xFFU}, 3U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, POWER_ON, nullptr, 0U);
+  }
+  if (!ret) {
+    ret = prv_wait(panel, 5U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, CCSET, (uint8_t[]){0x00U}, 1U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, CDI, (uint8_t[]){0x97U}, 1U);
+  }
+
+  uint8_t band[BAND_ROWS * PITCH];
+  for (unsigned pl = 0; pl < 2U && !ret; ++pl) {
+    ret = prv_send(panel, pl ? NEW_IMAGE : OLD_IMAGE, nullptr, 0U);
+    if (!ret) {
+      ret = pbl_gpio_set(&panel->dc, true);
+    }
+    for (uint16_t y = 0; y < HEIGHT && !ret; y = (uint16_t)(y + BAND_ROWS)) {
+      const uint16_t rows = (uint16_t)PBL_MIN((unsigned)BAND_ROWS, (unsigned)(HEIGHT - y));
+      epd_fast_plan_emit_binary_band(plan, y, rows, band);
+      ret = pbl_spi_write(&panel->spi, band, (size_t)rows * PITCH);
+    }
+  }
+  if (!ret) {
+    ret = prv_send(panel, REFRESH, nullptr, 0U);
+  }
+  return ret;
+}
+
+static int prv_full_clean_wait(void *ctx) {
+  const struct uc8253 *panel = ctx;
+  pbl_sleep_ms(10U);
+  int ret = prv_wait(panel, 10U);
+  if (!ret) {
+    ret = prv_send(panel, POWER_OFF, nullptr, 0U);
+  }
+  if (!ret) {
+    ret = prv_wait(panel, 5U);
+  }
+  panel->state->powered = false;
+  panel->state->traded = false;
+  return ret;
+}
+
+static int prv_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
+  const struct uc8253 *panel = ctx;
+  (void)strength;
+  static const uint8_t pwr[] = {0x03U, 0x10U, 0x3FU, 0x3FU, 0x00U};
+  static const uint8_t psr[] = {0x3FU, 0x0DU};
+
+  int ret = prv_wait(panel, 5U);
+  if (!ret) {
+    ret = prv_send(panel, PSR, (uint8_t[]){0x1EU, 0x0DU}, 2U);
+  }
+  if (!ret) {
+    panel->state->traded = false;
+    pbl_sleep_ms(10U);
+    ret = prv_wait(panel, 5U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, PSR, psr, sizeof(psr));
+  }
+  if (!ret) {
+    ret = prv_send(panel, RESOLUTION, (uint8_t[]){WIDTH, HEIGHT >> 8, HEIGHT & 0xFFU}, 3U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, CDI, (uint8_t[]){0xD7U}, 1U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, CCSET, (uint8_t[]){0x02U}, 1U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, TSSET, (uint8_t[]){0x79U}, 1U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, PWR, pwr, sizeof(pwr));
+  }
+  bool pon_ok = false;
+  if (!ret) {
+    ret = prv_send(panel, POWER_ON, nullptr, 0U);
+  }
+  if (!ret) {
+    ret = prv_wait(panel, 2U);
+    pon_ok = (ret == 0);
+  }
+  if (!ret) {
+    /* Reload PSR (REG=1), VCOM, PLL, and 2-frame LUTs once after POWER_ON. */
+    ret = prv_send(panel, PSR, psr, sizeof(psr));
+  }
+  if (!ret) {
+    ret = prv_send(panel, VDCS, (uint8_t[]){0x0BU}, 1U);
+  }
+  if (!ret) {
+    ret = prv_send(panel, PLL, &frame_rate, 1U);
+  }
+  for (unsigned i = 0; i < 5U && !ret; ++i) {
+    /* VCOM (0) and KW (2) are 56 B; WW (1), WK (3), KK (4) are 42 B on GDEQ031T10. */
+    uint8_t lut[56] = {0};
+    const uint8_t rail = (i == 2U) ? 2U : ((i == 3U) ? 1U : 0U);
+    const size_t len = (i == 0U || i == 2U) ? 56U : 42U;
+    lut[0] = 1U;
+    lut[1] = rail ? (uint8_t)((rail << 6) | 2U) : 2U;
+    lut[5] = 1U;
+    lut[6] = 1U;
+    ret = prv_send(panel, (uint8_t)(LUT + i), lut, len);
+  }
+  if (ret != 0 && pon_ok) {
+    if (prv_send(panel, POWER_OFF, nullptr, 0U) == 0) {
+      (void)prv_wait(panel, 2U);
+    }
+  }
+  panel->state->powered = (ret == 0);
+  return ret;
+}
+
+static int prv_upload_masks(void *ctx, const struct epd_fast_plan *plan, uint16_t y0, uint16_t y1,
+                            bool follow) {
+  const struct uc8253 *panel = ctx;
+  const bool traded = panel->state->traded;
+  /* UC8253 swaps internal OLD/NEW planes after every refresh until PSR 0x1E reset. */
+  const uint8_t cmds[2] = {traded ? NEW_IMAGE : OLD_IMAGE, traded ? OLD_IMAGE : NEW_IMAGE};
+  uint8_t band[BAND_ROWS * PITCH];
+  for (unsigned pl = 0; pl < 2U; ++pl) {
+    int ret = prv_window(panel, y0, y1);
+    if (!ret) {
+      ret = prv_send(panel, cmds[pl], nullptr, 0U);
+    }
+    if (!ret) {
+      ret = pbl_gpio_set(&panel->dc, true);
+    }
+    for (uint16_t y = y0; y <= y1 && !ret; y = (uint16_t)(y + BAND_ROWS)) {
+      const uint16_t rows = (uint16_t)PBL_MIN((unsigned)BAND_ROWS, (unsigned)(y1 - y + 1U));
+      epd_fast_plan_emit_band(plan, y, rows, follow, pl ? nullptr : band, pl ? band : nullptr);
+      ret = pbl_spi_write(&panel->spi, band, (size_t)rows * PITCH);
+    }
+    const int out = prv_send(panel, PARTIAL_OUT, nullptr, 0U);
+    if (ret) {
+      return ret;
+    }
+    if (out) {
+      return out;
+    }
+  }
+  return 0;
+}
+
+static int prv_scan_once(void *ctx, uint16_t y0, uint16_t y1) {
+  const struct uc8253 *panel = ctx;
+  int ret = prv_window(panel, y0, y1);
+  if (!ret) {
+    ret = prv_send(panel, REFRESH, nullptr, 0U);
+  }
+  if (!ret) {
     (void)PBL_POLL_SLEEP_MS(pbl_gpio_get(&panel->busy) > 0, 1U, 20U);
+    ret = prv_wait(panel, 1U);
   }
-  int ret = PBL_POLL_SLEEP_MS(pbl_gpio_get(&panel->busy) == 0, 1U, 2000U);
-  if (refresh) {
-    s_pd.wait_ms += (uint32_t)pbl_uptime_ms() - start;
-    if (!ret && s_pd.swap) {
-      s_pd.traded = !s_pd.traded;
-    }
-  }
-  return ret;
-}
-
-// Reset the controller as the stock path does before a refresh, power it for scans and give it
-// both planes whole: nothing says what its RAM holds after the reset
-static int prv_pd_enter(const struct uc8253 *panel) {
-  unsigned width = panel->disp.props.width;
-  unsigned height = panel->disp.props.height;
-  const struct fi_pd_window all = {.x0 = 0, .x1 = PD_PITCH - 1U, .y0 = 0, .y1 = PD_HEIGHT - 1U};
-  int ret = prv_wait(panel);
-  if (!ret)
-    ret = prv_send(panel, PSR, (uint8_t[]){0x1e, 0x0d}, 2);
+  const int out = prv_send(panel, PARTIAL_OUT, nullptr, 0U);
   if (!ret) {
-    pbl_sleep_ms(10);
-    ret = prv_wait(panel);
+    ret = out;
   }
-  if (!ret)
-    ret = prv_send(panel, PSR, s_pd.seq.cfg.u.uc.psr, 2);
-  if (!ret)
-    ret = prv_send(panel, RESOLUTION, (uint8_t[]){width, height >> 8, height}, 3);
-  s_pd.traded = false;
-  s_pd.seq.powered = false;
-  if (!ret)
-    ret = fi_pd_panel_enter(&s_pd.seq, &s_pd.port);
-  if (!ret)
-    ret = prv_pd_rows(panel, FI_PD_PLANE_OLD, &all);
-  if (!ret)
-    ret = prv_pd_rows(panel, FI_PD_PLANE_NEW, &all);
-  if (ret != 0) {
-    s_pd.seq.entered = false;
-  }
-  return ret;
-}
-
-// The controller and the planner no longer agree: the next stock refresh is a full one
-static void prv_pd_fail(const struct uc8253 *panel) {
-  s_pd.failures++;
-  fi_pd_invalidate(&s_pd.tb);
-  s_pd.seq.entered = false;
-  panel->state->valid = false;
-  (void)prv_send(panel, POWER_OFF, nullptr, 0);
-}
-
-// Upload what changed and scan once. Holding the lock.
-static int prv_pd_step(const struct uc8253 *panel) {
-  const uint32_t start = (uint32_t)pbl_uptime_ms();
-  bool scanned = false;
-  int ret = s_pd.seq.entered ? 0 : prv_pd_enter(panel);
-  if (!ret)
-    ret = fi_pd_panel_step(&s_pd.seq, &s_pd.tb, &s_pd.port, &scanned);
-  if (ret != 0) {
-    PBL_LOG_ERR("PixelDrive scan failed (%d)", ret);
-    prv_pd_fail(panel);
-  } else if (scanned) {
-    s_pd.scans++;
-    s_pd.scan_ms += (uint32_t)pbl_uptime_ms() - start;
-  }
-  return ret;
-}
-
-// Bring both planes to the image and stop scanning. Holding the lock.
-static void prv_pd_leave(const struct uc8253 *panel, bool power_off) {
-  if (!s_pd.seq.entered) {
-    return;
-  }
-  int ret = fi_pd_panel_leave(&s_pd.seq, &s_pd.tb, &s_pd.port);
-  if (!ret && power_off) {
-    ret = prv_send(panel, POWER_OFF, nullptr, 0);
-    if (!ret)
-      ret = prv_wait(panel);
-  }
-  if (ret != 0) {
-    prv_pd_fail(panel);
-  }
-}
-
-// Let the pixels in flight land and hand the panel to the stock path. Holding the lock.
-static void prv_pd_finish(const struct uc8253 *panel) {
-  if (!s_pd.ready) {
-    return;
-  }
-  for (unsigned i = 0; i < 1000U && fi_pd_valid(&s_pd.tb) && !fi_pd_idle(&s_pd.tb); i++) {
-    if (prv_pd_step(panel) != 0) {
-      break;
-    }
-  }
-  prv_pd_leave(panel, false);
-  fi_pd_invalidate(&s_pd.tb);
-  if (s_pd.used) {
-    // A full stock refresh clears what the short scans left
-    s_pd.used = false;
-    panel->state->valid = false;
-  }
-}
-
-// Take a watchface frame, already in `next`. Holding the lock.
-static bool prv_pd_take(const struct uc8253 *panel, const struct pbl_display_buffer *buf) {
-  if (!s_pd.ready || !s_pd.enabled || !buf->continuous || !panel->state->valid ||
-      !fi_pd_valid(&s_pd.tb)) {
-    return false;
-  }
-  const uint32_t now = (uint32_t)pbl_uptime_ms();
-  if (!s_pd.used) {
-    s_pd.used_ms = now;
-  } else if (s_pd.clean_s != 0 && now - s_pd.used_ms >= s_pd.clean_s * 1000U) {
-    // The stock path draws this frame with a full refresh
-    s_pd.cleans++;
-    return false;
-  }
-  (void)fi_pd_submit(&s_pd.tb, panel->next, PD_PITCH, 0, PD_HEIGHT - 1U);
-  s_pd.frames++;
-  s_pd.used = true;
-  pbl_sem_give(&s_pd.wake);
-  return true;
-}
-
-static void prv_pd_thread(void *arg) {
-  const struct uc8253 *panel = arg;
-  for (;;) {
-    prv_pd_lock();
-    bool busy = fi_pd_valid(&s_pd.tb) && !fi_pd_idle(&s_pd.tb);
-    bool entered = s_pd.seq.entered;
-    prv_pd_unlock();
-    int woken = pbl_sem_take(&s_pd.wake,
-                             busy ? PBL_NO_WAIT : (entered ? PBL_MSEC(PD_IDLE_MS) : PBL_FOREVER));
-    prv_pd_lock();
-    if (fi_pd_valid(&s_pd.tb) && !fi_pd_idle(&s_pd.tb)) {
-      (void)prv_pd_step(panel);
-    } else if (woken != 0 && s_pd.seq.entered) {
-      prv_pd_leave(panel, true);
-    }
-    prv_pd_unlock();
-    // Whatever waits for the lock gets it between scans
-    pbl_sleep_ms(1);
-  }
-}
-
-static void prv_pd_init(const struct uc8253 *panel) {
-  static const struct fi_pd_config config = {
-    .width_bytes = PD_PITCH,
-    .height = PD_HEIGHT,
-    .flight_scale = 1U,
-    .tile_bytes = 1U,
-    .tile_rows = 8U,
-    .budget = PD_BUDGET,
-    .turn_extra = PD_TURN_EXTRA,
-  };
-  const struct fi_pd_buffers buffers = {
-    .flight = s_pd_flight,
-    .left = s_pd_left,
-    .dirty = s_pd_dirty,
-    .shown = panel->shown,
-    .count = s_pd_count,
-  };
-  pbl_mutex_init(&s_pd.lock);
-  pbl_sem_init(&s_pd.wake, 0, 1);
-  s_pd.port = (struct fi_pd_port){
-    .ctx = (void *)panel,
-    .command = prv_pd_command,
-    .write_plane = prv_pd_write_plane,
-    .scan_window = prv_pd_window,
-    .wait = prv_pd_wait,
-  };
-  fi_pd_panel_uc8253_gdeq031t10(&s_pd.seq.cfg);
-  // As measured on another UC8253 panel; "epd pixeldrive planes fixed" if this one keeps them
-  s_pd.swap = true;
-  if (!fi_pd_init(&s_pd.tb, &config, &buffers)) {
-    return;
-  }
-  const struct pbl_thread_attr attr = {
-    .name = "PixelDrive",
-    .entry = prv_pd_thread,
-    .arg = (void *)panel,
-    .prio = CONFIG_KERNEL_MAIN_THREAD_PRIO,
-    .privileged = true,
-    .stack = s_pd_stack,
-    .stack_size = sizeof(s_pd_stack),
-  };
-  s_pd.ready = pbl_thread_create(&s_pd.thread, &attr) == 0;
-  s_pd.enabled = s_pd.ready;
-}
-
-static bool prv_animates(const struct pbl_display *disp) {
-  return s_pd.ready && s_pd.enabled;
-}
-#else
-static void prv_pd_lock(void) {
-}
-static void prv_pd_unlock(void) {
-}
-#endif
-
-static void prv_poll(struct pbl_work *work) {
-  struct uc8253_state *state = PBL_CONTAINER_OF(work, struct uc8253_state, poll.work);
-  const struct uc8253 *panel = prv_panel(state->disp);
-  int ret = pbl_gpio_get(&panel->busy);
-  if (ret > 0 && state->elapsed_ms < TIMEOUT_MS) {
-    state->elapsed_ms += POLL_MS;
-    (void)pbl_delayed_work_schedule(&pbl_sys_workq, &state->poll, PBL_MSEC(POLL_MS));
-    return;
-  }
-  if (ret > 0)
-    ret = -ETIMEDOUT;
-  if (!ret && state->partial)
-    ret = prv_send(panel, PARTIAL_OUT, nullptr, 0);
-  if (!ret)
-    ret = prv_send(panel, POWER_OFF, nullptr, 0);
-  PBL_LOG_DBG("Refresh completed in %u ms (%d)", state->elapsed_ms, ret);
-  prv_pd_lock();
-  state->valid = ret == 0;
   if (!ret) {
-    memcpy(panel->shown, panel->next, state->disp->props.height * (state->disp->props.width / 8U));
-#ifdef CONFIG_DISPLAY_UC8253_PIXELDRIVE
-    // Both planes hold the image shown
-    if (s_pd.ready) {
-      fi_pd_reset(&s_pd.tb, panel->next, PD_PITCH);
-    }
-#endif
+    panel->state->traded = !panel->state->traded;
   }
-  prv_pd_unlock();
-  pbl_display_complete(state->disp, ret);
+  return ret;
 }
+
+static int prv_leave_fast(void *ctx) {
+  const struct uc8253 *panel = ctx;
+  int ret = 0;
+  if (panel->state->powered) {
+    ret = prv_send(panel, POWER_OFF, nullptr, 0U);
+    if (!ret) {
+      ret = prv_wait(panel, 5U);
+    }
+    panel->state->powered = false;
+  }
+  panel->state->traded = false;
+  return ret;
+}
+
+static const struct epd_fast_ops s_fast_ops = {
+  .full_clean_start = prv_full_clean_start,
+  .full_clean_wait = prv_full_clean_wait,
+  .enter_fast = prv_enter_fast,
+  .upload_masks = prv_upload_masks,
+  .scan_once = prv_scan_once,
+  .analog_power = nullptr,
+  .leave_fast = prv_leave_fast,
+};
 
 static int prv_init(const struct pbl_display *disp) {
   const struct uc8253 *panel = prv_panel(disp);
   panel->state->disp = disp;
-  pbl_delayed_work_init(&panel->state->poll, prv_poll);
+
   int ret = pbl_gpio_configure(&panel->sd_select, PBL_GPIO_OUTPUT_INACTIVE);
-  if (!ret)
+  if (!ret) {
     ret = pbl_gpio_configure(&panel->radio_select, PBL_GPIO_OUTPUT_INACTIVE);
-  if (!ret)
+  }
+  if (!ret) {
     ret = pbl_gpio_configure(&panel->dc, PBL_GPIO_OUTPUT_INACTIVE);
-  if (!ret)
+  }
+  if (!ret) {
     ret = pbl_gpio_configure(&panel->busy, PBL_GPIO_INPUT);
-  if (!ret)
+  }
+  if (!ret) {
     ret = pbl_spi_setup(&panel->spi);
+  }
   if (ret != 0) {
     PBL_LOG_ERR("Display setup failed (%d)", ret);
+    return ret;
   }
-#ifdef CONFIG_DISPLAY_UC8253_PIXELDRIVE
-  if (!ret) {
-    prv_pd_init(panel);
-  }
-#endif
-  return ret;
-}
 
-// Stop any scans; the next update is a full refresh
-static void prv_forget(const struct pbl_display *disp) {
-  prv_pd_lock();
-#ifdef CONFIG_DISPLAY_UC8253_PIXELDRIVE
-  if (s_pd.ready) {
-    prv_pd_leave(prv_panel(disp), true);
-    fi_pd_invalidate(&s_pd.tb);
-    s_pd.used = false;
-  }
-#endif
-  prv_panel(disp)->state->valid = false;
-  prv_pd_unlock();
+  static const struct epd_fast_gray_config mono_cfg = {
+    .dose = {{0, 2, 4, 7}, {4, 0, 1, 6}, {4, 1, 0, 5}, {7, 3, 2, 0}},
+    .hold_mask = EPD_FAST_HOLD_DEFAULT,
+    .retarget_percent = 100U,
+    .history_mode = 0U,
+    .pair_hold = false,
+    .mono_black_pulses = 8U,
+    .mono_white_pulses = 8U,
+    .mono_turn_extra = 2U,
+  };
+  const struct epd_fast_config cfg = {
+    .name = "uc8253",
+    .mode = EPD_FAST_PLAN_MONO_FULL,
+    .format = PBL_DISPLAY_FORMAT_MONO,
+    .width = WIDTH,
+    .height = HEIGHT,
+    .align_rows = 1U,
+    .frame_rate = 0x09U,
+    .strength = 0U,
+    .min_pair_period_ms = 30U,
+    .idle_off_ms = 750U,
+    .full_hold_upload = false,
+    .ram_volatile = true,
+    .clean_after_scans = 0U,
+    .idle_clean_scans = 36U,
+    .idle_clean_ms = 2500U,
+    .clean_interval_s = 0U,
+    .gray_cfg = &mono_cfg,
+    .buffers =
+        {
+          .target = panel->target,
+          .mono_counts = s_mono_counts,
+        },
+    .ops = &s_fast_ops,
+    .ops_ctx = (void *)panel,
+    .thread_stack = s_fast_stack,
+    .thread_stack_size = sizeof(s_fast_stack),
+  };
+  return epd_fast_init(&s_fast, &cfg);
 }
 
 static int prv_enable(const struct pbl_display *disp) {
-  prv_forget(disp);
+  (void)disp;
+  epd_fast_invalidate(&s_fast);
   return 0;
 }
 
 static int prv_disable(const struct pbl_display *disp) {
-  prv_forget(disp);
+  (void)disp;
+  epd_fast_drain(&s_fast, 3000U);
+  epd_fast_invalidate(&s_fast);
   return 0;
 }
 
 static int prv_rotate(const struct pbl_display *disp, bool rotated) {
-  prv_panel(disp)->state->rotated = rotated;
+  struct uc8253_state *state = prv_panel(disp)->state;
+  if (state->rotated != rotated) {
+    state->rotated = rotated;
+    epd_fast_invalidate(&s_fast);
+  }
   return 0;
 }
 
@@ -474,102 +394,44 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
                       uint16_t y0, uint16_t y1) {
   const struct uc8253 *panel = prv_panel(disp);
   struct uc8253_state *state = panel->state;
-  unsigned width = disp->props.width;
-  unsigned height = disp->props.height;
-  unsigned pitch = width / 8U;
-  unsigned left = pitch, right = 0, top = height, bottom = 0;
-  prv_pd_lock();
-  for (unsigned y = 0; y < height; ++y) {
-    unsigned sy = state->rotated ? height - 1U - y : y;
-    for (unsigned col = 0; col < pitch; ++col) {
-      uint8_t value = 0;
-      for (unsigned bit = 0; bit < 8; ++bit) {
-        unsigned x = col * 8U + bit;
-        unsigned sx = state->rotated ? width - 1U - x : x;
-        value |= ((buf->data[sy * buf->pitch + sx / 8U] >> (sx % 8U)) & 1U) << (7U - bit);
-      }
-      unsigned pos = y * pitch + col;
-      panel->next[pos] = value;
-      if (value != panel->shown[pos]) {
-        if (col < left)
-          left = col;
-        if (col > right)
-          right = col;
-        if (y < top)
-          top = y;
-        bottom = y;
-      }
-    }
-  }
-  if (state->valid && top == height) {
-    prv_pd_unlock();
+  if (epd_fast_submit(&s_fast, buf, y0, y1, state->rotated)) {
     pbl_display_complete(disp, 0);
     return 0;
   }
-#ifdef CONFIG_DISPLAY_UC8253_PIXELDRIVE
-  if (prv_pd_take(panel, buf)) {
-    prv_pd_unlock();
-    pbl_display_complete(disp, 0);
-    return 0;
-  }
-  prv_pd_finish(panel);
-#endif
 
-  // Newton-re verified software reset on each update and OTP differential mode.
-  state->partial = state->valid;
-  state->valid = false;
-  int ret = prv_wait(panel);
-  if (!ret)
-    ret = prv_send(panel, PSR, (uint8_t[]){0x1e, 0x0d}, 2);
-  if (!ret) {
-    pbl_sleep_ms(10);
-    ret = prv_wait(panel);
-  }
-  if (!ret)
-    ret = prv_send(panel, PSR, (uint8_t[]){0x1f, 0x0d}, 2);
-  if (!ret)
-    ret = prv_send(panel, RESOLUTION, (uint8_t[]){width, height >> 8, height}, 3);
-  if (!ret)
-    ret = prv_send(panel, POWER_ON, nullptr, 0);
-  if (!ret)
-    ret = prv_wait(panel);
-  if (!ret)
-    ret = prv_send(panel, CCSET, (uint8_t[]){state->partial ? 2 : 0}, 1);
-  if (!ret && state->partial)
-    ret = prv_send(panel, TSSET, (uint8_t[]){0x79}, 1);
-  if (!ret)
-    ret = prv_send(panel, CDI, (uint8_t[]){state->partial ? 0xd7 : 0x97}, 1);
-  if (!ret && state->partial) {
-    ret = prv_send(panel, PARTIAL_IN, nullptr, 0);
-    if (!ret) {
-      uint8_t bounds[] = {left * 8U, right * 8U + 7U, top >> 8, top, bottom >> 8, bottom, 1};
-      ret = prv_send(panel, PARTIAL_WINDOW, bounds, sizeof(bounds));
+  /* Fallback when fast mode is disabled via `epdfast off`. */
+  epd_fast_hw_lock(&s_fast);
+  uint8_t row_msb[PITCH];
+  for (uint16_t y = 0; y < HEIGHT; ++y) {
+    const uint16_t sy = state->rotated ? (uint16_t)(HEIGHT - 1U - y) : y;
+    const uint8_t *src = buf->data + (uint32_t)sy * buf->pitch;
+    for (uint16_t bx = 0; bx < PITCH; ++bx) {
+      if (!state->rotated) {
+        uint8_t v = src[bx];
+        v = (uint8_t)(((v & 0xF0U) >> 4) | ((v & 0x0FU) << 4));
+        v = (uint8_t)(((v & 0xCCU) >> 2) | ((v & 0x33U) << 2));
+        v = (uint8_t)(((v & 0xAAU) >> 1) | ((v & 0x55U) << 1));
+        row_msb[bx] = v;
+      } else {
+        row_msb[bx] = src[PITCH - 1U - bx];
+      }
     }
-  } else {
-    left = top = 0;
-    right = pitch - 1U;
-    bottom = height - 1U;
+    epd_fast_plan_store_row_1bpp(&s_fast.plan, y, row_msb);
   }
-  for (unsigned plane = 0; !ret && plane < 2; ++plane) {
-    const uint8_t *image = plane == 0 && state->partial ? panel->shown : panel->next;
-    ret = prv_send(panel, plane == 0 ? OLD_IMAGE : NEW_IMAGE, nullptr, 0);
-    if (!ret)
-      ret = pbl_gpio_set(&panel->dc, true);
-    for (unsigned y = top; !ret && y <= bottom; ++y) {
-      ret = pbl_spi_write(&panel->spi, image + y * pitch + left, right - left + 1U);
-    }
-  }
-  if (!ret)
-    ret = prv_send(panel, REFRESH, nullptr, 0);
+  int ret = prv_full_clean_start((void *)panel, &s_fast.plan);
   if (!ret) {
-    state->elapsed_ms = POLL_MS;
-    (void)pbl_delayed_work_schedule(&pbl_sys_workq, &state->poll, PBL_MSEC(POLL_MS));
+    ret = prv_full_clean_wait((void *)panel);
   }
-  prv_pd_unlock();
-  if (ret != 0) {
-    PBL_LOG_ERR("Display update failed (%d)", ret);
+  epd_fast_hw_unlock(&s_fast);
+  if (ret == 0) {
+    pbl_display_complete(disp, 0);
   }
   return ret;
+}
+
+static bool prv_animates(const struct pbl_display *disp) {
+  (void)disp;
+  return epd_fast_enabled(&s_fast);
 }
 
 static const struct pbl_display_ops s_ops = {
@@ -578,111 +440,19 @@ static const struct pbl_display_ops s_ops = {
   .disable = prv_disable,
   .set_rotated = prv_rotate,
   .update = prv_update,
-#ifdef CONFIG_DISPLAY_UC8253_PIXELDRIVE
   .animates = prv_animates,
-#endif
 };
-
-#if defined(CONFIG_DISPLAY_UC8253_PIXELDRIVE) && defined(CONFIG_SHELL)
-#include <pbl/shell/shell.h>
-
-static int prv_cmd_pixeldrive(const struct pbl_shell *sh, size_t argc, char **argv) {
-  if (!s_pd.ready) {
-    return -ENOTSUP;
-  }
-  unsigned long v[2] = {0, 0};
-  bool planes = argc == 3 && strcmp(argv[1], "planes") == 0;
-  for (size_t i = 2; !planes && i < argc && i < 4; i++) {
-    if (pbl_shell_strtoul(argv[i], &v[i - 2]) != 0) {
-      return -EINVAL;
-    }
-  }
-
-  // Settings change between scans
-  prv_pd_lock();
-  int ret = 0;
-  if (argc == 2 && strcmp(argv[1], "on") == 0) {
-    s_pd.enabled = true;
-  } else if (argc == 2 && strcmp(argv[1], "off") == 0) {
-    s_pd.enabled = false;
-  } else if (argc == 2 && strcmp(argv[1], "reset") == 0) {
-    s_pd.frames = s_pd.scans = s_pd.scan_ms = s_pd.wait_ms = s_pd.write_ms = s_pd.failures = 0;
-    s_pd.tb.stats = (struct fi_pd_stats){0};
-  } else if (argc == 3 && strcmp(argv[1], "budget") == 0 && v[0] >= 1 && v[0] <= 15) {
-    fi_pd_set_budget(&s_pd.tb, (uint8_t)v[0]);
-  } else if (argc == 4 && strcmp(argv[1], "frames") == 0 && v[0] >= 1 && v[0] <= 63 && v[1] >= 1 &&
-             v[1] <= 63) {
-    s_pd.seq.cfg.frames_black = (uint8_t)v[0];
-    s_pd.seq.cfg.frames_white = (uint8_t)v[1];
-  } else if (argc == 3 && strcmp(argv[1], "extra") == 0 && v[0] <= 15) {
-    s_pd.tb.cfg.turn_extra = (uint8_t)v[0];
-  } else if (argc == 3 && strcmp(argv[1], "clock") == 0 && v[0] <= 0x1f) {
-    s_pd.seq.cfg.u.uc.pll_scan = (uint8_t)v[0];
-  } else if (argc == 3 && strcmp(argv[1], "vcom") == 0 && v[0] <= 0x7f) {
-    s_pd.seq.cfg.u.uc.vdcs = (uint8_t)v[0];
-  } else if (argc == 3 && strcmp(argv[1], "clean") == 0 && v[0] <= 86400) {
-    s_pd.clean_s = v[0];
-  } else if (planes && strcmp(argv[2], "swap") == 0) {
-    s_pd.swap = true;
-  } else if (planes && strcmp(argv[2], "fixed") == 0) {
-    s_pd.swap = false;
-  } else if (argc != 1) {
-    ret = -EINVAL;
-  }
-  const struct fi_pd_stats stats = s_pd.tb.stats;
-  const struct fi_pd_panel_config cfg = s_pd.seq.cfg;
-  unsigned budget = s_pd.tb.cfg.budget;
-  unsigned extra = s_pd.tb.cfg.turn_extra;
-  bool valid = fi_pd_valid(&s_pd.tb);
-  prv_pd_unlock();
-  if (ret != 0) {
-    pbl_shell_error(sh,
-                    "pixeldrive [on|off|reset|budget <scans>|frames <black> <white>|"
-                    "extra <scans>|clock <pll>|vcom <code>|clean <seconds>|planes fixed|swap]");
-    return ret;
-  }
-
-  pbl_shell_print(sh, "PixelDrive %s%s: %u scans a pixel, %u more for one that turns back",
-                  s_pd.enabled ? "on" : "off", valid ? "" : " (waiting for a stock refresh)",
-                  budget, extra);
-  pbl_shell_print(sh,
-                  "%u black and %u white frames a scan, clock 0x%02x, VCOM code 0x%02x, planes %s",
-                  cfg.frames_black, cfg.frames_white, cfg.u.uc.pll_scan, cfg.u.uc.vdcs,
-                  s_pd.swap ? "trade places after a scan" : "fixed");
-  pbl_shell_print(sh, "%u frames, %u scans, %u ms each with their uploads, %u failures",
-                  (unsigned)s_pd.frames, (unsigned)s_pd.scans,
-                  s_pd.scans ? (unsigned)(s_pd.scan_ms / s_pd.scans) : 0U, (unsigned)s_pd.failures);
-  pbl_shell_print(sh, "of that %u ms the waveform and %u ms sending planes",
-                  s_pd.scans ? (unsigned)(s_pd.wait_ms / s_pd.scans) : 0U,
-                  s_pd.scans ? (unsigned)(s_pd.write_ms / s_pd.scans) : 0U);
-  pbl_shell_print(sh, "%u plane bytes in %u windows, %u old plane rewrites",
-                  (unsigned)stats.upload_bytes, (unsigned)stats.uploads, (unsigned)stats.restarts);
-  pbl_shell_print(sh, "cleaning refresh every %u s (0 is never), %u so far", (unsigned)s_pd.clean_s,
-                  (unsigned)s_pd.cleans);
-  return 0;
-}
-
-static const struct pbl_shell_cmd sub_epd[] = {
-  PBL_SHELL_CMD_ARG(
-      pixeldrive, nullptr,
-      "PixelDrive [on|off|reset|budget N|frames B W|extra N|clock N|vcom N|clean S|planes MODE]",
-      prv_cmd_pixeldrive, 1, 3),
-  PBL_SHELL_SUBCMD_SET_END,
-};
-
-PBL_SHELL_CMD_REGISTER(epd, sub_epd, "E-paper controller", nullptr);
-#endif
 
 #define PBL_DISPLAY_UC8253_DEFINE(sym, name, bus, cs, hz, dc_pin, busy_pin, sd, radio, w, h)    \
-  static_assert((w) == 240 && (h) == 320, "GDEQ031T10 geometry");                               \
+  static_assert((w) == WIDTH && (h) == HEIGHT, "GDEQ031T10 geometry");                          \
   static struct uc8253_state sym##_state;                                                       \
-  static uint8_t sym##_shown[(w) / 8 * (h)], sym##_next[(w) / 8 * (h)];                         \
+  static uint8_t sym##_target[(w) / 8 * (h)];                                                   \
   PBL_DISPLAY_STATE_DEFINE(sym);                                                                \
   PBL_DEVICE_INSTANCE(sym, struct uc8253, struct pbl_display, disp) {                           \
     .disp =                                                                                     \
         PBL_DISPLAY_INIT(sym, name, &(bus)->dev, &s_ops, w, h, PBL_DISPLAY_FORMAT_MONO, false), \
     .spi = PBL_SPI_DEV(bus, cs, hz, 0), .dc = dc_pin, .busy = busy_pin, .sd_select = sd,        \
-    .radio_select = radio, .state = &sym##_state, .shown = sym##_shown, .next = sym##_next,     \
+    .radio_select = radio, .state = &sym##_state, .target = sym##_target,                       \
   }
 
 #include PBL_DT_INSTANCES(ultrachip_uc8253)

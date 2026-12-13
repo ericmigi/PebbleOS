@@ -5,7 +5,6 @@
 
 #include "geometry.h"
 #include "uc8279_x4_cursor.h"
-#include "uc8279_x4_pixeldrive.h"
 
 #include <errno.h>
 #include <string.h>
@@ -146,10 +145,9 @@ static int prv_idle_interval(const struct pbl_display_ssd1677 *epd) {
 static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
                          const struct pbl_display_buffer *buf, uint16_t y0, uint16_t y1);
 
-// A frame for the stock waveforms, once the pixels still in flight have landed
+// A frame for the stock waveforms (fallback when epdfast is off or unavailable)
 static void prv_panel_update(const struct pbl_display_ssd1677 *epd) {
   struct pbl_display_ssd1677_state *state = epd->state;
-  (void)uc8279_pixeldrive_finish(epd, state->next_frame.diffed);
   int ret = state->next_grey
                 ? uc8279_x4_finish_grey(epd, &state->next_frame)
                 : prv_update_bw(epd, &state->next_frame, state->next_y0, state->next_y1);
@@ -160,7 +158,6 @@ static void prv_panel_update(const struct pbl_display_ssd1677 *epd) {
     state->cursor_pending = false;
   }
 #endif
-  uc8279_pixeldrive_synced(epd, &state->next_frame, ret == 0);
   pbl_mutex_unlock(&state->lock);
   pbl_display_complete(&epd->disp, ret);
 }
@@ -169,24 +166,12 @@ static void prv_panel_thread(void *arg) {
   const struct pbl_display_ssd1677 *epd = arg;
   struct pbl_display_ssd1677_state *state = epd->state;
   for (;;) {
-    // Pixels in flight are scanned whether or not a frame comes
-    (void)pbl_sem_take(&state->frame_ready,
-                       uc8279_pixeldrive_busy(epd) ? PBL_NO_WAIT : PBL_FOREVER);
+    (void)pbl_sem_take(&state->frame_ready, PBL_FOREVER);
     (void)pbl_mutex_lock(&state->lock, PBL_FOREVER);
     if (state->next_pending) {
       state->next_pending = false;
       prv_panel_update(epd);
       continue;
-    }
-    if (uc8279_pixeldrive_busy(epd) && uc8279_pixeldrive_step(epd) != 0) {
-      // The planes are unknown: show the framebuffer with a clean refresh
-      struct pbl_display_buffer buf = {
-        .data = (uint8_t *)uc8279_pixeldrive_frame(),
-        .pitch = (epd->disp.props.width + 7U) / 8U,
-        .continuous = true,
-      };
-      int ret = buf.data ? prv_update_bw(epd, &buf, 0, epd->disp.props.height - 1U) : -EIO;
-      uc8279_pixeldrive_synced(epd, &buf, ret == 0);
     }
     pbl_mutex_unlock(&state->lock);
   }
@@ -217,7 +202,6 @@ int uc8279_x4_init(const struct pbl_display_ssd1677 *epd) {
   }
   struct pbl_display_ssd1677_state *state = epd->state;
   pbl_sem_init(&state->frame_ready, 0, 1);
-  uc8279_pixeldrive_init(epd);
   const struct pbl_thread_attr attr = {
     .name = "UC8279",
     .entry = prv_panel_thread,
@@ -744,13 +728,6 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
   if (!menu) {
     state->menu_clean_pending = false;
   }
-  // A settle can still reference the outgoing face, even after the launcher has focus.
-  // Scrub the first stock destination, including a new face's first undiffed frame.
-  const bool scrub =
-      state->pixeldrive_scrub_pending && !buf->settle && (!buf->continuous || !buf->diffed);
-  if (scrub) {
-    state->need_half = true;
-  }
   if (!prv_dirty_window(epd, buf, y0, y1, &w, &regions)) {
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
     if (state->cursor_pending && !state->need_half && !buf->menu_navigation) {
@@ -1004,9 +981,6 @@ static int prv_update_bw(const struct pbl_display_ssd1677 *epd,
     state->unsettled_pulses = 1;
   }
   if (!ret) {
-    if (scrub) {
-      state->pixeldrive_scrub_pending = false;
-    }
     state->updates = partial ? state->updates + 1U : 0U;
     if (!partial) {
       state->menu_clean_pending = false;

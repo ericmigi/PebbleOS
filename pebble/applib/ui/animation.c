@@ -176,7 +176,7 @@ static bool prv_is_instant(const AnimationPrivate *animation) {
   if (animation->duration_ms == ANIMATION_DURATION_INFINITE) {
     return false;
   }
-#ifdef CONFIG_DISPLAY_DIFF
+#ifdef CONFIG_DISPLAY_EPD_FAST
   // A watchface whose frames the display animates keeps its animations
   if (pebble_task_get_current() == PebbleTask_App && sys_app_frames_animate()) {
     return false;

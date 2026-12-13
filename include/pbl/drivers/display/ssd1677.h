@@ -83,12 +83,7 @@ enum uc8279_drive {
 };
 #endif
 
-// The PixelDrive sequencer stages a waveform table on the panel thread's stack
-#ifdef CONFIG_DISPLAY_UC8279_PIXELDRIVE
-#define UC8279_PANEL_STACK 3584
-#else
 #define UC8279_PANEL_STACK 3072
-#endif
 
 struct pbl_display_ssd1677_state {
   const struct pbl_display *disp;
@@ -99,8 +94,6 @@ struct pbl_display_ssd1677_state {
   bool uc8179;
   // Whether the last frame refreshed with a stock waveform was one of the system's screens
   bool last_system_ui;
-  // PixelDrive has driven the glass since the last destination scrub.
-  bool pixeldrive_scrub_pending;
   bool power_off_pending;
   bool last_was_grey;
   bool grey_hash_valid;
@@ -118,7 +111,7 @@ struct pbl_display_ssd1677_state {
   bool motion_override;
   uint32_t motion_drives;
   uint16_t repair_tiles[25]; // One bit per changed 32x32 tile on the 480x800 framebuffer.
-  uint16_t grey_tiles[25]; // Tiles containing visible intermediate grey on the last pass.
+  uint16_t grey_tiles[25];   // Tiles containing visible intermediate grey on the last pass.
   uint8_t repair_pulses;
   bool repair_armed;
   bool repair_disabled;

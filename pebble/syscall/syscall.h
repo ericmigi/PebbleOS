@@ -116,7 +116,7 @@ bool sys_mic_banner_get_accessory_area(GRect *area_out);
 
 void sys_get_app_uuid(Uuid *uuid);
 bool sys_app_is_watchface(void);
-#ifdef CONFIG_DISPLAY_DIFF
+#ifdef CONFIG_DISPLAY_EPD_FAST
 //! Whether the display shows the running app's frames as animation, at the rate it draws them.
 bool sys_app_frames_animate(void);
 #endif

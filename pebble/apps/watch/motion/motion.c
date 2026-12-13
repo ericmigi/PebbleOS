@@ -23,8 +23,8 @@
 // travels: no pixel is turned back and forth where it stands. No text, so no grey pass holds
 // the frames back.
 
-// Twenty frames a second: more than either panel shows, and room for the rest of the system
-#define FRAME_MS     50
+// Thirty frames a second: matches fast e-paper scan cadence with room for the system
+#define FRAME_MS     33
 #define MOON_MS      12000
 #define SATELLITE_MS 2000
 
@@ -143,7 +143,7 @@ static void prv_frame(void *unused) {
   const int64_t now = (int64_t)pbl_realtime_ms();
   data->next_ms += FRAME_MS;
   if (data->next_ms <= now) {
-    data->next_ms = now + 1;
+    data->next_ms = now + FRAME_MS / 2;
   }
   app_timer_register((uint32_t)(data->next_ms - now), prv_frame, nullptr);
 }

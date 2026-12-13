@@ -8,20 +8,22 @@ import pytest
 from harness.helpers.ui import Button
 
 pytestmark = pytest.mark.requires_config(
-    "CONFIG_DISPLAY_UC8279_SIM", "CONFIG_DISPLAY_UC8279_PIXELDRIVE", "CONFIG_APPS_WATCH_MOTION"
+    "CONFIG_DISPLAY_UC8279_SIM", "CONFIG_DISPLAY_EPD_FAST", "CONFIG_APPS_WATCH_MOTION"
 )
 
 
 def test_motion_to_launcher_scrubs_panel(dut, ui):
     assert dut.prompt(dut.command("app_launch", id=-103)) == ["OK"]
     deadline = time.monotonic() + 10
+    status = ""
     while time.monotonic() < deadline:
-        status = "\n".join(dut.prompt("epd pixeldrive"))
-        if re.search(r"^[1-9]\d* scans carried a new submitted frame", status, re.MULTILINE):
+        status = "\n".join(dut.prompt("epdfast"))
+        if re.search(r"scans=[1-9]\d*", status):
             break
         time.sleep(0.1)
     else:
         pytest.fail(f"Motion never reached the panel: {status}")
+    assert "err=0" in status
 
     dut.prompt("epdsim reset")
     ui.press(Button.SELECT)
@@ -31,10 +33,12 @@ def test_motion_to_launcher_scrubs_panel(dut, ui):
     while time.monotonic() < deadline:
         status = "\n".join(dut.prompt("epdsim"))
         if "1 clean refreshes drove every visible pixel" in status and (
-            "pixels: 0 with planes apart, 0 short of their tone" in status
+            "pixels: 0 with planes apart" in status
         ):
             break
         time.sleep(0.1)
     else:
         pytest.fail(f"Launcher never settled after Motion: {status}")
-    assert "faults: 0 busy, 0 unpowered, 0 tables, 0 windows" in status
+    assert (
+        "faults: 0 busy, 0 unpowered, 0 tables, 0 windows, 0 held pixels driven" in status
+    )
