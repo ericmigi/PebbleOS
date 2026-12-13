@@ -1663,6 +1663,25 @@ static void prv_banner_title_put(const NotificationLayout *layout, const BannerT
 #if PBL_ROUND
 //! The icon and title in the round banner's cap, centered when they fit; otherwise they start at
 //! the cap's left edge, cut at its right, and the marquee moves them as one.
+//! The x of the icon in the cap; lead is the icon's width plus the gap before the title.
+static int16_t prv_banner_title_round_x(const NotificationLayout *layout, GContext *ctx,
+                                        const BannerTitle *title, int16_t *lead_out,
+                                        int16_t *text_w_out) {
+  KinoReel *reel = kino_layer_get_reel((KinoLayer *)&layout->icon_layer);
+  const int16_t icon_w = reel ? kino_reel_get_size(reel).w : 0;
+  const int16_t lead = icon_w + BANNER_TITLE_LEFT_GAP;
+  const int16_t text_w = graphics_text_layout_get_max_used_size(
+      ctx, title->text, title->font, GRect(0, 0, INT16_MAX, title->box.size.h),
+      GTextOverflowModeFill, GTextAlignmentLeft, nullptr).w;
+  *lead_out = lead;
+  if (text_w_out) {
+    *text_w_out = text_w;
+  }
+  const int16_t cap_x = title->box.origin.x - lead;
+  const int16_t cap_w = title->box.size.w + lead;
+  return (lead + text_w <= cap_w) ? (PBL_DISPLAY_WIDTH - lead - text_w) / 2 : cap_x;
+}
+
 static void prv_draw_banner_title_round(NotificationLayout *layout, GContext *ctx) {
   BannerTitle title;
   if (!prv_banner_title_get(layout, &title)) {
@@ -1670,16 +1689,12 @@ static void prv_draw_banner_title_round(NotificationLayout *layout, GContext *ct
     return;
   }
   KinoReel *reel = kino_layer_get_reel(&layout->icon_layer);
-  const int16_t icon_w = reel ? kino_reel_get_size(reel).w : 0;
-  const int16_t lead = icon_w + BANNER_TITLE_LEFT_GAP;
+  int16_t lead, text_w;
+  int16_t x = prv_banner_title_round_x(layout, ctx, &title, &lead, &text_w);
   const NotificationBannerMarquee *marquee = layout->banner_marquee;
   const bool scrolling = marquee && marquee->scrolling;
-  const int16_t text_w = graphics_text_layout_get_max_used_size(
-      ctx, title.text, title.font, GRect(0, 0, INT16_MAX, title.box.size.h), GTextOverflowModeFill,
-      GTextAlignmentLeft, nullptr).w;
   const int16_t cap_x = title.box.origin.x - lead;
   const int16_t cap_w = title.box.size.w + lead;
-  int16_t x = (lead + text_w <= cap_w) ? (PBL_DISPLAY_WIDTH - lead - text_w) / 2 : cap_x;
   GRect box = title.box;
   if (scrolling) {
     x -= marquee->offset;
@@ -1885,7 +1900,7 @@ bool notification_layout_has_banner_title(const LayoutLayer *layout_ref) {
 
 bool notification_layout_get_banner_title_frame(const LayoutLayer *layout_ref,
                                                 GRect *banner_frame_out, int16_t *splash_x_out) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   const NotificationLayout *layout = (const NotificationLayout *)layout_ref;
   BannerTitle title;
   if (!prv_banner_title_get(layout, &title)) {
@@ -1893,10 +1908,20 @@ bool notification_layout_get_banner_title_frame(const LayoutLayer *layout_ref,
     return false;
   }
   if (banner_frame_out) {
+#if PBL_ROUND
+    int16_t lead;
+    const int16_t x = prv_banner_title_round_x(layout, graphics_context_get_current_context(),
+                                               &title, &lead, nullptr);
+    *banner_frame_out = (GRect){
+      .origin = {x + lead, 0},
+      .size = {title.box.size.w, LAYOUT_TOP_BANNER_HEIGHT},
+    };
+#else
     *banner_frame_out = (GRect){
       .origin = {title.box.origin.x, 0},
       .size = {title.box.size.w, LAYOUT_BANNER_HEIGHT_RECT},
     };
+#endif
   }
   if (splash_x_out) {
     const GSize used = graphics_text_layout_get_max_used_size(
@@ -1914,7 +1939,7 @@ bool notification_layout_get_banner_title_frame(const LayoutLayer *layout_ref,
 }
 
 void notification_layout_draw_banner_title_in_box(const LayoutLayer *layout_ref, GContext *ctx) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   const NotificationLayout *layout = (const NotificationLayout *)layout_ref;
   BannerTitle title;
   if (!prv_banner_title_get(layout, &title)) {

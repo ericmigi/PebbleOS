@@ -681,12 +681,12 @@ PBL_TEST(notification_window, scroll_to_next_peek) {
 // Banner title marquee and incoming animation
 //////////////////////
 
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 #define STRIP_FRAME_PADDING 8
 
 void prv_start_peek(NotificationWindowData *data, bool is_first_notification);
 void prv_play_peek_layer(void *context);
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 void prv_peek_unfold_complete(void *context);
 #endif
 void prv_hide_peek_layer(void *context);
@@ -1248,7 +1248,7 @@ PBL_TEST(notification_window, banner_marquee_stops) {
 }
 
 PBL_TEST(notification_window, peek_mid_swap_hides_title) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   NotificationWindowData *data = &s_notification_window_data;
   s_test_data = s_long_banner_data;
   NotificationLayout *layout = prv_show_window();
@@ -1272,7 +1272,7 @@ PBL_TEST(notification_window, peek_mid_swap_hides_title) {
 }
 
 PBL_TEST(notification_window, peek_unfold_title_and_vibe) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   NotificationWindowData *data = &s_notification_window_data;
   s_test_data = s_long_banner_data;
   NotificationLayout *layout = prv_show_window();
@@ -1315,7 +1315,7 @@ PBL_TEST(notification_window, peek_unfold_title_and_vibe) {
 #define PEEK_NUM_MOOOK_SOFT_MID_FRAMES PBL_IF_RECT_ELSE(6, 4)
 
 static void prv_test_peek_collapse(void) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   NotificationWindowData *data = &s_notification_window_data;
   NotificationLayout *layout = prv_show_window();
   pbl_test_assert(layout);
@@ -1354,7 +1354,9 @@ static void prv_test_peek_collapse(void) {
   const GRect title_to = data->peek_banner_title_layer.frame;
   const int16_t status_bar_height = data->status_layer.layer.frame.size.h;
   pbl_test_assert_eq(swap_to.origin.y, status_bar_height);
+#if PBL_RECT
   pbl_test_assert_eq(peek_to.size.h, status_bar_height + LAYOUT_BANNER_HEIGHT_RECT);
+#endif
   pbl_test_assert_eq(title_to.origin.y, status_bar_height);
 
   const uint32_t duration = interpolate_moook_soft_duration(PEEK_NUM_MOOOK_SOFT_MID_FRAMES);
@@ -1375,8 +1377,10 @@ static void prv_test_peek_collapse(void) {
     layer_set_frame(&peek_layer->layer, &peek_frame);
     layer_set_frame(swap, &swap_frame);
     layer_set_frame(&data->peek_banner_title_layer, &title_frame);
+#if PBL_RECT
     // The collapsing peek edge tracks the rising card banner
     pbl_test_assert_eq(peek_frame.size.h - LAYOUT_BANNER_HEIGHT_RECT, swap_frame.origin.y);
+#endif
     pbl_test_assert_eq(kino_reel_get_duration(scale), duration);
     kino_reel_set_elapsed(scale, duration * percents[i] / 100);
     prv_strip_render(1 + i);
@@ -1387,10 +1391,26 @@ static void prv_test_peek_collapse(void) {
   prv_strip_render(1 + num_steps);
 
   // The card takes over the whole banner, icon and title, at the same pixels
+#if PBL_ROUND
+  // The title's row in the cap, from the icon to its mirror: the peek's circle is larger than the
+  // cap's, so the pixels near its edge change
+  KinoReel *icon = kino_layer_get_reel(&layout->icon_layer);
+  const int16_t icon_x =
+      title_to.origin.x - BANNER_TITLE_LEFT_GAP - (icon ? kino_reel_get_size(icon).w : 0);
+  const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  const int16_t font_h = fonts_get_font_height(font);
+  const int16_t text_top = CARD_ICON_UPPER_PADDING + NOTIFICATION_TINY_RESOURCE_HEIGHT / 2 -
+                           (fonts_get_font_cap_offset(font) + font_h / 2);
+  const GRect banner_box = {
+    {icon_x, status_bar_height + text_top},
+    {PBL_DISPLAY_WIDTH - 2 * icon_x, font_h},
+  };
+#else
   const GRect banner_box = {
     {0, status_bar_height},
     {PBL_DISPLAY_WIDTH, LAYOUT_BANNER_HEIGHT_RECT},
   };
+#endif
   pbl_test_assert(prv_strip_frames_equal(num_steps, 1 + num_steps, banner_box));
 
   prv_strip_finish();
@@ -1402,7 +1422,7 @@ PBL_TEST(notification_window, peek_collapse) {
   s_test_data.app_name = "Messages";
   s_test_data.background_color = GColorPictonBlue;
   prv_test_peek_collapse();
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
 #endif
 }
@@ -1410,7 +1430,7 @@ PBL_TEST(notification_window, peek_collapse) {
 PBL_TEST(notification_window, peek_collapse_long_title) {
   s_test_data = s_long_banner_data;
   prv_test_peek_collapse();
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
 #endif
 }
@@ -1421,7 +1441,7 @@ PBL_TEST(notification_window, peek_collapse_big_bold) {
   s_test_data.app_name = "Messages";
   s_test_data.background_color = GColorPictonBlue;
   prv_test_peek_collapse();
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
 #endif
 }

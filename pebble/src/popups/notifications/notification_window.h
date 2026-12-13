@@ -40,7 +40,7 @@ typedef struct NotificationWindowData {
   Uuid notification_app_id; //!< app id for loading custom notification icons
 
   PeekLayer *peek_layer;
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   //! Banner title drawn in the peek layer while it collapses into the banner
   Layer peek_banner_title_layer;
   //! Layout the active peek was built for; cleared if swapped out mid-peek

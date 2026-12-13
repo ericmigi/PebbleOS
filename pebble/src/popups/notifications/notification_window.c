@@ -77,12 +77,12 @@ PBL_LOG_MODULE_DECLARE(service_alerts, CONFIG_SERVICE_ALERTS_LOG_LEVEL);
 #define NOTIFICATION_PRIORITY (ModalPriorityNotification)
 
 #define NUM_MOOOK_SOFT_MID_FRAMES PBL_IF_RECT_ELSE(6, 4)
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 #define NUM_MOOOK_TITLE_IN_MID_FRAMES 2
 #endif
 
 #define FIRST_PEEK_DELAY PBL_IF_RECT_ELSE(500, 200)
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 #define PEEK_LAYER_HOLD_MS 250
 #endif
 
@@ -297,7 +297,7 @@ static int64_t prv_interpolate_moook_peek_animation(int32_t normalized, int64_t 
   return interpolate_moook_soft(normalized, from, to, NUM_MOOOK_SOFT_MID_FRAMES);
 }
 
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 static int64_t prv_interpolate_moook_title_in(int32_t normalized, int64_t from, int64_t to) {
   return interpolate_moook_soft(normalized, from, to, NUM_MOOOK_TITLE_IN_MID_FRAMES);
 }
@@ -324,7 +324,7 @@ static Animation *prv_create_anim_frame(Layer *layer, int16_t dy, bool scroll) {
 /////////////////////
 // Peek Layer
 /////////////////////
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 //! Draws the banner title inside peek_banner_title_layer, which animates from centered below the
 //! large peek icon up into the card's 40 px banner.
 static void prv_peek_banner_title_update_proc(Layer *layer, GContext *ctx) {
@@ -366,7 +366,7 @@ static void prv_destroy_peek_layer(NotificationWindowData *data) {
   if (!data->peek_layer) {
     return;
   }
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   data->peek_banner_layout = nullptr;
   layer_deinit(&data->peek_banner_title_layer);
 #endif
@@ -443,7 +443,7 @@ PBL_T_STATIC void prv_hide_peek_layer(void *context) {
   Animation *swap_up =
       prv_create_anim_frame((Layer *)&data->swap_layer, swap_frame_animation_dy, true /* scroll */);
   Animation *title_up = nullptr;
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   LayoutLayer *current_layout = swap_layer_get_current_layout(&data->swap_layer);
   GRect title_banner_frame;
   const bool has_banner_title =
@@ -481,7 +481,7 @@ PBL_T_STATIC void prv_hide_peek_layer(void *context) {
 #endif
   frame.origin.y = CARD_ICON_UPPER_PADDING + status_bar_height;
   frame.size = NOTIFICATION_TINY_RESOURCE_SIZE;
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   // The card left-aligns its icon when a banner title is present, so land on the icon's width
   // while keeping the full banner icon height so shorter icons stay vertically centered.
   if (has_banner_title) {
@@ -489,6 +489,11 @@ PBL_T_STATIC void prv_hide_peek_layer(void *context) {
     KinoReel *icon_reel = kino_layer_get_reel(&notif_layout->icon_layer);
     if (icon_reel) {
       frame.size.w = kino_reel_get_size(icon_reel).w;
+#if PBL_ROUND
+      // The round cap draws its icon top-aligned, just left of the title
+      frame.size = kino_reel_get_size(icon_reel);
+      frame.origin.x = title_banner_frame.origin.x - BANNER_TITLE_LEFT_GAP - frame.size.w;
+#endif
     }
   }
 #endif
@@ -496,7 +501,7 @@ PBL_T_STATIC void prv_hide_peek_layer(void *context) {
   const bool align_in_frame = true;
   peek_layer_set_scale_to_image(peek_layer, &data->peek_icon_info, TimelineResourceSizeTiny, frame,
                                 align_in_frame);
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   // Settle the icon together with the collapsing banner
   peek_layer_set_duration(peek_layer, interpolate_moook_soft_duration(NUM_MOOOK_SOFT_MID_FRAMES));
 #endif
@@ -509,7 +514,7 @@ PBL_T_STATIC void prv_hide_peek_layer(void *context) {
   animation_schedule(spawn);
 }
 
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
 PBL_T_STATIC void prv_peek_unfold_complete(void *context) {
   NotificationWindowData *data = context;
   data->peek_layer_timer = EVENTED_TIMER_INVALID_ID;
@@ -543,7 +548,7 @@ PBL_T_STATIC void prv_play_peek_layer(void *context) {
   NotificationWindowData *data = context;
   // play the peek layer unfold sequence
   peek_layer_play(data->peek_layer);
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   LayoutLayer *current_layout = swap_layer_get_current_layout(&data->swap_layer);
   GRect splash_frame;
   const bool has_banner_title =
@@ -643,7 +648,7 @@ PBL_T_STATIC void prv_start_peek(NotificationWindowData *data, bool is_first_not
   layer_add_child(window_get_root_layer(window), (Layer *)data->peek_layer);
   layer_insert_below_sibling((Layer *)data->peek_layer, (Layer *)&data->status_layer);
 
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   // Starts off the bottom edge and moook-bounces into the centered splash position as the icon
   // opens; below the icon so it never covers it
   data->peek_banner_layout = layout;
@@ -733,7 +738,7 @@ static void prv_remove_folded_notifications(NotificationWindowData *data, Uuid *
 }
 
 static void prv_layout_removed_handler(SwapLayer *swap_layer, LayoutLayer *layout, void *context) {
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   NotificationWindowData *data = context;
   if (layout == data->peek_banner_layout) {
     data->peek_banner_layout = nullptr;
@@ -1736,7 +1741,7 @@ static void prv_init_notification_window(bool is_modal, bool allow_dismiss_all) 
   data->peek_layer_timer = EVENTED_TIMER_INVALID_ID;
   data->peek_animation = nullptr;
   data->peek_layer = nullptr;
-#if NOTIFICATION_LAYOUT_BANNER_TITLE
+#if NOTIFICATION_BANNER_HAS_TITLE
   data->peek_banner_layout = nullptr;
 #endif
   data->peek_icon_info = (TimelineResourceInfo){
