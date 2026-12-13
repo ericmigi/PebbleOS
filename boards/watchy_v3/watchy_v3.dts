@@ -84,7 +84,7 @@
 	display: display@0 {
 		compatible = "solomon,ssd1681";
 		reg = <0>;
-		spi-max-frequency = <4000000>;
+		spi-max-frequency = <20000000>;
 		dc-gpios = <&gpio 34 GPIO_ACTIVE_HIGH>;
 		reset-gpios = <&gpio 35 GPIO_ACTIVE_LOW>;
 		busy-gpios = <&gpio 36 GPIO_ACTIVE_HIGH>;

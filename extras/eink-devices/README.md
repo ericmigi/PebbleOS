@@ -99,33 +99,29 @@ We’d love help making scrolling, animation and small text look better on both 
 
 Can you keep those highlights visible during grayscale, shorten the time until text settles, or sustain 20 updates/s with a real watchface? Try a change on either reader and share the board, workload, panel timing and a short before/after video. The emulator is useful for checking what the OS drew. A camera shows what the ink actually did. [X4 driver](../../drivers/display/ssd1677.c) · [Pro driver](../../drivers/display/uc8279_x4.c) · [Run the emulator](#run-the-xteink-emulators)
 
-### Watchface animation with PixelDrive
+### High-FPS e-paper engine (`epd_fast`)
 
-**Experimental.** On a Pro, monochrome watchface animations are shown as fast as the panel's controller can scan: about 16 times a second on the SSD1677 and about 8 on the UC8179, as measured on one reader of each. The UC8279 has not been run on a reader. Each pixel a frame changes is driven for a few short scans of its own while every other pixel is held. The planner and the scan sequences live in `drivers/display/pixeldrive.c` and `pixeldrive_panel.c`; the FreeInk SDK carries the same code behind its `PIXELDRIVE_REFRESH` mode, and the firmware builds without the SDK. The compositor tells the driver which pixels each frame changed. After 425 ms at rest the panel's differential waveform settles what moved. When you leave the animation, one full clearing refresh drives every pixel to the new screen, including white areas where moving shapes can leave a trace.
+**Experimental.** Watchy v1/v3 (SSD1681), Xteink X4 Pro (UC8279/UC8179/SSD1677), Boox Picco (SSD1677), and T-Deck Pro (UC8253) share a unified per-pixel optical drive planner (`drivers/display/epd_fast_plan.c` and `drivers/display/epd_fast.c`, selected via `CONFIG_DISPLAY_EPD_FAST`). Changed pixels receive calibrated 1-2 frame explicit-mask drive pulses while static pixels stay at 0 V, keeping watchfaces, menus, and scrolling smooth without mid-scroll B/W flashes. After 750 ms of stillness, analog supplies power down cleanly; after heavy cumulative driving (`clean_scans`), an additional 2.5 s of stillness triggers one quiet full clean (cancelled immediately by any button press or animation). The no-PSRAM Xteink X4 (`xteink_x4`) keeps its 480 × 800 text path and uses the high-frequency `0x88` differential waveform (`~50 ms`) in `ssd1677.c`.
 
-The short waveform is not one the panel maker characterised: it may cause image retention or wear the panel, and long-term life has not been validated. `epd pixeldrive off` returns to the stock waveforms until the next boot.
+The short waveform is not one the panel maker characterised: it may cause image retention or wear the panel, and long-term life has not been validated. `epdfast off` returns to stock/full refreshes until the next boot.
 
-Pick **Motion** in Settings → Watchfaces for a face made to judge it: an analog clock with a sweeping second hand, a moon and its satellite circling the dial, and a bar the minute fills. Faces that animate with the Animation API keep their animations while PixelDrive shows them. A face whose text uses the system fonts with grey edges is refreshed as before; `text mode mono` turns the grey pass off.
+Pick **Motion** in Settings → Watchfaces for a face made to judge it: an analog clock with a sweeping second hand, a moon and its satellite circling the dial, and a bar the minute fills.
 
 Tune and measure from the USB console:
 
 | Command | What it does |
 | --- | --- |
-| `epd pixeldrive` | Submitted frames per second within bursts, total scans and scans carrying fresh frame data. Compare fresh-scan counts over a timed interval to measure presentation rate. |
-| `epd pixeldrive budget N` | Scans a changed pixel is driven for; the default depends on the panel. More gives deeper blacks and whites and clears trails better; a moving edge stays half-drawn for longer |
-| `epd pixeldrive frames B W` | Frames of each scan towards black and towards white; the default depends on the panel |
-| `epd pixeldrive extra N` | Scans a pixel that turns back on its way gets on top of those it has had to undo. Too few leaves a grey trail behind a moving shape; a full budget every time pushes the ink of a busy pixel further one way than the other |
-| `epd pixeldrive clock PLL` | Frame rate code of a scan, 0x0f by default |
-| `epd pixeldrive limit BYTES` | Plane bytes uploaded before a scan goes ahead with what it has, 4096 by default; 0 for no limit |
-| `epd pixeldrive clean SECONDS` | T-Deck Pro only: after this long of animation the next frame is drawn with a full stock refresh, which clears what the scans left. 0, the default, for never |
-| `epd pixeldrive on`, `off`, `reset` | Enable, disable, clear the counters |
-| `epd repair off` | Skip the stock waveform after motion, to see what the scans alone leave |
+| `epdfast` | Live delivered FPS, peak FPS, frame/scan/pair/clean/error counts, average upload and BUSY timing, and pool/history stats |
+| `epdfast fps on\|off` | Toggle the top-right on-screen FPS meter (default `off`) |
+| `epdfast fr CODE` | Override controller frame-rate selector (e.g. `2` or `7` on SSD1681, `0x88` on SSD1677, `0x0f` on UC8279) |
+| `epdfast period MS` | Minimum period between scan-pair starts in ms (default `30` ms = 33.3 FPS safety ceiling) |
+| `epdfast hold 0\|1` | Enable or disable PAIR HOLD follow-up scans |
+| `epdfast clean` | Trigger an immediate full clean clearing refresh |
+| `epdfast clean_scans N` | Quiet idle auto-clean threshold after `N` scans and 2.5 s stillness (`0` = off; default `36` mono / `30` gray) |
+| `epdfast clean_s SECONDS` | Optional periodic full clean interval while continuously animating (`0` = off) |
+| `epdfast on`, `off`, `reset` | Enable, disable, or reset counters |
 
-A pixel receives its budget times its direction's frames of drive. Start from the defaults with Motion running, and lower one number at a time until trails or pale shapes appear. Videos of the panel at different settings are the most useful thing to share.
-
-PixelDrive takes 6 KiB of kernel RAM. `-DCONFIG_DISPLAY_UC8279_PIXELDRIVE=n` builds without it. The planner keeps a bit and a scan counter for every pixel in the Pro's PSRAM (244 KiB of it), so a change restarts the drive of the pixels that turned and of no others, for up to 15 scans a pixel; when the PSRAM is not found or fails its test at boot, it falls back to a compact layout in that kernel RAM, a bit per 2 × 2 pixels for 254 tiles at a time. `epd pixeldrive` says which is in use.
-
-The controllers differ in what suits them. The SSD1677 starts a scan about a millisecond after it is asked, so short scans cost it nothing: eight scans of two frames a pixel. The UC8179 reads its planes only as a refresh starts and adds five frames to every one, so it is given four scans of sixteen frames instead. The defaults follow the panel the reader identifies at boot.
+On PSRAM-equipped ESP32-S3 boards (X4 Pro, Boox Picco), `ssd1677_fast` allocates full 4-shade per-pixel optical state plus 1-byte provenance history in PSRAM (`epdfast` reports `gray-full`). On Watchy v1/v3 (`ssd1681`), `CONFIG_DISPLAY_SSD1681_MONO_TILED` defaults on (`mono-tiled`): exact per-pixel active masks with static 4×4 Bayer dithering and packed 4-bit 8×4 tile timers fit in 10.6 KiB with zero tile spills (`CONFIG_DISPLAY_SSD1681_MONO_TILED=n` selects 4-shade `gray-pool` / `gray-full`). On T-Deck Pro (`uc8253`), bit-sliced 4-bit monochrome counters run in 38 KiB of SRAM (`mono-full`).
 
 **PSRAM.** `CONFIG_SOC_ESP32S3_PSRAM` (on for the X4 Pro) finds the 8 MiB octal PSRAM at boot, runs it at 40 MHz, maps it at `0x3d000000` and tests it; `pbl_psram_alloc()` hands it out, and nothing is given back. It is not part of the kernel or app heaps. The board boots without the memory when the chip does not answer or fails the test, and the `psram` shell command reports the state and the chip's mode registers. `-DCONFIG_SOC_ESP32S3_PSRAM=n` leaves the memory bus as the ROM set it.
 
@@ -237,7 +233,7 @@ The original ESP32-PICO-D4 Watchy uses the `watchy_v1` target. It runs PebbleOS
 at 200 × 200 on the SSD1681 display (with Deep Sleep Mode 1 between refreshes),
 four active-high buttons, DS3231 RTC, GPIO vibration motor, eFuse-calibrated
 ESP32 SAR ADC1 battery sensing, Bosch BMA423 accelerometer (FIFO watermark on
-INT1), and Bluetooth LE with modem sleep at 80 MHz CPU. Import the
+INT1), and Bluetooth LE with modem sleep (160 MHz active, 2 MHz XTAL idle). Import the
 [Watchy v1.0 MobileApp profile](watchy/watchy-v1-mobile-profile.json) (`wtyv1`)
 in CoreApp to pair over BLE, sync time, receive notifications, take BLE
 screenshots, and install Flint watchfaces directly from the Pebble App Store
@@ -457,7 +453,7 @@ pbl build -b build-sim-pro
 pbl run -b build-sim-pro
 ```
 
-In its console, `app launch -103` starts the Motion face, `epd pixeldrive` reports submitted frames and completed scans carrying fresh frame data, and `epdsim` what the model saw: refreshes by kind, pixels still on their way, and what a real controller would not forgive, such as bytes sent while BUSY. `epdsim shot FILE.bmp` saves the ink as it stands. The model's timings and its ink are plausible, not measured: contrast, ghosting and the real frame rate need the reader.
+In its console, `app launch -103` starts the Motion face, `epdfast` reports delivered FPS, scans, upload/busy timing, and error counts, and `epdsim` what the model saw: refreshes by kind, pixels still on their way, and what a real controller would not forgive, such as bytes sent while BUSY. `epdsim shot FILE.bmp` saves the ink as it stands. The model's timings and its ink are plausible, not measured: contrast, ghosting and the real frame rate need the reader.
 
 Run the firmware version integration test on each emulator. The test harness starts its own instance and checks the running firmware through its console.
 

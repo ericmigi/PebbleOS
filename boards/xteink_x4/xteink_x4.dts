@@ -194,11 +194,11 @@
 		panel-width = <480>;
 		panel-height = <800>;
 		rotation = <270>;
-		// Changes only, 3 frames, 60 ms; the rows they touched get 10 more once the UI pauses.
-		// For the panel's own waveform shortened (198 ms, solid at once): fast-frames = <5> alone
-		fast-frames = <3>;
+		// High-frequency 9.9 ms/frame (FR=0x88) differential drive (~50 ms total).
+		fast-frames = <5>;
+		fast-frame-rate = <0x88>;
 		fast-differential;
-		topup-frames = <10>;
+		topup-frames = <12>;
 		full-refresh-on-idle;
 		power-off-idle-ms = <15000>;
 	};
