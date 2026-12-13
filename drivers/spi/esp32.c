@@ -78,20 +78,38 @@ static int prv_start(const struct pbl_spi_bus *bus, const struct pbl_spi_xfer *x
 
   const uintptr_t base = prv_base(bus);
   const uint8_t *tx = xfer->tx_buf;
+  const uint32_t limit = (uint32_t)(((uint64_t)2000U * pbl_cycles_per_sec()) / 1000000U);
 
   for (uint32_t offset = 0; offset < xfer->len;) {
-    uint32_t size = PBL_MIN(xfer->len - offset, 64U);
-    for (uint32_t i = 0; i < size; i += sizeof(uint32_t)) {
-      uint32_t value = 0;
-      if (tx != NULL) {
-        memcpy(&value, tx + offset + i, PBL_MIN(size - i, sizeof(value)));
+    const uint32_t size = PBL_MIN(xfer->len - offset, 64U);
+    if (tx == NULL) {
+      for (uint32_t i = 0; i < size; i += sizeof(uint32_t)) {
+        pbl_writel(0U, base + SPI_W0 + i);
       }
-      pbl_writel(value, base + SPI_W0 + i);
+    } else if (size == 64U) {
+      uint32_t words[16];
+      memcpy(words, tx + offset, sizeof(words));
+      for (uint32_t i = 0; i < 16U; ++i) {
+        pbl_writel(words[i], base + SPI_W0 + i * sizeof(uint32_t));
+      }
+    } else {
+      for (uint32_t i = 0; i < size; i += sizeof(uint32_t)) {
+        uint32_t value = 0;
+        memcpy(&value, tx + offset + i, PBL_MIN(size - i, sizeof(value)));
+        pbl_writel(value, base + SPI_W0 + i);
+      }
     }
     pbl_writel(size * 8U - 1U, base + SPI_MOSI_DLEN);
     pbl_writel(SPI_USR, base + SPI_CMD);
-    if (PBL_POLL_BUSY_US((pbl_readl(base + SPI_CMD) & SPI_USR) == 0, 0, 2000) != 0) {
-      return -ETIMEDOUT;
+    const uint32_t start = pbl_cycle_get_32();
+    for (;;) {
+      const bool expired = (pbl_cycle_get_32() - start) >= limit;
+      if ((pbl_readl(base + SPI_CMD) & SPI_USR) == 0U) {
+        break;
+      }
+      if (expired) {
+        return -ETIMEDOUT;
+      }
     }
     offset += size;
   }
