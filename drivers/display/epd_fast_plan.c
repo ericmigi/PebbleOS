@@ -1,0 +1,1545 @@
+/* SPDX-FileCopyrightText: 2026 Core Devices LLC */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "epd_fast_plan.h"
+
+#include <string.h>
+
+#define POOL_REFINE_TAG 0xE0U
+#define POOL_SPILL_TAG  0xF0U
+
+#if defined(__GNUC__) || defined(__clang__)
+#define EPD_ALWAYS_INLINE static inline __attribute__((always_inline))
+#else
+#define EPD_ALWAYS_INLINE static inline
+#endif
+
+/*
+ * Fast 2bpp (4 pixels/byte) -> 4-bit MSB-first mask table (stored in .rodata, 0 B RAM):
+ *   high nibble [7:4]: 1 where shade >= 2 (L or W; used for binary export and rem > 3 spill)
+ *   low  nibble [3:0]: 1 where shade == 3 (W only; invert input byte ~v for shade == 0 K only)
+ */
+static const uint8_t s_spill_lut[256] = {
+  0x00U, 0x00U, 0x80U, 0x88U, 0x00U, 0x00U, 0x80U, 0x88U, 0x40U, 0x40U, 0xC0U, 0xC8U, 0x44U, 0x44U,
+  0xC4U, 0xCCU, 0x00U, 0x00U, 0x80U, 0x88U, 0x00U, 0x00U, 0x80U, 0x88U, 0x40U, 0x40U, 0xC0U, 0xC8U,
+  0x44U, 0x44U, 0xC4U, 0xCCU, 0x20U, 0x20U, 0xA0U, 0xA8U, 0x20U, 0x20U, 0xA0U, 0xA8U, 0x60U, 0x60U,
+  0xE0U, 0xE8U, 0x64U, 0x64U, 0xE4U, 0xECU, 0x22U, 0x22U, 0xA2U, 0xAAU, 0x22U, 0x22U, 0xA2U, 0xAAU,
+  0x62U, 0x62U, 0xE2U, 0xEAU, 0x66U, 0x66U, 0xE6U, 0xEEU, 0x00U, 0x00U, 0x80U, 0x88U, 0x00U, 0x00U,
+  0x80U, 0x88U, 0x40U, 0x40U, 0xC0U, 0xC8U, 0x44U, 0x44U, 0xC4U, 0xCCU, 0x00U, 0x00U, 0x80U, 0x88U,
+  0x00U, 0x00U, 0x80U, 0x88U, 0x40U, 0x40U, 0xC0U, 0xC8U, 0x44U, 0x44U, 0xC4U, 0xCCU, 0x20U, 0x20U,
+  0xA0U, 0xA8U, 0x20U, 0x20U, 0xA0U, 0xA8U, 0x60U, 0x60U, 0xE0U, 0xE8U, 0x64U, 0x64U, 0xE4U, 0xECU,
+  0x22U, 0x22U, 0xA2U, 0xAAU, 0x22U, 0x22U, 0xA2U, 0xAAU, 0x62U, 0x62U, 0xE2U, 0xEAU, 0x66U, 0x66U,
+  0xE6U, 0xEEU, 0x10U, 0x10U, 0x90U, 0x98U, 0x10U, 0x10U, 0x90U, 0x98U, 0x50U, 0x50U, 0xD0U, 0xD8U,
+  0x54U, 0x54U, 0xD4U, 0xDCU, 0x10U, 0x10U, 0x90U, 0x98U, 0x10U, 0x10U, 0x90U, 0x98U, 0x50U, 0x50U,
+  0xD0U, 0xD8U, 0x54U, 0x54U, 0xD4U, 0xDCU, 0x30U, 0x30U, 0xB0U, 0xB8U, 0x30U, 0x30U, 0xB0U, 0xB8U,
+  0x70U, 0x70U, 0xF0U, 0xF8U, 0x74U, 0x74U, 0xF4U, 0xFCU, 0x32U, 0x32U, 0xB2U, 0xBAU, 0x32U, 0x32U,
+  0xB2U, 0xBAU, 0x72U, 0x72U, 0xF2U, 0xFAU, 0x76U, 0x76U, 0xF6U, 0xFEU, 0x11U, 0x11U, 0x91U, 0x99U,
+  0x11U, 0x11U, 0x91U, 0x99U, 0x51U, 0x51U, 0xD1U, 0xD9U, 0x55U, 0x55U, 0xD5U, 0xDDU, 0x11U, 0x11U,
+  0x91U, 0x99U, 0x11U, 0x11U, 0x91U, 0x99U, 0x51U, 0x51U, 0xD1U, 0xD9U, 0x55U, 0x55U, 0xD5U, 0xDDU,
+  0x31U, 0x31U, 0xB1U, 0xB9U, 0x31U, 0x31U, 0xB1U, 0xB9U, 0x71U, 0x71U, 0xF1U, 0xF9U, 0x75U, 0x75U,
+  0xF5U, 0xFDU, 0x33U, 0x33U, 0xB3U, 0xBBU, 0x33U, 0x33U, 0xB3U, 0xBBU, 0x73U, 0x73U, 0xF3U, 0xFBU,
+  0x77U, 0x77U, 0xF7U, 0xFFU,
+};
+
+/* Precomputed ARGB2222 RGB6 -> 4-shade optical level table (matches epd_fast_argb2222_to_shade). */
+static const uint8_t s_rgb64_shade[64] = {
+  0U, 0U, 0U, 0U, 1U, 1U, 1U, 1U, 1U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 0U, 0U, 0U, 0U, 1U, 1U,
+  1U, 1U, 2U, 2U, 2U, 2U, 2U, 2U, 3U, 3U, 0U, 0U, 1U, 1U, 1U, 1U, 1U, 1U, 2U, 2U, 2U, 2U,
+  3U, 3U, 3U, 3U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 2U, 2U, 2U, 2U, 2U, 3U, 3U, 3U, 3U,
+};
+
+/* Precomputed ARGB2222 RGB6 -> 4x4 Bayer threshold (0..16, exact match for luma*16 > bayer*768). */
+static const uint8_t s_rgb64_bayer[64] = {
+  0U, 1U, 1U, 2U, 4U, 5U, 5U, 5U, 8U,  9U,  9U,  9U,  12U, 12U, 13U, 13U,
+  2U, 2U, 2U, 3U, 5U, 6U, 6U, 7U, 9U,  10U, 10U, 10U, 13U, 13U, 14U, 14U,
+  3U, 3U, 4U, 4U, 7U, 7U, 7U, 8U, 10U, 11U, 11U, 12U, 14U, 15U, 15U, 15U,
+  4U, 4U, 5U, 5U, 8U, 8U, 8U, 9U, 11U, 12U, 12U, 13U, 15U, 16U, 16U, 16U,
+};
+
+void epd_fast_plan_argb2222_row_to_1bpp(const uint8_t *argb_row, uint16_t width, uint16_t y,
+                                        bool flip_x, uint8_t *out_1bpp) {
+  static const uint8_t bayer[4][4] = {
+    {0U, 8U, 2U, 10U},
+    {12U, 4U, 14U, 6U},
+    {3U, 11U, 1U, 9U},
+    {15U, 7U, 13U, 5U},
+  };
+  const uint8_t *brow = bayer[y & 3U];
+  const uint16_t row_bytes = (uint16_t)(width / 8U);
+  if (!flip_x) {
+    for (uint16_t bx = 0; bx < row_bytes; ++bx) {
+      const uint8_t *q = argb_row + (uint32_t)bx * 8U;
+      uint32_t w0, w1;
+      memcpy(&w0, q, sizeof(w0));
+      memcpy(&w1, q + 4U, sizeof(w1));
+      if (w0 == 0xFFFFFFFFU && w1 == 0xFFFFFFFFU) {
+        out_1bpp[bx] = 0xFFU;
+      } else if (w0 == 0xC0C0C0C0U && w1 == 0xC0C0C0C0U) {
+        out_1bpp[bx] = 0x00U;
+      } else {
+        uint8_t packed = 0U;
+        if (brow[0] < s_rgb64_bayer[q[0] & 0x3FU]) {
+          packed |= 0x80U;
+        }
+        if (brow[1] < s_rgb64_bayer[q[1] & 0x3FU]) {
+          packed |= 0x40U;
+        }
+        if (brow[2] < s_rgb64_bayer[q[2] & 0x3FU]) {
+          packed |= 0x20U;
+        }
+        if (brow[3] < s_rgb64_bayer[q[3] & 0x3FU]) {
+          packed |= 0x10U;
+        }
+        if (brow[0] < s_rgb64_bayer[q[4] & 0x3FU]) {
+          packed |= 0x08U;
+        }
+        if (brow[1] < s_rgb64_bayer[q[5] & 0x3FU]) {
+          packed |= 0x04U;
+        }
+        if (brow[2] < s_rgb64_bayer[q[6] & 0x3FU]) {
+          packed |= 0x02U;
+        }
+        if (brow[3] < s_rgb64_bayer[q[7] & 0x3FU]) {
+          packed |= 0x01U;
+        }
+        out_1bpp[bx] = packed;
+      }
+    }
+  } else {
+    for (uint16_t bx = 0; bx < row_bytes; ++bx) {
+      const uint16_t rx = (uint16_t)(width - 1U - (uint32_t)bx * 8U);
+      uint8_t packed = 0U;
+      if (brow[0] < s_rgb64_bayer[argb_row[rx] & 0x3FU]) {
+        packed |= 0x80U;
+      }
+      if (brow[1] < s_rgb64_bayer[argb_row[rx - 1U] & 0x3FU]) {
+        packed |= 0x40U;
+      }
+      if (brow[2] < s_rgb64_bayer[argb_row[rx - 2U] & 0x3FU]) {
+        packed |= 0x20U;
+      }
+      if (brow[3] < s_rgb64_bayer[argb_row[rx - 3U] & 0x3FU]) {
+        packed |= 0x10U;
+      }
+      if (brow[0] < s_rgb64_bayer[argb_row[rx - 4U] & 0x3FU]) {
+        packed |= 0x08U;
+      }
+      if (brow[1] < s_rgb64_bayer[argb_row[rx - 5U] & 0x3FU]) {
+        packed |= 0x04U;
+      }
+      if (brow[2] < s_rgb64_bayer[argb_row[rx - 6U] & 0x3FU]) {
+        packed |= 0x02U;
+      }
+      if (brow[3] < s_rgb64_bayer[argb_row[rx - 7U] & 0x3FU]) {
+        packed |= 0x01U;
+      }
+      out_1bpp[bx] = packed;
+    }
+  }
+}
+
+static uint8_t prv_clamp_u8(int val, unsigned lo, unsigned hi) {
+  if (val < (int)lo) {
+    return (uint8_t)lo;
+  }
+  if (val > (int)hi) {
+    return (uint8_t)hi;
+  }
+  return (uint8_t)val;
+}
+
+bool epd_fast_gray_config_valid(const struct epd_fast_gray_config *cfg) {
+  if (cfg == nullptr) {
+    return false;
+  }
+  if ((cfg->hold_mask & EPD_FAST_HOLD_DIAG) != EPD_FAST_HOLD_DIAG) {
+    return false;
+  }
+  if (cfg->retarget_percent < 50U || cfg->retarget_percent > 200U || cfg->history_mode > 3U) {
+    return false;
+  }
+  if (cfg->mono_black_pulses == 0U || cfg->mono_black_pulses > 15U ||
+      cfg->mono_white_pulses == 0U || cfg->mono_white_pulses > 15U || cfg->mono_turn_extra > 15U) {
+    return false;
+  }
+  for (unsigned a = 0; a < 4U; ++a) {
+    for (unsigned b = 0; b < 4U; ++b) {
+      const uint8_t d = cfg->dose[a][b];
+      if (a == b ? d != 0U : (d == 0U || d > EPD_FAST_DOSE_MAX)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool epd_fast_plan_init(struct epd_fast_plan *p, enum epd_fast_plan_mode mode, uint16_t width,
+                        uint16_t height, uint8_t pool_slots, const struct epd_fast_gray_config *cfg,
+                        const struct epd_fast_plan_buffers *mem) {
+  if (p == nullptr || mem == nullptr || width == 0U || height == 0U || (width & 7U) != 0U) {
+    return false;
+  }
+  const struct epd_fast_gray_config def = EPD_FAST_GRAY_CONFIG_DEFAULT;
+  const struct epd_fast_gray_config *use_cfg = cfg ? cfg : &def;
+  if (!epd_fast_gray_config_valid(use_cfg)) {
+    return false;
+  }
+
+  if (mode == EPD_FAST_PLAN_GRAY_FULL) {
+    if (mem->target == nullptr || mem->pixels == nullptr || mem->active == nullptr) {
+      return false;
+    }
+  } else if (mode == EPD_FAST_PLAN_GRAY_POOL) {
+    if (pool_slots == 0U || pool_slots > EPD_FAST_POOL_MAX || mem->target == nullptr ||
+        mem->pixels == nullptr || mem->tile_map == nullptr || mem->pool_free == nullptr) {
+      return false;
+    }
+  } else if (mode == EPD_FAST_PLAN_MONO_FULL) {
+    if (mem->target == nullptr || mem->mono_counts == nullptr) {
+      return false;
+    }
+  } else if (mode == EPD_FAST_PLAN_MONO_TILED) {
+    if (mem->target == nullptr || mem->active == nullptr || mem->tile_map == nullptr) {
+      return false;
+    }
+  } else {
+    return false;
+  }
+
+  memset(p, 0, sizeof(*p));
+  p->mode = mode;
+  p->width = width;
+  p->height = height;
+  p->row_bytes = (uint16_t)(width / 8U);
+  p->tile_w = (uint16_t)EPD_FAST_POOL_TILE_COLS(width);
+  p->tile_h = (uint16_t)EPD_FAST_POOL_TILE_ROWS(height);
+  p->tiles = (uint32_t)p->tile_w * p->tile_h;
+  p->pool_slots = pool_slots;
+  p->cfg = *use_cfg;
+  p->mem = *mem;
+  return true;
+}
+
+/* ============================================================================
+ * Shared InkBoy optical retarget & step math (used by GRAY_FULL and GRAY_POOL)
+ * ============================================================================ */
+
+static void prv_retarget(struct epd_fast_plan *p, epd_fast_pixel_t *pix, epd_fast_history_t *h,
+                         uint8_t target) {
+  const struct epd_fast_gray_config *cfg = &p->cfg;
+  const unsigned level = pix->level;
+  const unsigned low = level / 64U;
+  const unsigned frac = level % 64U;
+  const unsigned high = low < 3U ? low + 1U : low;
+  const unsigned base =
+      (cfg->dose[low][target] * (64U - frac) + cfg->dose[high][target] * frac + 63U) / 64U;
+  unsigned budget = base;
+  if (pix->remaining != 0U && base != 0U) {
+    budget =
+        prv_clamp_u8((int)((base * cfg->retarget_percent + 50U) / 100U), 1U, EPD_FAST_DOSE_MAX);
+  }
+
+  if (h != nullptr && cfg->history_mode != 0U) {
+    const bool tracked = (pix->target == 0U || pix->target == 3U);
+    const bool want_dark = (pix->target == 0U);
+    const unsigned steps =
+        (tracked && h->steps != 0U && h->darken == (uint8_t)want_dark) ? h->steps : 0U;
+    /* Default InkBoy adaptive route: L(2) -> K(0) -> L(2). */
+    const bool lkl = (steps != 0U && h->origin == 2U && pix->target == 0U && target == 2U);
+    if (lkl) {
+      if (pix->remaining == 0U && (cfg->history_mode & 1U) != 0U && level == 0U &&
+          steps == cfg->dose[2][0]) {
+        budget = prv_clamp_u8((int)base - 1, 1U, EPD_FAST_DOSE_MAX);
+        p->stats.history_returns++;
+      } else if (pix->remaining != 0U && base != 0U && (cfg->history_mode & 2U) != 0U) {
+        budget = prv_clamp_u8((int)((base * 150U + 50U) / 100U), 1U, EPD_FAST_DOSE_MAX);
+        p->stats.history_reversals++;
+      }
+    }
+    const bool record_origin =
+        (target == 0U || target == 3U) && pix->remaining == 0U && (level % 64U) == 0U;
+    *h = (epd_fast_history_t){.origin = (uint8_t)(record_origin ? level / 64U : 4U)};
+  }
+
+  pix->source = (uint8_t)((level + 32U) / 64U);
+  pix->remaining = (uint8_t)(budget & 0x0FU);
+  pix->target = (uint8_t)(target & 3U);
+  p->stats.retargets++;
+}
+
+EPD_ALWAYS_INLINE bool prv_pixel_drive(epd_fast_pixel_t pix, uint16_t hold_mask, bool follow,
+                                       bool *lighten) {
+  if (pix.remaining == 0U) {
+    return false;
+  }
+  if (follow) {
+    if (pix.remaining <= 1U) {
+      return false;
+    }
+    if ((hold_mask & (1U << (pix.source * 4U + pix.target))) != 0U) {
+      return false;
+    }
+  }
+  *lighten = ((unsigned)pix.target * 64U) > pix.level;
+  return true;
+}
+
+EPD_ALWAYS_INLINE void prv_pixel_commit(epd_fast_pixel_t *pix, epd_fast_history_t *h,
+                                        uint16_t hold_mask, bool did_follow) {
+  if (pix->remaining == 0U) {
+    return;
+  }
+  bool dummy = false;
+  unsigned steps = 1U;
+  if (did_follow && prv_pixel_drive(*pix, hold_mask, true, &dummy)) {
+    steps = 2U;
+  }
+  if (steps > pix->remaining) {
+    steps = pix->remaining;
+  }
+  const bool darken = ((int)pix->target * 64) < (int)pix->level;
+  for (unsigned s = 0; s < steps; ++s) {
+    const int diff = (int)pix->target * 64 - (int)pix->level;
+    pix->level = (uint8_t)((int)pix->level + diff / (int)pix->remaining);
+    pix->remaining--;
+  }
+  if (h != nullptr && (pix->target == 0U || pix->target == 3U)) {
+    const unsigned count =
+        (h->steps != 0U && h->darken == (uint8_t)darken) ? (unsigned)h->steps + steps : steps;
+    h->darken = (uint8_t)darken;
+    h->steps = (uint8_t)(count > 15U ? 15U : count);
+  }
+}
+
+/* ============================================================================
+ * Seeding after full clean binary refresh
+ * ============================================================================ */
+
+void epd_fast_plan_seed_binary(struct epd_fast_plan *p, const uint8_t *binary_1bpp) {
+  const uint32_t mono_bytes = (uint32_t)p->row_bytes * p->height;
+  p->pending = 0U;
+  p->hold_end_pending = false;
+
+  if (p->mode == EPD_FAST_PLAN_MONO_FULL) {
+    memcpy(p->mem.target, binary_1bpp, mono_bytes);
+    memset(p->mem.mono_counts, 0, 4U * mono_bytes);
+    p->seeded = true;
+    return;
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    memcpy(p->mem.target, binary_1bpp, mono_bytes);
+    memset(p->mem.active, 0, mono_bytes);
+    memset(p->mem.tile_map, 0, (p->tiles + 1U) / 2U);
+    p->seeded = true;
+    return;
+  }
+
+  /* Populate 2bpp target/settled buffer with clean K(0) / W(3). */
+  const uint32_t row_2bpp = (uint32_t)p->width / 4U;
+  for (uint16_t y = 0; y < p->height; ++y) {
+    const uint8_t *src = binary_1bpp + (uint32_t)y * p->row_bytes;
+    uint8_t *dst = p->mem.target + (uint32_t)y * row_2bpp;
+    for (uint16_t b = 0; b < p->row_bytes; ++b) {
+      const uint8_t v = src[b];
+      uint8_t lo = 0U, hi = 0U;
+      if (v & 0x80U)
+        lo |= 0x03U;
+      if (v & 0x40U)
+        lo |= 0x0CU;
+      if (v & 0x20U)
+        lo |= 0x30U;
+      if (v & 0x10U)
+        lo |= 0xC0U;
+      if (v & 0x08U)
+        hi |= 0x03U;
+      if (v & 0x04U)
+        hi |= 0x0CU;
+      if (v & 0x02U)
+        hi |= 0x30U;
+      if (v & 0x01U)
+        hi |= 0xC0U;
+      dst[b * 2U] = lo;
+      dst[b * 2U + 1U] = hi;
+    }
+  }
+
+  if (p->mode == EPD_FAST_PLAN_GRAY_FULL) {
+    const uint32_t total = (uint32_t)p->width * p->height;
+    for (uint32_t i = 0; i < total; ++i) {
+      const bool w = (binary_1bpp[i >> 3] & (0x80U >> (i & 7U))) != 0U;
+      const uint8_t shade = w ? 3U : 0U;
+      p->mem.pixels[i] = (epd_fast_pixel_t){
+        .level = (uint8_t)(shade * 64U),
+        .remaining = 0U,
+        .target = shade,
+        .source = shade
+      };
+      if (p->mem.history != nullptr) {
+        p->mem.history[i] = (epd_fast_history_t){.origin = 4U};
+      }
+    }
+    memset(p->mem.active, 0, mono_bytes);
+  } else {
+    memset(p->mem.tile_map, 0, p->tiles);
+    for (uint8_t s = 0; s < p->pool_slots; ++s) {
+      p->mem.pool_free[s] = (uint8_t)(p->pool_slots - 1U - s);
+    }
+    p->slots_free = p->pool_slots;
+  }
+  p->seeded = true;
+}
+
+/* ============================================================================
+ * GRAY_POOL tile helpers (8x4 tiles, 32 pixels/slot = 64 B/slot)
+ * ============================================================================ */
+
+static epd_fast_pixel_t *prv_pool_slot(const struct epd_fast_plan *p, uint8_t entry) {
+  return p->mem.pixels + (uint32_t)(entry - 1U) * EPD_FAST_POOL_TILE_PX;
+}
+
+static uint8_t prv_pool_alloc_tile(struct epd_fast_plan *p, uint16_t tx, uint16_t ty) {
+  const uint32_t tile = (uint32_t)ty * p->tile_w + tx;
+  const uint8_t entry = p->mem.tile_map[tile];
+  if (entry != 0U) {
+    return entry;
+  }
+  if (p->slots_free == 0U) {
+    /* Spill tile to coarse drive (7 pulses max); counts as 1 pending unit. */
+    p->mem.tile_map[tile] = (uint8_t)(POOL_SPILL_TAG | 7U);
+    p->pending++;
+    p->stats.pool_spills++;
+    return p->mem.tile_map[tile];
+  }
+  const uint8_t slot = p->mem.pool_free[--p->slots_free];
+  const uint8_t used = (uint8_t)(p->pool_slots - p->slots_free);
+  if (used > p->stats.peak_pool_used) {
+    p->stats.peak_pool_used = used;
+  }
+  const uint8_t new_entry = (uint8_t)(slot + 1U);
+  p->mem.tile_map[tile] = new_entry;
+
+  /* Initialize all 32 pixels of the slot from the currently settled 2bpp plane. */
+  epd_fast_pixel_t *pix = prv_pool_slot(p, new_entry);
+  const uint32_t row_2bpp = (uint32_t)p->width / 4U;
+  const uint16_t y0 = (uint16_t)(ty * EPD_FAST_POOL_TILE_H);
+  const uint16_t x0 = (uint16_t)(tx * EPD_FAST_POOL_TILE_W);
+  for (unsigned ry = 0; ry < EPD_FAST_POOL_TILE_H; ++ry) {
+    const uint16_t y = (uint16_t)(y0 + ry);
+    if (y >= p->height) {
+      memset(pix + ry * EPD_FAST_POOL_TILE_W, 0, EPD_FAST_POOL_TILE_W * sizeof(*pix));
+      continue;
+    }
+    const uint8_t *src = p->mem.target + (uint32_t)y * row_2bpp + (x0 >> 2);
+    const uint16_t packed2 = (uint16_t)src[0] | ((uint16_t)src[1] << 8);
+    for (unsigned rx = 0; rx < EPD_FAST_POOL_TILE_W; ++rx) {
+      const uint8_t s = (uint8_t)((packed2 >> (rx * 2U)) & 3U);
+      pix[ry * EPD_FAST_POOL_TILE_W + rx] = (epd_fast_pixel_t){
+        .level = (uint8_t)(s * 64U),
+        .remaining = 0U,
+        .target = s,
+        .source = s
+      };
+    }
+  }
+  return new_entry;
+}
+
+static void prv_pool_free_tile(struct epd_fast_plan *p, uint32_t tile, uint8_t entry) {
+  p->mem.tile_map[tile] = 0U;
+  p->mem.pool_free[p->slots_free++] = (uint8_t)(entry - 1U);
+}
+
+/* ============================================================================
+ * MONO_FULL bit-sliced counter helpers (4 planes of 4-bit counters)
+ * ============================================================================ */
+
+static uint8_t prv_mono_get_cnt(const struct epd_fast_plan *p, uint32_t byte_idx,
+                                uint8_t bit_mask) {
+  const uint32_t plane_sz = (uint32_t)p->row_bytes * p->height;
+  uint8_t v = 0U;
+  for (unsigned pl = 0; pl < 4U; ++pl) {
+    if ((p->mem.mono_counts[pl * plane_sz + byte_idx] & bit_mask) != 0U) {
+      v |= (uint8_t)(1U << pl);
+    }
+  }
+  return v;
+}
+
+static void prv_mono_set_cnt(struct epd_fast_plan *p, uint32_t byte_idx, uint8_t bit_mask,
+                             uint8_t val) {
+  const uint32_t plane_sz = (uint32_t)p->row_bytes * p->height;
+  for (unsigned pl = 0; pl < 4U; ++pl) {
+    uint8_t *b = &p->mem.mono_counts[pl * plane_sz + byte_idx];
+    if ((val & (1U << pl)) != 0U) {
+      *b |= bit_mask;
+    } else {
+      *b &= (uint8_t)~bit_mask;
+    }
+  }
+}
+
+static uint32_t prv_mono_submit_row(struct epd_fast_plan *p, uint16_t y, const uint8_t *row_1bpp) {
+  const uint32_t row_off = (uint32_t)y * p->row_bytes;
+  uint8_t *dst = p->mem.target + row_off;
+  if (memcmp(dst, row_1bpp, p->row_bytes) == 0) {
+    return 0U;
+  }
+  const uint32_t plane_sz = (uint32_t)p->row_bytes * p->height;
+  uint32_t changed_px = 0U;
+  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+    const uint8_t nxt = row_1bpp[bx];
+    const uint8_t diff = dst[bx] ^ nxt;
+    if (diff == 0U) {
+      continue;
+    }
+    dst[bx] = nxt;
+    const uint32_t bi = row_off + bx;
+    /* Fast path: no pixels in this byte currently in flight. */
+    const uint8_t inflight = p->mem.mono_counts[bi] | p->mem.mono_counts[plane_sz + bi] |
+                             p->mem.mono_counts[2U * plane_sz + bi] |
+                             p->mem.mono_counts[3U * plane_sz + bi];
+    if ((inflight & diff) == 0U) {
+      for (unsigned pl = 0; pl < 4U; ++pl) {
+        const uint8_t b_on = ((p->cfg.mono_black_pulses & (1U << pl)) != 0U) ? (uint8_t)(~nxt) : 0U;
+        const uint8_t w_on = ((p->cfg.mono_white_pulses & (1U << pl)) != 0U) ? nxt : 0U;
+        uint8_t *c = &p->mem.mono_counts[pl * plane_sz + bi];
+        *c = (uint8_t)((*c & ~diff) | ((b_on | w_on) & diff));
+      }
+      const unsigned n = (unsigned)__builtin_popcount(diff);
+      p->pending += n;
+      p->stats.retargets += n;
+      changed_px += n;
+      continue;
+    }
+    /* Slow path: at least one turned pixel was in flight; apply reversal undo. */
+    for (unsigned bit = 0; bit < 8U; ++bit) {
+      const uint8_t mask = (uint8_t)(0x80U >> bit);
+      if ((diff & mask) == 0U) {
+        continue;
+      }
+      const uint8_t budget = (nxt & mask) ? p->cfg.mono_white_pulses : p->cfg.mono_black_pulses;
+      const uint8_t left = prv_mono_get_cnt(p, bi, mask);
+      uint8_t next_cnt;
+      if (left == 0U) {
+        next_cnt = budget;
+      } else if (left >= budget) {
+        next_cnt = p->cfg.mono_turn_extra < budget ? p->cfg.mono_turn_extra : budget;
+      } else {
+        const unsigned back = (unsigned)(budget - left) + p->cfg.mono_turn_extra;
+        next_cnt = (uint8_t)(back < budget ? back : budget);
+      }
+      prv_mono_set_cnt(p, bi, mask, next_cnt);
+      if (left == 0U && next_cnt != 0U) {
+        p->pending++;
+      } else if (left != 0U && next_cnt == 0U) {
+        p->pending--;
+      }
+      p->stats.retargets++;
+      changed_px++;
+    }
+  }
+  return changed_px;
+}
+
+/* ============================================================================
+ * MONO_TILED helpers (exact per-pixel active mask + packed 4-bit 8x4 tile timers)
+ * ============================================================================ */
+
+static inline uint8_t prv_tiled_get_rem(const struct epd_fast_plan *p, uint32_t tile) {
+  const uint8_t b = p->mem.tile_map[tile >> 1];
+  return (tile & 1U) ? (uint8_t)(b >> 4) : (uint8_t)(b & 0x0FU);
+}
+
+static inline void prv_tiled_set_rem(struct epd_fast_plan *p, uint32_t tile, uint8_t val) {
+  uint8_t *b = &p->mem.tile_map[tile >> 1];
+  if (tile & 1U) {
+    *b = (uint8_t)((*b & 0x0FU) | ((val & 0x0FU) << 4));
+  } else {
+    *b = (uint8_t)((*b & 0xF0U) | (val & 0x0FU));
+  }
+}
+
+static uint32_t prv_tiled_submit_row(struct epd_fast_plan *p, uint16_t y, const uint8_t *row_1bpp) {
+  const uint32_t row_off = (uint32_t)y * p->row_bytes;
+  uint8_t *dst = p->mem.target + row_off;
+  if (memcmp(dst, row_1bpp, p->row_bytes) == 0) {
+    return 0U;
+  }
+  const uint32_t tile_row_base = (uint32_t)(y / EPD_FAST_POOL_TILE_H) * p->tile_w;
+  uint32_t changed_px = 0U;
+  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+    const uint8_t nxt = row_1bpp[bx];
+    const uint8_t diff = dst[bx] ^ nxt;
+    if (diff == 0U) {
+      continue;
+    }
+    dst[bx] = nxt;
+    p->mem.active[row_off + bx] |= diff;
+    const uint8_t b_p = (diff & (uint8_t)~nxt) ? p->cfg.mono_black_pulses : 0U;
+    const uint8_t w_p = (diff & nxt) ? p->cfg.mono_white_pulses : 0U;
+    const uint8_t need = b_p > w_p ? b_p : w_p;
+    const uint32_t tile = tile_row_base + bx;
+    const uint8_t old_rem = prv_tiled_get_rem(p, tile);
+    if (old_rem == 0U) {
+      p->pending++;
+    }
+    if (need > old_rem) {
+      prv_tiled_set_rem(p, tile, need);
+    }
+    const unsigned n = (unsigned)__builtin_popcount(diff);
+    p->stats.retargets += n;
+    changed_px += n;
+  }
+  return changed_px;
+}
+
+/* ============================================================================
+ * Row submission APIs (2bpp, 1bpp, ARGB2222)
+ * ============================================================================ */
+
+uint32_t epd_fast_plan_submit_row_2bpp(struct epd_fast_plan *p, uint16_t y,
+                                       const uint8_t *row_2bpp) {
+  if (!p->seeded || y >= p->height) {
+    return 0U;
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_FULL || p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    uint8_t row_1bpp[128]; /* Supports up to 1024 px width on stack. */
+    if (p->row_bytes > sizeof(row_1bpp)) {
+      return 0U;
+    }
+    for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+      const uint8_t a = row_2bpp[bx * 2U];
+      const uint8_t b = row_2bpp[bx * 2U + 1U];
+      row_1bpp[bx] = (uint8_t)((s_spill_lut[a] & 0xF0U) | (s_spill_lut[b] >> 4));
+    }
+    return (p->mode == EPD_FAST_PLAN_MONO_TILED) ? prv_tiled_submit_row(p, y, row_1bpp)
+                                                 : prv_mono_submit_row(p, y, row_1bpp);
+  }
+
+  const uint32_t row_stride = (uint32_t)p->width / 4U;
+  uint8_t *settled = p->mem.target + (uint32_t)y * row_stride;
+  if (memcmp(settled, row_2bpp, row_stride) == 0) {
+    return 0U;
+  }
+
+  uint32_t changed_px = 0U;
+  if (p->mode == EPD_FAST_PLAN_GRAY_FULL) {
+    const uint32_t row_px = (uint32_t)y * p->width;
+    const uint32_t row_mask = (uint32_t)y * p->row_bytes;
+    for (uint16_t g = 0; g < row_stride; ++g) {
+      const uint8_t inc = row_2bpp[g];
+      if (inc == settled[g]) {
+        continue;
+      }
+      settled[g] = inc;
+      const uint16_t x0 = (uint16_t)(g * 4U);
+      for (unsigned k = 0; k < 4U; ++k) {
+        const uint16_t x = (uint16_t)(x0 + k);
+        const uint32_t idx = row_px + x;
+        const uint8_t target = (uint8_t)((inc >> (k * 2U)) & 3U);
+        epd_fast_pixel_t pix = p->mem.pixels[idx];
+        if (target == pix.target) {
+          continue;
+        }
+        const bool was_pending = pix.remaining != 0U;
+        epd_fast_history_t *hist = p->mem.history ? &p->mem.history[idx] : nullptr;
+        prv_retarget(p, &pix, hist, target);
+        p->mem.pixels[idx] = pix;
+        const uint8_t bit = (uint8_t)(0x80U >> (x & 7U));
+        uint8_t *act = &p->mem.active[row_mask + (x >> 3)];
+        if (pix.remaining != 0U) {
+          *act |= bit;
+          if (!was_pending) {
+            p->pending++;
+          }
+        } else {
+          *act &= (uint8_t)~bit;
+          if (was_pending) {
+            p->pending--;
+          }
+        }
+        changed_px++;
+      }
+    }
+    return changed_px;
+  }
+
+  /* EPD_FAST_PLAN_GRAY_POOL: process 8 pixels (2 target bytes = 1 tile column) at a time. */
+  const uint16_t ty = (uint16_t)(y / EPD_FAST_POOL_TILE_H);
+  const unsigned ry = y % EPD_FAST_POOL_TILE_H;
+  for (uint16_t tx = 0; tx < p->tile_w; ++tx) {
+    const uint8_t n0 = row_2bpp[tx * 2U];
+    const uint8_t n1 = row_2bpp[tx * 2U + 1U];
+    if (n0 == settled[tx * 2U] && n1 == settled[tx * 2U + 1U]) {
+      continue;
+    }
+    /* Allocate slot BEFORE overwriting settled so unchanged neighbors inherit old settled shade. */
+    const uint8_t entry = prv_pool_alloc_tile(p, tx, ty);
+    settled[tx * 2U] = n0;
+    settled[tx * 2U + 1U] = n1;
+    const uint16_t packed2 = (uint16_t)n0 | ((uint16_t)n1 << 8);
+    if (entry >= POOL_REFINE_TAG) {
+      /* Reset spilled/refining tile countdown to full 7 pulses (pending already accounts for it).
+       */
+      p->mem.tile_map[(uint32_t)ty * p->tile_w + tx] = (uint8_t)(POOL_SPILL_TAG | 7U);
+      changed_px += 8U;
+      continue;
+    }
+    epd_fast_pixel_t *row_pix = prv_pool_slot(p, entry) + ry * EPD_FAST_POOL_TILE_W;
+    for (unsigned rx = 0; rx < EPD_FAST_POOL_TILE_W; ++rx) {
+      const uint8_t target = (uint8_t)((packed2 >> (rx * 2U)) & 3U);
+      if (target == row_pix[rx].target) {
+        continue;
+      }
+      const bool was_pending = row_pix[rx].remaining != 0U;
+      prv_retarget(p, &row_pix[rx], nullptr, target);
+      if (row_pix[rx].remaining != 0U && !was_pending) {
+        p->pending++;
+      } else if (row_pix[rx].remaining == 0U && was_pending) {
+        p->pending--;
+      }
+      changed_px++;
+    }
+  }
+  return changed_px;
+}
+
+uint32_t epd_fast_plan_submit_row_1bpp(struct epd_fast_plan *p, uint16_t y,
+                                       const uint8_t *row_1bpp) {
+  if (!p->seeded || y >= p->height) {
+    return 0U;
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_FULL) {
+    return prv_mono_submit_row(p, y, row_1bpp);
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    return prv_tiled_submit_row(p, y, row_1bpp);
+  }
+  uint8_t row_2bpp[256]; /* Supports up to 1024 px width on stack. */
+  if ((uint32_t)p->width / 4U > sizeof(row_2bpp)) {
+    return 0U;
+  }
+  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+    const uint8_t v = row_1bpp[bx];
+    uint8_t lo = 0U, hi = 0U;
+    if (v & 0x80U)
+      lo |= 0x03U;
+    if (v & 0x40U)
+      lo |= 0x0CU;
+    if (v & 0x20U)
+      lo |= 0x30U;
+    if (v & 0x10U)
+      lo |= 0xC0U;
+    if (v & 0x08U)
+      hi |= 0x03U;
+    if (v & 0x04U)
+      hi |= 0x0CU;
+    if (v & 0x02U)
+      hi |= 0x30U;
+    if (v & 0x01U)
+      hi |= 0xC0U;
+    row_2bpp[bx * 2U] = lo;
+    row_2bpp[bx * 2U + 1U] = hi;
+  }
+  return epd_fast_plan_submit_row_2bpp(p, y, row_2bpp);
+}
+
+uint32_t epd_fast_plan_submit_row_argb2222(struct epd_fast_plan *p, uint16_t y,
+                                           const uint8_t *argb_row, bool flip_x) {
+  if (!p->seeded || y >= p->height) {
+    return 0U;
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_TILED || p->mode == EPD_FAST_PLAN_MONO_FULL) {
+    uint8_t row_1bpp[128];
+    if (p->row_bytes > sizeof(row_1bpp)) {
+      return 0U;
+    }
+    epd_fast_plan_argb2222_row_to_1bpp(argb_row, p->width, y, flip_x, row_1bpp);
+    return (p->mode == EPD_FAST_PLAN_MONO_TILED) ? prv_tiled_submit_row(p, y, row_1bpp)
+                                                 : prv_mono_submit_row(p, y, row_1bpp);
+  }
+  uint8_t row_2bpp[256]; /* Supports up to 1024 px width on stack. */
+  const uint16_t row_stride = (uint16_t)(p->width / 4U);
+  if (row_stride > sizeof(row_2bpp)) {
+    return 0U;
+  }
+  if (!flip_x) {
+    for (uint16_t g = 0; g < row_stride; ++g) {
+      const uint8_t *q = argb_row + g * 4U;
+      uint32_t word;
+      memcpy(&word, q, sizeof(word));
+      if (word == 0xFFFFFFFFU) {
+        row_2bpp[g] = 0xFFU;
+      } else if (word == 0xC0C0C0C0U) {
+        row_2bpp[g] = 0x00U;
+      } else {
+        row_2bpp[g] =
+            (uint8_t)(s_rgb64_shade[q[0] & 0x3FU] | (s_rgb64_shade[q[1] & 0x3FU] << 2) |
+                      (s_rgb64_shade[q[2] & 0x3FU] << 4) | (s_rgb64_shade[q[3] & 0x3FU] << 6));
+      }
+    }
+  } else {
+    for (uint16_t g = 0; g < row_stride; ++g) {
+      const uint16_t rx = (uint16_t)(p->width - 1U - g * 4U);
+      row_2bpp[g] = (uint8_t)(s_rgb64_shade[argb_row[rx] & 0x3FU] |
+                              (s_rgb64_shade[argb_row[rx - 1U] & 0x3FU] << 2) |
+                              (s_rgb64_shade[argb_row[rx - 2U] & 0x3FU] << 4) |
+                              (s_rgb64_shade[argb_row[rx - 3U] & 0x3FU] << 6));
+    }
+  }
+  return epd_fast_plan_submit_row_2bpp(p, y, row_2bpp);
+}
+
+/* ============================================================================
+ * Scan bounds, band mask emission, and post-scan commit
+ * ============================================================================ */
+
+static inline bool prv_spill_tile_has_bw(const struct epd_fast_plan *p, uint32_t tile) {
+  const uint16_t ty = (uint16_t)(tile / p->tile_w);
+  const uint16_t tx = (uint16_t)(tile % p->tile_w);
+  const uint16_t y0 = (uint16_t)(ty * EPD_FAST_POOL_TILE_H);
+  const uint32_t row_2bpp = (uint32_t)p->width / 4U;
+  for (uint16_t ry = 0; ry < EPD_FAST_POOL_TILE_H && (uint32_t)y0 + ry < p->height; ++ry) {
+    const uint8_t *settled = p->mem.target + (uint32_t)(y0 + ry) * row_2bpp;
+    const uint16_t packed2 = (uint16_t)settled[tx * 2U] | ((uint16_t)settled[tx * 2U + 1U] << 8);
+    /* Bit 2k of (packed2 ^ (packed2 >> 1)) & 0x5555 is 0 iff shade k is K(00) or W(11). */
+    if (((packed2 ^ (packed2 >> 1)) & 0x5555U) != 0x5555U) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static inline uint32_t prv_emit_row_gray_full(const struct epd_fast_plan *p, uint16_t y,
+                                              bool follow, uint8_t *blk, uint8_t *wht) {
+  const uint32_t row_mask = (uint32_t)y * p->row_bytes;
+  const uint32_t row_px = (uint32_t)y * p->width;
+  const uint16_t hold_mask = p->cfg.hold_mask;
+  uint32_t driven = 0U;
+  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+    uint8_t bits = p->mem.active[row_mask + bx];
+    uint8_t b = 0U, w = 0U;
+    while (bits != 0U) {
+      const unsigned tz = (unsigned)__builtin_ctz(bits);
+      const uint8_t bit = (uint8_t)(1U << tz);
+      const unsigned x = (unsigned)bx * 8U + (7U - tz);
+      bool lighten = false;
+      if (prv_pixel_drive(p->mem.pixels[row_px + x], hold_mask, follow, &lighten)) {
+        if (lighten) {
+          w |= bit;
+        } else {
+          b |= bit;
+        }
+        driven++;
+      }
+      bits &= (uint8_t)~bit;
+    }
+    if (blk != nullptr) {
+      blk[bx] = b;
+    }
+    if (wht != nullptr) {
+      wht[bx] = w;
+    }
+  }
+  return driven;
+}
+
+static inline uint32_t prv_emit_row_gray_pool(const struct epd_fast_plan *p, uint16_t y,
+                                              bool follow, uint8_t *blk, uint8_t *wht) {
+  const uint16_t ty = (uint16_t)(y / EPD_FAST_POOL_TILE_H);
+  const unsigned ry = y % EPD_FAST_POOL_TILE_H;
+  const uint8_t *trow = p->mem.tile_map + (uint32_t)ty * p->tile_w;
+  const uint32_t row_2bpp = (uint32_t)p->width / 4U;
+  const uint8_t *settled = p->mem.target + (uint32_t)y * row_2bpp;
+  const uint16_t hold_mask = p->cfg.hold_mask;
+  const bool need_count = (blk == nullptr && wht == nullptr);
+  uint32_t driven = 0U;
+
+  for (uint16_t tx = 0; tx < p->tile_w; ++tx) {
+    const uint8_t entry = trow[tx];
+    uint8_t b = 0U, w = 0U;
+    if (entry == 0U) {
+      /* Settled tile: zero drive. */
+    } else if (entry >= POOL_SPILL_TAG) {
+      const uint8_t rem = (uint8_t)(entry & 0x0FU);
+      if (rem != 0U && !(follow && rem <= 1U)) {
+        const uint8_t n0 = settled[tx * 2U];
+        const uint8_t n1 = settled[tx * 2U + 1U];
+        if (!follow && rem > 3U) {
+          w = (uint8_t)((s_spill_lut[n0] & 0xF0U) | (s_spill_lut[n1] >> 4));
+          b = (uint8_t)~w;
+        } else {
+          w = (uint8_t)((s_spill_lut[n0] << 4) | (s_spill_lut[n1] & 0x0FU));
+          b = (uint8_t)((s_spill_lut[(uint8_t)~n0] << 4) | (s_spill_lut[(uint8_t)~n1] & 0x0FU));
+        }
+        if (need_count) {
+          driven += (unsigned)__builtin_popcount((uint8_t)(b | w));
+        }
+      }
+    } else if (entry >= POOL_REFINE_TAG) {
+      /* Post-clean gray refinement: L(2) gets Black pulses, D(1) gets White, K/W hold 0 V. */
+      const uint8_t rem = (uint8_t)(entry & 0x0FU);
+      if (!follow && rem != 0U) {
+        const uint8_t n0 = settled[tx * 2U];
+        const uint8_t n1 = settled[tx * 2U + 1U];
+        const uint8_t all_w = (uint8_t)((s_spill_lut[n0] & 0xF0U) | (s_spill_lut[n1] >> 4));
+        const uint8_t bw_w = (uint8_t)((s_spill_lut[n0] << 4) | (s_spill_lut[n1] & 0x0FU));
+        const uint8_t bw_k =
+            (uint8_t)((s_spill_lut[(uint8_t)~n0] << 4) | (s_spill_lut[(uint8_t)~n1] & 0x0FU));
+        b = (uint8_t)(all_w & (uint8_t)~bw_w);
+        w = (uint8_t)((uint8_t)(~all_w) & (uint8_t)~bw_k);
+        if (need_count) {
+          driven += (unsigned)__builtin_popcount((uint8_t)(b | w));
+        }
+      }
+    } else {
+      const epd_fast_pixel_t *pix = prv_pool_slot(p, entry) + ry * EPD_FAST_POOL_TILE_W;
+      uint8_t bit = 0x80U;
+      for (unsigned rx = 0; rx < EPD_FAST_POOL_TILE_W; ++rx, bit >>= 1) {
+        const epd_fast_pixel_t px = pix[rx];
+        if (px.remaining == 0U) {
+          continue;
+        }
+        if (follow &&
+            (px.remaining <= 1U || ((hold_mask >> (px.source * 4U + px.target)) & 1U) != 0U)) {
+          continue;
+        }
+        if (((unsigned)px.target * 64U) > px.level) {
+          w |= bit;
+        } else {
+          b |= bit;
+        }
+        if (need_count) {
+          driven++;
+        }
+      }
+    }
+    if (blk != nullptr) {
+      blk[tx] = b;
+    }
+    if (wht != nullptr) {
+      wht[tx] = w;
+    }
+  }
+  return driven;
+}
+
+static inline uint32_t prv_emit_row_mono(const struct epd_fast_plan *p, uint16_t y, bool follow,
+                                         uint8_t *blk, uint8_t *wht) {
+  const uint32_t row_off = (uint32_t)y * p->row_bytes;
+  const uint32_t plane_sz = (uint32_t)p->row_bytes * p->height;
+  const uint8_t *c0 = p->mem.mono_counts + row_off;
+  const uint8_t *c1 = c0 + plane_sz;
+  const uint8_t *c2 = c1 + plane_sz;
+  const uint8_t *c3 = c2 + plane_sz;
+  const uint8_t *tgt = p->mem.target + row_off;
+  /* For MONO, K->W is bit 3 and W->K is bit 12 in hold_mask. */
+  const bool allow_w_follow = (p->cfg.hold_mask & (1U << 3)) == 0U;
+  const bool allow_b_follow = (p->cfg.hold_mask & (1U << 12)) == 0U;
+  uint32_t driven = 0U;
+  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+    /* Primary drives whenever count >= 1; follow drives whenever count >= 2 (c1|c2|c3 != 0). */
+    const uint8_t active =
+        follow ? (uint8_t)(c1[bx] | c2[bx] | c3[bx]) : (uint8_t)(c0[bx] | c1[bx] | c2[bx] | c3[bx]);
+    const uint8_t t = tgt[bx];
+    const uint8_t w = (!follow || allow_w_follow) ? (uint8_t)(active & t) : 0U;
+    const uint8_t b = (!follow || allow_b_follow) ? (uint8_t)(active & (uint8_t)(~t)) : 0U;
+    if (blk != nullptr) {
+      blk[bx] = b;
+    }
+    if (wht != nullptr) {
+      wht[bx] = w;
+    }
+    driven += (unsigned)__builtin_popcount((uint8_t)(b | w));
+  }
+  return driven;
+}
+
+static inline uint32_t prv_emit_row_mono_tiled(const struct epd_fast_plan *p, uint16_t y,
+                                               bool follow, uint8_t *blk, uint8_t *wht) {
+  const bool allow_follow = (p->cfg.hold_mask & ((1U << 3) | (1U << 12))) == 0U;
+  if (follow && !allow_follow) {
+    if (blk != nullptr) {
+      memset(blk, 0, p->row_bytes);
+    }
+    if (wht != nullptr) {
+      memset(wht, 0, p->row_bytes);
+    }
+    return 0U;
+  }
+  const uint32_t row_off = (uint32_t)y * p->row_bytes;
+  const uint32_t tile_row_base = (uint32_t)(y / EPD_FAST_POOL_TILE_H) * p->tile_w;
+  const uint8_t *act = p->mem.active + row_off;
+  const uint8_t *tgt = p->mem.target + row_off;
+  const bool need_count = (blk == nullptr && wht == nullptr);
+  uint32_t driven = 0U;
+  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+    uint8_t b = 0U, w = 0U;
+    const uint8_t a = act[bx];
+    if (a != 0U) {
+      const uint8_t rem = prv_tiled_get_rem(p, tile_row_base + bx);
+      if (rem != 0U && !(follow && rem <= 1U)) {
+        const uint8_t t = tgt[bx];
+        w = (uint8_t)(a & t);
+        b = (uint8_t)(a & (uint8_t)~t);
+        if (need_count) {
+          driven += (unsigned)__builtin_popcount((uint8_t)(b | w));
+        }
+      }
+    }
+    if (blk != nullptr) {
+      blk[bx] = b;
+    }
+    if (wht != nullptr) {
+      wht[bx] = w;
+    }
+  }
+  return driven;
+}
+
+uint32_t epd_fast_plan_scan_bounds(const struct epd_fast_plan *p, bool follow, uint16_t *first_row,
+                                   uint16_t *last_row) {
+  uint16_t first = p->height;
+  uint16_t last = 0U;
+  uint32_t total = 0U;
+
+  if (!p->seeded || p->pending == 0U) {
+    *first_row = p->height;
+    *last_row = 0U;
+    return 0U;
+  }
+
+  if (p->mode == EPD_FAST_PLAN_GRAY_POOL) {
+    for (uint16_t ty = 0; ty < p->tile_h; ++ty) {
+      const uint8_t *trow = p->mem.tile_map + (uint32_t)ty * p->tile_w;
+      bool any_tile = false;
+      for (uint16_t tx = 0; tx < p->tile_w; ++tx) {
+        if (trow[tx] != 0U) {
+          any_tile = true;
+          break;
+        }
+      }
+      if (!any_tile) {
+        continue;
+      }
+      const uint16_t y_base = (uint16_t)(ty * EPD_FAST_POOL_TILE_H);
+      for (uint16_t ry = 0; ry < EPD_FAST_POOL_TILE_H && (uint16_t)(y_base + ry) < p->height;
+           ++ry) {
+        const uint16_t y = (uint16_t)(y_base + ry);
+        const uint32_t d = prv_emit_row_gray_pool(p, y, follow, nullptr, nullptr);
+        if (d != 0U) {
+          if (first == p->height) {
+            first = y;
+          }
+          last = y;
+          total += d;
+        }
+      }
+    }
+    *first_row = first;
+    *last_row = last;
+    return total;
+  }
+
+  if (p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    const bool allow_follow = (p->cfg.hold_mask & ((1U << 3) | (1U << 12))) == 0U;
+    if (follow && !allow_follow) {
+      *first_row = p->height;
+      *last_row = 0U;
+      return 0U;
+    }
+    for (uint16_t ty = 0; ty < p->tile_h; ++ty) {
+      const uint32_t tile_row_base = (uint32_t)ty * p->tile_w;
+      bool any_tile = false;
+      for (uint16_t tx = 0; tx < p->tile_w; ++tx) {
+        const uint8_t rem = prv_tiled_get_rem(p, tile_row_base + tx);
+        if (rem != 0U && !(follow && rem <= 1U)) {
+          any_tile = true;
+          break;
+        }
+      }
+      if (!any_tile) {
+        continue;
+      }
+      const uint16_t y_base = (uint16_t)(ty * EPD_FAST_POOL_TILE_H);
+      for (uint16_t ry = 0; ry < EPD_FAST_POOL_TILE_H && (uint16_t)(y_base + ry) < p->height;
+           ++ry) {
+        const uint16_t y = (uint16_t)(y_base + ry);
+        const uint32_t d = prv_emit_row_mono_tiled(p, y, follow, nullptr, nullptr);
+        if (d != 0U) {
+          if (first == p->height) {
+            first = y;
+          }
+          last = y;
+          total += d;
+        }
+      }
+    }
+    *first_row = first;
+    *last_row = last;
+    return total;
+  }
+
+  for (uint16_t y = 0; y < p->height; ++y) {
+    uint32_t d;
+    if (p->mode == EPD_FAST_PLAN_GRAY_FULL) {
+      d = prv_emit_row_gray_full(p, y, follow, nullptr, nullptr);
+    } else {
+      d = prv_emit_row_mono(p, y, follow, nullptr, nullptr);
+    }
+    if (d != 0U) {
+      if (first == p->height) {
+        first = y;
+      }
+      last = y;
+      total += d;
+    }
+  }
+  *first_row = first;
+  *last_row = last;
+  return total;
+}
+
+void epd_fast_plan_emit_band(const struct epd_fast_plan *p, uint16_t y0, uint16_t rows, bool follow,
+                             uint8_t *black_out, uint8_t *white_out) {
+  for (uint16_t r = 0; r < rows && (uint32_t)y0 + r < p->height; ++r) {
+    const uint16_t y = (uint16_t)(y0 + r);
+    uint8_t *blk = black_out ? black_out + (uint32_t)r * p->row_bytes : nullptr;
+    uint8_t *wht = white_out ? white_out + (uint32_t)r * p->row_bytes : nullptr;
+    if (p->mode == EPD_FAST_PLAN_GRAY_FULL) {
+      (void)prv_emit_row_gray_full(p, y, follow, blk, wht);
+    } else if (p->mode == EPD_FAST_PLAN_GRAY_POOL) {
+      (void)prv_emit_row_gray_pool(p, y, follow, blk, wht);
+    } else if (p->mode == EPD_FAST_PLAN_MONO_TILED) {
+      (void)prv_emit_row_mono_tiled(p, y, follow, blk, wht);
+    } else {
+      (void)prv_emit_row_mono(p, y, follow, blk, wht);
+    }
+  }
+}
+
+void epd_fast_plan_commit(struct epd_fast_plan *p, bool had_primary_drive, bool did_follow) {
+  if (!p->seeded) {
+    return;
+  }
+  if (!had_primary_drive) {
+    /* All-HOLD trailing scan finished cleanly. */
+    p->hold_end_pending = false;
+    if (p->mode == EPD_FAST_PLAN_GRAY_POOL && p->pending != 0U) {
+      for (uint32_t tile = 0; tile < p->tiles; ++tile) {
+        const uint8_t entry = p->mem.tile_map[tile];
+        if (entry >= POOL_SPILL_TAG && (uint8_t)(entry & 0x0FU) <= 3U &&
+            !prv_spill_tile_has_bw(p, tile)) {
+          p->mem.tile_map[tile] = 0U;
+          p->pending--;
+        }
+      }
+    }
+    return;
+  }
+
+  const uint16_t hold_mask = p->cfg.hold_mask;
+  bool follow_drove_any = false;
+
+  if (p->mode == EPD_FAST_PLAN_GRAY_FULL) {
+    const uint32_t mono_bytes = (uint32_t)p->row_bytes * p->height;
+    for (uint32_t byte = 0; byte < mono_bytes; ++byte) {
+      uint8_t active = p->mem.active[byte];
+      uint8_t bits = active;
+      while (bits != 0U) {
+        const unsigned tz = (unsigned)__builtin_ctz(bits);
+        const uint8_t bit = (uint8_t)(1U << tz);
+        const uint32_t idx = byte * 8U + (7U - tz);
+        epd_fast_pixel_t pix = p->mem.pixels[idx];
+        bool dummy = false;
+        if (did_follow && prv_pixel_drive(pix, hold_mask, true, &dummy)) {
+          follow_drove_any = true;
+        }
+        epd_fast_history_t *hist = p->mem.history ? &p->mem.history[idx] : nullptr;
+        prv_pixel_commit(&pix, hist, hold_mask, did_follow);
+        p->mem.pixels[idx] = pix;
+        if (pix.remaining == 0U) {
+          active &= (uint8_t)~bit;
+          p->pending--;
+        }
+        bits &= (uint8_t)~bit;
+      }
+      if (active != p->mem.active[byte]) {
+        p->mem.active[byte] = active;
+      }
+    }
+  } else if (p->mode == EPD_FAST_PLAN_GRAY_POOL) {
+    for (uint32_t tile = 0; tile < p->tiles; ++tile) {
+      const uint8_t entry = p->mem.tile_map[tile];
+      if (entry == 0U) {
+        continue;
+      }
+      if (entry >= POOL_SPILL_TAG) {
+        uint8_t rem = (uint8_t)(entry & 0x0FU);
+        const bool has_bw = prv_spill_tile_has_bw(p, tile);
+        const uint8_t step = (did_follow && rem > 1U && has_bw) ? 2U : 1U;
+        if (step == 2U) {
+          follow_drove_any = true;
+        }
+        rem = (rem > step) ? (uint8_t)(rem - step) : 0U;
+        if (rem == 0U || (rem <= 3U && !has_bw)) {
+          p->mem.tile_map[tile] = 0U;
+          p->pending--;
+        } else {
+          p->mem.tile_map[tile] = (uint8_t)(POOL_SPILL_TAG | rem);
+        }
+        continue;
+      }
+      if (entry >= POOL_REFINE_TAG) {
+        uint8_t rem = (uint8_t)(entry & 0x0FU);
+        rem = (rem > 1U) ? (uint8_t)(rem - 1U) : 0U;
+        if (rem == 0U) {
+          p->mem.tile_map[tile] = 0U;
+          p->pending--;
+        } else {
+          p->mem.tile_map[tile] = (uint8_t)(POOL_REFINE_TAG | rem);
+        }
+        continue;
+      }
+      epd_fast_pixel_t *pix = prv_pool_slot(p, entry);
+      bool any_left = false;
+      for (unsigned k = 0; k < EPD_FAST_POOL_TILE_PX; ++k) {
+        if (pix[k].remaining == 0U) {
+          continue;
+        }
+        bool dummy = false;
+        if (did_follow && prv_pixel_drive(pix[k], hold_mask, true, &dummy)) {
+          follow_drove_any = true;
+        }
+        prv_pixel_commit(&pix[k], nullptr, hold_mask, did_follow);
+        if (pix[k].remaining == 0U) {
+          p->pending--;
+        } else {
+          any_left = true;
+        }
+      }
+      if (!any_left) {
+        prv_pool_free_tile(p, tile, entry);
+      }
+    }
+  } else if (p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    const bool allow_follow = (hold_mask & ((1U << 3) | (1U << 12))) == 0U;
+    for (uint16_t ty = 0; ty < p->tile_h; ++ty) {
+      const uint16_t y0 = (uint16_t)(ty * EPD_FAST_POOL_TILE_H);
+      const uint32_t tile_row_base = (uint32_t)ty * p->tile_w;
+      for (uint16_t tx = 0; tx < p->tile_w; ++tx) {
+        const uint32_t tile = tile_row_base + tx;
+        uint8_t rem = prv_tiled_get_rem(p, tile);
+        if (rem == 0U) {
+          continue;
+        }
+        const uint8_t step = (did_follow && allow_follow && rem > 1U) ? 2U : 1U;
+        if (step == 2U) {
+          follow_drove_any = true;
+        }
+        rem = (rem > step) ? (uint8_t)(rem - step) : 0U;
+        prv_tiled_set_rem(p, tile, rem);
+        if (rem == 0U) {
+          p->pending--;
+          for (uint16_t ry = 0; ry < EPD_FAST_POOL_TILE_H && (uint32_t)y0 + ry < p->height; ++ry) {
+            p->mem.active[(uint32_t)(y0 + ry) * p->row_bytes + tx] = 0U;
+          }
+        }
+      }
+    }
+  } else {
+    /* EPD_FAST_PLAN_MONO_FULL: bit-sliced decrement by 1 or 2. */
+    const uint32_t plane_sz = (uint32_t)p->row_bytes * p->height;
+    const bool allow_w_follow = (hold_mask & (1U << 3)) == 0U;
+    const bool allow_b_follow = (hold_mask & (1U << 12)) == 0U;
+    uint32_t new_pending = 0U;
+    for (uint32_t bi = 0; bi < plane_sz; ++bi) {
+      uint8_t c0 = p->mem.mono_counts[bi];
+      uint8_t c1 = p->mem.mono_counts[plane_sz + bi];
+      uint8_t c2 = p->mem.mono_counts[2U * plane_sz + bi];
+      uint8_t c3 = p->mem.mono_counts[3U * plane_sz + bi];
+      uint8_t active = (uint8_t)(c0 | c1 | c2 | c3);
+      if (active == 0U) {
+        continue;
+      }
+      /* First decrement (primary pulse): subtract 1 from every active pixel. */
+      uint8_t borrow = active;
+      uint8_t o0 = c0;
+      c0 ^= borrow;
+      borrow &= (uint8_t)~o0;
+      uint8_t o1 = c1;
+      c1 ^= borrow;
+      borrow &= (uint8_t)~o1;
+      uint8_t o2 = c2;
+      c2 ^= borrow;
+      borrow &= (uint8_t)~o2;
+      c3 ^= borrow;
+
+      /* Second decrement (follow-up pulse): only where pre-primary count >= 2 and allowed. */
+      if (did_follow) {
+        const uint8_t t = p->mem.target[bi];
+        const uint8_t eligible =
+            (uint8_t)((allow_w_follow ? t : 0U) | (allow_b_follow ? (uint8_t)~t : 0U));
+        uint8_t f_borrow = (uint8_t)((c0 | c1 | c2 | c3) & eligible);
+        if (f_borrow != 0U) {
+          follow_drove_any = true;
+          o0 = c0;
+          c0 ^= f_borrow;
+          f_borrow &= (uint8_t)~o0;
+          o1 = c1;
+          c1 ^= f_borrow;
+          f_borrow &= (uint8_t)~o1;
+          o2 = c2;
+          c2 ^= f_borrow;
+          f_borrow &= (uint8_t)~o2;
+          c3 ^= f_borrow;
+        }
+      }
+      p->mem.mono_counts[bi] = c0;
+      p->mem.mono_counts[plane_sz + bi] = c1;
+      p->mem.mono_counts[2U * plane_sz + bi] = c2;
+      p->mem.mono_counts[3U * plane_sz + bi] = c3;
+      new_pending += (unsigned)__builtin_popcount((uint8_t)(c0 | c1 | c2 | c3));
+    }
+    p->pending = new_pending;
+  }
+
+  /* Match InkBoy fast_display.c: need a trailing all-HOLD scan unless follow-up already sent 0/0.
+   */
+  p->hold_end_pending = (!did_follow || follow_drove_any);
+}
+
+void epd_fast_plan_emit_binary_band(const struct epd_fast_plan *p, uint16_t y0, uint16_t rows,
+                                    uint8_t *binary_out) {
+  if (p->mode == EPD_FAST_PLAN_MONO_FULL || p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    for (uint16_t r = 0; r < rows && (uint32_t)y0 + r < p->height; ++r) {
+      memcpy(binary_out + (uint32_t)r * p->row_bytes,
+             p->mem.target + (uint32_t)(y0 + r) * p->row_bytes, p->row_bytes);
+    }
+    return;
+  }
+  const uint32_t row_2bpp = (uint32_t)p->width / 4U;
+  for (uint16_t r = 0; r < rows && (uint32_t)y0 + r < p->height; ++r) {
+    const uint8_t *src = p->mem.target + (uint32_t)(y0 + r) * row_2bpp;
+    uint8_t *dst = binary_out + (uint32_t)r * p->row_bytes;
+    for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+      const uint8_t a = src[bx * 2U];
+      const uint8_t b = src[bx * 2U + 1U];
+      dst[bx] = (uint8_t)((s_spill_lut[a] & 0xF0U) | (s_spill_lut[b] >> 4));
+    }
+  }
+}
+
+void epd_fast_plan_export_binary(const struct epd_fast_plan *p, uint8_t *binary_1bpp) {
+  epd_fast_plan_emit_binary_band(p, 0U, p->height, binary_1bpp);
+}
+
+void epd_fast_plan_store_row_2bpp(struct epd_fast_plan *p, uint16_t y, const uint8_t *row_2bpp) {
+  if (y >= p->height) {
+    return;
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_FULL || p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    uint8_t *dst = p->mem.target + (uint32_t)y * p->row_bytes;
+    for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+      const uint8_t a = row_2bpp[bx * 2U];
+      const uint8_t b = row_2bpp[bx * 2U + 1U];
+      dst[bx] = (uint8_t)((s_spill_lut[a] & 0xF0U) | (s_spill_lut[b] >> 4));
+    }
+    return;
+  }
+  const uint32_t row_stride = (uint32_t)p->width / 4U;
+  memcpy(p->mem.target + (uint32_t)y * row_stride, row_2bpp, row_stride);
+}
+
+void epd_fast_plan_store_row_1bpp(struct epd_fast_plan *p, uint16_t y, const uint8_t *row_1bpp) {
+  if (y >= p->height) {
+    return;
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_FULL || p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    memcpy(p->mem.target + (uint32_t)y * p->row_bytes, row_1bpp, p->row_bytes);
+    return;
+  }
+  const uint32_t row_stride = (uint32_t)p->width / 4U;
+  uint8_t *dst = p->mem.target + (uint32_t)y * row_stride;
+  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
+    const uint8_t v = row_1bpp[bx];
+    uint8_t lo = 0U, hi = 0U;
+    if (v & 0x80U)
+      lo |= 0x03U;
+    if (v & 0x40U)
+      lo |= 0x0CU;
+    if (v & 0x20U)
+      lo |= 0x30U;
+    if (v & 0x10U)
+      lo |= 0xC0U;
+    if (v & 0x08U)
+      hi |= 0x03U;
+    if (v & 0x04U)
+      hi |= 0x0CU;
+    if (v & 0x02U)
+      hi |= 0x30U;
+    if (v & 0x01U)
+      hi |= 0xC0U;
+    dst[bx * 2U] = lo;
+    dst[bx * 2U + 1U] = hi;
+  }
+}
+
+void epd_fast_plan_store_row_argb2222(struct epd_fast_plan *p, uint16_t y, const uint8_t *argb_row,
+                                      bool flip_x) {
+  if (y >= p->height) {
+    return;
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_TILED || p->mode == EPD_FAST_PLAN_MONO_FULL) {
+    epd_fast_plan_argb2222_row_to_1bpp(argb_row, p->width, y, flip_x,
+                                       p->mem.target + (uint32_t)y * p->row_bytes);
+    return;
+  }
+  uint8_t row_2bpp[256];
+  const uint16_t row_stride = (uint16_t)(p->width / 4U);
+  if (row_stride > sizeof(row_2bpp)) {
+    return;
+  }
+  if (!flip_x) {
+    for (uint16_t g = 0; g < row_stride; ++g) {
+      const uint8_t *q = argb_row + g * 4U;
+      uint32_t word;
+      memcpy(&word, q, sizeof(word));
+      if (word == 0xFFFFFFFFU) {
+        row_2bpp[g] = 0xFFU;
+      } else if (word == 0xC0C0C0C0U) {
+        row_2bpp[g] = 0x00U;
+      } else {
+        row_2bpp[g] =
+            (uint8_t)(s_rgb64_shade[q[0] & 0x3FU] | (s_rgb64_shade[q[1] & 0x3FU] << 2) |
+                      (s_rgb64_shade[q[2] & 0x3FU] << 4) | (s_rgb64_shade[q[3] & 0x3FU] << 6));
+      }
+    }
+  } else {
+    for (uint16_t g = 0; g < row_stride; ++g) {
+      const uint16_t rx = (uint16_t)(p->width - 1U - g * 4U);
+      row_2bpp[g] = (uint8_t)(s_rgb64_shade[argb_row[rx] & 0x3FU] |
+                              (s_rgb64_shade[argb_row[rx - 1U] & 0x3FU] << 2) |
+                              (s_rgb64_shade[argb_row[rx - 2U] & 0x3FU] << 4) |
+                              (s_rgb64_shade[argb_row[rx - 3U] & 0x3FU] << 6));
+    }
+  }
+  epd_fast_plan_store_row_2bpp(p, y, row_2bpp);
+}
+
+void epd_fast_plan_seed_from_target(struct epd_fast_plan *p) {
+  const uint32_t mono_bytes = (uint32_t)p->row_bytes * p->height;
+  p->pending = 0U;
+  p->hold_end_pending = false;
+
+  if (p->mode == EPD_FAST_PLAN_MONO_FULL) {
+    memset(p->mem.mono_counts, 0, 4U * mono_bytes);
+    p->seeded = true;
+    return;
+  }
+  if (p->mode == EPD_FAST_PLAN_MONO_TILED) {
+    memset(p->mem.active, 0, mono_bytes);
+    memset(p->mem.tile_map, 0, (p->tiles + 1U) / 2U);
+    p->seeded = true;
+    return;
+  }
+
+  const uint32_t row_2bpp = (uint32_t)p->width / 4U;
+  if (p->mode == EPD_FAST_PLAN_GRAY_FULL) {
+    memset(p->mem.active, 0, mono_bytes);
+    for (uint16_t y = 0; y < p->height; ++y) {
+      const uint8_t *src = p->mem.target + (uint32_t)y * row_2bpp;
+      const uint32_t row_px = (uint32_t)y * p->width;
+      const uint32_t row_mask = (uint32_t)y * p->row_bytes;
+      for (uint16_t x = 0; x < p->width; ++x) {
+        const uint8_t target = (uint8_t)((src[x >> 2] >> ((x & 3U) * 2U)) & 3U);
+        const uint8_t phys = target >= 2U ? 3U : 0U;
+        const uint32_t idx = row_px + x;
+        epd_fast_pixel_t pix = {
+          .level = (uint8_t)(phys * 64U),
+          .remaining = 0U,
+          .target = phys,
+          .source = phys,
+        };
+        if (p->mem.history != nullptr) {
+          p->mem.history[idx] = (epd_fast_history_t){.origin = 4U};
+        }
+        if (target != phys) {
+          prv_retarget(p, &pix, p->mem.history ? &p->mem.history[idx] : nullptr, target);
+          if (pix.remaining != 0U) {
+            p->mem.active[row_mask + (x >> 3)] |= (uint8_t)(0x80U >> (x & 7U));
+            p->pending++;
+          }
+        }
+        p->mem.pixels[idx] = pix;
+      }
+    }
+    p->seeded = true;
+    return;
+  }
+
+  /* EPD_FAST_PLAN_GRAY_POOL: reset pool, then queue only tiles containing D(1) or L(2). */
+  memset(p->mem.tile_map, 0, p->tiles);
+  for (uint8_t s = 0; s < p->pool_slots; ++s) {
+    p->mem.pool_free[s] = (uint8_t)(p->pool_slots - 1U - s);
+  }
+  p->slots_free = p->pool_slots;
+  p->seeded = true;
+
+  for (uint16_t ty = 0; ty < p->tile_h; ++ty) {
+    const uint16_t y0 = (uint16_t)(ty * EPD_FAST_POOL_TILE_H);
+    for (uint16_t tx = 0; tx < p->tile_w; ++tx) {
+      bool has_gray = false;
+      for (unsigned ry = 0; ry < EPD_FAST_POOL_TILE_H && !has_gray; ++ry) {
+        const uint16_t y = (uint16_t)(y0 + ry);
+        if (y >= p->height) {
+          break;
+        }
+        const uint8_t *src = p->mem.target + (uint32_t)y * row_2bpp + tx * 2U;
+        const uint16_t packed2 = (uint16_t)src[0] | ((uint16_t)src[1] << 8);
+        for (unsigned rx = 0; rx < EPD_FAST_POOL_TILE_W; ++rx) {
+          const uint8_t s = (uint8_t)((packed2 >> (rx * 2U)) & 3U);
+          if (s == 1U || s == 2U) {
+            has_gray = true;
+            break;
+          }
+        }
+      }
+      if (!has_gray) {
+        continue;
+      }
+      const uint8_t entry = prv_pool_alloc_tile(p, tx, ty);
+      if (entry >= POOL_SPILL_TAG) {
+        /* Spilled post-clean tile refines only L(2) Black and D(1) White for 2 PAIR HOLD pulses. */
+        p->mem.tile_map[(uint32_t)ty * p->tile_w + tx] = (uint8_t)(POOL_REFINE_TAG | 2U);
+        continue;
+      }
+      epd_fast_pixel_t *pix = prv_pool_slot(p, entry);
+      for (unsigned ry = 0; ry < EPD_FAST_POOL_TILE_H; ++ry) {
+        const uint16_t y = (uint16_t)(y0 + ry);
+        if (y >= p->height) {
+          continue;
+        }
+        const uint8_t *src = p->mem.target + (uint32_t)y * row_2bpp + tx * 2U;
+        const uint16_t packed2 = (uint16_t)src[0] | ((uint16_t)src[1] << 8);
+        for (unsigned rx = 0; rx < EPD_FAST_POOL_TILE_W; ++rx) {
+          const uint8_t target = (uint8_t)((packed2 >> (rx * 2U)) & 3U);
+          const uint8_t phys = target >= 2U ? 3U : 0U;
+          epd_fast_pixel_t *vp = &pix[ry * EPD_FAST_POOL_TILE_W + rx];
+          *vp = (epd_fast_pixel_t){
+            .level = (uint8_t)(phys * 64U),
+            .remaining = 0U,
+            .target = phys,
+            .source = phys,
+          };
+          if (target != phys) {
+            prv_retarget(p, vp, nullptr, target);
+            if (vp->remaining != 0U) {
+              p->pending++;
+            }
+          }
+        }
+      }
+    }
+  }
+}
