@@ -137,6 +137,7 @@ static void prv_poll(void) {
     SDL_RenderSetLogicalSize(s_renderer, s_width, s_height);
     s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                                   s_width, s_height);
+    SDL_StartTextInput();
   }
   SDL_UpdateTexture(s_texture, nullptr, s_fb, s_width * (int)sizeof(uint32_t));
   s_dirty = false;
@@ -179,7 +180,14 @@ static void prv_exit(void) {
 
 POSIX_HOST_HOOK(.poll = prv_poll, .exit = prv_exit)
 
+__attribute__((weak)) bool input_sdl_text_active(void) {
+  return false;
+}
+
 static void prv_handle_event(const SDL_Event *event) {
+  if (input_sdl_text_active()) {
+    return;
+  }
   if (event->type == SDL_KEYDOWN && !event->key.repeat && event->key.keysym.sym == SDLK_l &&
       !(event->key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT))) {
     display_sdl_bottom_set_sunlight(!s_sunlight);

@@ -29,6 +29,42 @@ static int prv_sdl_key_to_key(SDL_Keycode key) {
 }
 
 static void prv_handle_event(const SDL_Event *event) {
+  if (input_sdl_text_active()) {
+    if (event->type == SDL_TEXTINPUT) {
+      for (const char *p = event->text.text; *p; p++) {
+        uint8_t c = (uint8_t)*p;
+        if (c >= 0x20 && c <= 0x7e) {
+          input_sdl_text_char(c);
+        }
+      }
+      return;
+    }
+    if (event->type == SDL_KEYDOWN) {
+      if (event->key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) {
+        return;
+      }
+      switch (event->key.keysym.sym) {
+        case SDLK_BACKSPACE:
+          input_sdl_text_char('\b');
+          return;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+          if (!event->key.repeat) {
+            input_sdl_text_char('\r');
+          }
+          return;
+        case SDLK_ESCAPE:
+          if (!event->key.repeat) {
+            input_sdl_text_char(0x1b);
+          }
+          return;
+        default:
+          return;
+      }
+    }
+    return;
+  }
+
   if ((event->type != SDL_KEYDOWN && event->type != SDL_KEYUP) || event->key.repeat) {
     return;
   }
