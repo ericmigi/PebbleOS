@@ -30,10 +30,12 @@ extern "C" {
 #define EPD_FAST_HOLD_ALL     0xFFFFU
 #define EPD_FAST_HOLD_DEFAULT 0xC667U
 
-#define EPD_FAST_POOL_TILE_W  8U
-#define EPD_FAST_POOL_TILE_H  4U
-#define EPD_FAST_POOL_TILE_PX (EPD_FAST_POOL_TILE_W * EPD_FAST_POOL_TILE_H)
-#define EPD_FAST_POOL_MAX     223U
+#define EPD_FAST_POOL_TILE_W    8U
+#define EPD_FAST_POOL_TILE_H    4U
+#define EPD_FAST_POOL_TILE_PX   (EPD_FAST_POOL_TILE_W * EPD_FAST_POOL_TILE_H)
+#define EPD_FAST_POOL_MAX       223U
+#define EPD_FAST_MONO_ROW_BITS  800U
+#define EPD_FAST_MONO_ROW_WORDS ((EPD_FAST_MONO_ROW_BITS + 31U) / 32U)
 
 enum epd_fast_plan_mode {
   /* Full 4-shade per-pixel optical state (2 B/px) + optional 1 B/px history. */
@@ -58,6 +60,8 @@ struct epd_fast_gray_config {
   uint8_t history_mode;
   /* Enable immediate follow-up PAIR HOLD scan after each primary drive scan. */
   bool pair_hold;
+  /* Skip trailing all-HOLD scan on controllers that automatically ground rails after BUSY. */
+  bool no_trailing_hold;
   /* Mono-mode parameters (used in EPD_FAST_PLAN_MONO_FULL and EPD_FAST_PLAN_MONO_TILED). */
   uint8_t mono_black_pulses;
   uint8_t mono_white_pulses;
@@ -145,6 +149,9 @@ struct epd_fast_plan {
   uint32_t tiles;
   uint8_t pool_slots;
   uint8_t slots_free;
+  uint16_t mono_y0;
+  uint16_t mono_y1;
+  uint32_t mono_row_active[EPD_FAST_MONO_ROW_WORDS];
   uint32_t pending;
   bool hold_end_pending;
   bool seeded;
@@ -219,6 +226,41 @@ uint32_t epd_fast_plan_submit_row_argb2222(struct epd_fast_plan *p, uint16_t y,
 /* True when any pixel still needs pulses or a trailing HOLD scan is due. */
 static inline bool epd_fast_plan_busy(const struct epd_fast_plan *p) {
   return p->seeded && (p->pending != 0U || p->hold_end_pending);
+}
+
+/* Fast O(1) check whether any MONO_FULL row in [y0 .. y0 + rows - 1] has active counters. */
+static inline bool epd_fast_plan_mono_band_active(const struct epd_fast_plan *p, uint16_t y0,
+                                                  uint16_t rows) {
+  if (rows == 0U) {
+    return false;
+  }
+  if (p->mode != EPD_FAST_PLAN_MONO_FULL) {
+    return true;
+  }
+  const uint16_t y1 = (uint16_t)(y0 + rows - 1U);
+  if (p->mono_y0 > p->mono_y1 || y1 < p->mono_y0 || y0 > p->mono_y1) {
+    return false;
+  }
+  const uint16_t lo = y0 > p->mono_y0 ? y0 : p->mono_y0;
+  const uint16_t hi = y1 < p->mono_y1 ? y1 : p->mono_y1;
+  if (hi >= EPD_FAST_MONO_ROW_BITS) {
+    return true;
+  }
+  const unsigned w0 = lo >> 5;
+  const unsigned w1 = hi >> 5;
+  for (unsigned w = w0; w <= w1; ++w) {
+    uint32_t mask = 0xFFFFFFFFU;
+    if (w == w0) {
+      mask &= 0xFFFFFFFFU << (lo & 31U);
+    }
+    if (w == w1 && (hi & 31U) < 31U) {
+      mask &= (1U << ((hi & 31U) + 1U)) - 1U;
+    }
+    if ((p->mono_row_active[w] & mask) != 0U) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /*

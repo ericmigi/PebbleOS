@@ -399,3 +399,93 @@ void test_epd_fast_plan__mono_tiled_per_pixel_and_bayer(void) {
   cl_assert_equal_i(p.pending, 0);
   cl_assert_equal_i(active[1U * (TW / 8) + 0U], 0x00U);
 }
+
+void test_epd_fast_plan__odd_row_bytes_row_mask_and_no_trailing_hold(void) {
+  enum {
+    OW = 24U,
+    OH = 16U,
+    ORB = OW / 8U
+  };
+  static uint8_t target[EPD_FAST_MONO_BYTES(OW, OH)];
+  static uint8_t counts[4U * EPD_FAST_MONO_BYTES(OW, OH)];
+  struct epd_fast_gray_config cfg = EPD_FAST_GRAY_CONFIG_DEFAULT;
+  cfg.pair_hold = false;
+  cfg.no_trailing_hold = true;
+  cfg.mono_black_pulses = 3U;
+  cfg.mono_white_pulses = 6U;
+
+  struct epd_fast_plan p;
+  const struct epd_fast_plan_buffers mem = {.target = target, .mono_counts = counts};
+  cl_assert(epd_fast_plan_init(&p, EPD_FAST_PLAN_MONO_FULL, OW, OH, 0U, &cfg, &mem));
+
+  uint8_t bin[EPD_FAST_MONO_BYTES(OW, OH)];
+  memset(bin, 0xFF, sizeof(bin));
+  /* Seed row 13 black so flipping it to white uses mono_white_pulses = 6. */
+  memset(bin + 13U * ORB, 0x00, ORB);
+  epd_fast_plan_seed_binary(&p, bin);
+  cl_assert(!epd_fast_plan_mono_band_active(&p, 0U, OH));
+
+  /* Row 1: flip tail byte 2 to black (3 pulses). Row 13: flip tail byte 2 to white (6 pulses). */
+  uint8_t row1[ORB] = {0xFFU, 0xFFU, 0xFEU};
+  uint8_t row13[ORB] = {0x00U, 0x00U, 0x01U};
+  cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&p, 1U, row1), 1);
+  cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&p, 13U, row13), 1);
+  cl_assert_equal_i(p.mono_y0, 1);
+  cl_assert_equal_i(p.mono_y1, 13);
+  cl_assert(epd_fast_plan_mono_band_active(&p, 0U, 4U));
+  cl_assert(!epd_fast_plan_mono_band_active(&p, 4U, 8U));
+  cl_assert(epd_fast_plan_mono_band_active(&p, 12U, 4U));
+  cl_assert(!epd_fast_plan_mono_band_active(&p, 0U, 0U));
+
+  uint16_t y0 = 0U, y1 = 0U;
+  cl_assert_equal_i(epd_fast_plan_scan_bounds(&p, false, &y0, &y1), 2);
+  cl_assert_equal_i(y0, 1);
+  cl_assert_equal_i(y1, 13);
+
+  uint8_t blk[ORB], wht[ORB];
+  for (unsigned s = 0U; s < 3U; ++s) {
+    epd_fast_plan_emit_band(&p, 1U, 1U, false, blk, wht);
+    cl_assert_equal_i(blk[2], 0x01U);
+    cl_assert_equal_i(wht[2], 0x00U);
+    epd_fast_plan_emit_band(&p, 13U, 1U, false, blk, wht);
+    cl_assert_equal_i(blk[2], 0x00U);
+    cl_assert_equal_i(wht[2], 0x01U);
+    epd_fast_plan_commit(&p, true, false);
+    cl_assert(!p.hold_end_pending);
+  }
+  /* After 3 scans, row 1 retired and row 13 has 3 white pulses left: bounds & bitmask tighten. */
+  cl_assert_equal_i(p.mono_y0, 13);
+  cl_assert_equal_i(p.mono_y1, 13);
+  cl_assert(!epd_fast_plan_mono_band_active(&p, 0U, 12U));
+  cl_assert(epd_fast_plan_mono_band_active(&p, 12U, 4U));
+  cl_assert_equal_i(epd_fast_plan_scan_bounds(&p, false, &y0, &y1), 1);
+  cl_assert_equal_i(y0, 13);
+  cl_assert_equal_i(y1, 13);
+
+  /* Remaining 3 scans retire row 13 with no trailing HOLD scan (6 scans total). */
+  for (unsigned s = 0U; s < 3U; ++s) {
+    epd_fast_plan_commit(&p, true, false);
+  }
+  cl_assert(!epd_fast_plan_busy(&p));
+  cl_assert(!p.hold_end_pending);
+  cl_assert(!epd_fast_plan_mono_band_active(&p, 0U, OH));
+
+  /* Also verify odd row_bytes (odd tile_row_base on ty=1) in MONO_TILED. */
+  static uint8_t tiled_act[EPD_FAST_MONO_BYTES(OW, OH)];
+  static uint8_t tiled_rem[EPD_FAST_TILED_REM_BYTES(OW, OH)];
+  const struct epd_fast_plan_buffers tmem = {
+    .target = target,
+    .active = tiled_act,
+    .tile_map = tiled_rem,
+  };
+  cl_assert(epd_fast_plan_init(&p, EPD_FAST_PLAN_MONO_TILED, OW, OH, 0U, &cfg, &tmem));
+  epd_fast_plan_seed_binary(&p, bin);
+  cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&p, 5U, row1), 1);
+  epd_fast_plan_emit_band(&p, 5U, 1U, false, blk, wht);
+  cl_assert_equal_i(blk[2], 0x01U);
+  for (unsigned s = 0U; s < 3U; ++s) {
+    epd_fast_plan_commit(&p, true, false);
+  }
+  cl_assert(!epd_fast_plan_busy(&p));
+  cl_assert_equal_i(tiled_act[5U * ORB + 2U], 0x00U);
+}
