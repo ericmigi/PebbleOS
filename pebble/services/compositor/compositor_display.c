@@ -77,6 +77,25 @@ static bool prv_continuous(void) {
 #endif
          app_manager_is_watchface_running();
 }
+
+static AppInstallId s_last_continuous_app = INSTALL_ID_INVALID;
+
+static bool prv_frame_continuous(bool grey) {
+  if (epd_bench_active()) {
+    return !grey && prv_continuous();
+  }
+  if (grey || !prv_continuous()) {
+    s_last_continuous_app = INSTALL_ID_INVALID;
+    return false;
+  }
+  const AppInstallId cur = app_manager_get_current_app_id();
+  if (cur != s_last_continuous_app) {
+    /* First frame of a newly launched watchface: lay a clean slate before fast scans. */
+    s_last_continuous_app = cur;
+    return false;
+  }
+  return true;
+}
 #endif
 
 static uint64_t s_flush_start_ticks;
@@ -411,7 +430,7 @@ static void prv_display_update(void (*handle_update_complete_cb)(bool success),
     .menu_navigation = navigation,
 #endif
 #ifdef WATCHFACE_FRAMES
-    .continuous = prv_continuous(),
+    .continuous = prv_frame_continuous(false),
 #endif
     .pitch = FRAMEBUFFER_BYTES_PER_ROW,
   };
@@ -445,7 +464,7 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
 #endif
 #endif
 #ifdef WATCHFACE_FRAMES
-    .continuous = !grey && prv_continuous(),
+    .continuous = prv_frame_continuous(grey),
 #endif
     .pitch = FRAMEBUFFER_BYTES_PER_ROW,
 #ifdef CONFIG_FRAMEBUFFER_SCALE2

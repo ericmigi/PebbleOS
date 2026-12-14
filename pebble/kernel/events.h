@@ -692,6 +692,7 @@ typedef struct PBL_PACKED PBL_ALIGNED(sizeof(void *)) {
       uint32_t ticks;   // App window draw time in debug images.
       uint8_t sequence; // Nonzero for a changing-content benchmark request and its response.
       bool reuse_frame; // Release, request or re-publish a completed frame skipped during scanout.
+      bool coalesced;   // Request a fresh redraw only if the app still holds a skipped frame.
     } render;
     PebblePanicEvent panic;
     PebbleButtonEvent button;

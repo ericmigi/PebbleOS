@@ -5,6 +5,7 @@
 
 #if defined(CONFIG_SHELL) && defined(CONFIG_DISPLAY_UC8279_X4)
 #include <stdio.h>
+
 #include <applib/fonts/fonts.h>
 #include <applib/graphics/graphics.h>
 #endif
@@ -324,14 +325,19 @@ void app_event_loop_common(void) {
       }
 #endif
 #ifdef CONFIG_SERVICE_COMPOSITOR_COALESCE_FRAMES
-      if (event.render.reuse_frame) {
-        // A later draw may already be with KernelMain. Otherwise return its skipped raster
-        // without rerunning the app's draw callbacks. Upkeep handles a newly dirty window.
+      if (event.render.reuse_frame || event.render.coalesced) {
+        // A later draw may already be with KernelMain. Otherwise reuse the skipped raster for
+        // static apps, or schedule a fresh redraw for coalesced watchfaces.
         if (skipped_frame && !*app_state_get_framebuffer_render_pending() &&
             !prv_app_is_render_scheduled()) {
-          *app_state_get_framebuffer_render_pending() = true;
-          PebbleEvent ready = {.type = PEBBLE_RENDER_READY_EVENT, .render.reuse_frame = true};
-          sys_send_pebble_event_to_kernel(&ready);
+          if (event.render.reuse_frame) {
+            *app_state_get_framebuffer_render_pending() = true;
+            PebbleEvent ready = {.type = PEBBLE_RENDER_READY_EVENT, .render.reuse_frame = true};
+            sys_send_pebble_event_to_kernel(&ready);
+          } else {
+            skipped_frame = false;
+            app_request_render();
+          }
         }
       } else
 #endif

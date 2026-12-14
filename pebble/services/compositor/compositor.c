@@ -70,7 +70,7 @@ static bool s_flush_failed;
 // frees.
 static bool s_app_redraw_after_flush;
 #endif
-static void prv_send_app_render_request(bool reuse_frame);
+static void prv_send_app_render_request(bool reuse_frame, bool coalesced);
 
 typedef enum {
   //! Render the app with no transparent modals straight through
@@ -448,7 +448,9 @@ PBL_T_STATIC void prv_handle_display_update_complete(bool success) {
 #ifdef CONFIG_SERVICE_COMPOSITOR_COALESCE_FRAMES
   if (s_app_redraw_after_flush && !compositor_display_update_in_progress()) {
     s_app_redraw_after_flush = false;
-    prv_send_app_render_request(true);
+    /* Re-render animated watchfaces at VSYNC with fresh timestamps; reuse static app frames. */
+    const bool watchface = app_manager_is_watchface_running();
+    prv_send_app_render_request(!watchface, watchface);
   }
 #endif
   prv_notify_frozen();
@@ -566,10 +568,11 @@ void compositor_app_render_ready(void) {
   prv_release_app_framebuffer(false);
 }
 
-static void prv_send_app_render_request(bool reuse_frame) {
+static void prv_send_app_render_request(bool reuse_frame, bool coalesced) {
   PebbleEvent event = {
     .type = PEBBLE_RENDER_REQUEST_EVENT,
     .render.reuse_frame = reuse_frame,
+    .render.coalesced = coalesced,
   };
   process_manager_send_event_to_process(PebbleTask_App, &event);
 }
@@ -594,7 +597,7 @@ void compositor_modal_render_ready(void) {
     compositor_render_modal();
     prv_compositor_flush();
   } else if (s_state == CompositorState_AppAndModal) {
-    prv_send_app_render_request(false);
+    prv_send_app_render_request(false, false);
   }
 }
 
@@ -731,7 +734,7 @@ void compositor_transition(const CompositorTransition *compositor_animation) {
     // app could be redrawing itself right now. Since we can't query this, instead trigger the
     // app to redraw itself. This way we will cause an PEBBLE_RENDER_READY_EVENT in the very near
     // future, regardless of the app's state.
-    prv_send_app_render_request(false);
+    prv_send_app_render_request(false, false);
 
     // Now wait for the ready event.
     s_state = CompositorState_AppTransitionPending;
@@ -755,7 +758,7 @@ void compositor_transition(const CompositorTransition *compositor_animation) {
     // app could be redrawing itself right now. Since we can't query this, instead trigger the
     // app to redraw itself. This way we will cause an PEBBLE_RENDER_READY_EVENT in the very near
     // future, regardless of the app's state.
-    prv_send_app_render_request(false);
+    prv_send_app_render_request(false, false);
 
     // Now wait for the ready event.
     s_state = CompositorState_AppTransitionPending;
