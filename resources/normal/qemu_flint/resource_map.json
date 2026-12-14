@@ -449,6 +449,11 @@
      "type": "pdc",
      "name": "MENU_ICON_HEALTH",
      "file": "normal/base/images/menu_icon_health.svg"
+    },
+    {
+      "type": "raw",
+      "name": "CHAT_KB_WORDS",
+      "file": "normal/base/raw/empty_stub.raw"
     }
   ]
 }

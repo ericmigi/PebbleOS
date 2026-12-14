@@ -29,6 +29,10 @@
 #include <shell/prefs.h>
 #include <shell/system_theme.h>
 
+#ifdef CONFIG_PLATFORM_TOUCH
+#include "../chat/chat_app.h"
+#endif
+
 #define SEND_TEXT_APP_HIGHLIGHT_COLOR PBL_IF_COLOR_ELSE(SMS_REPLY_COLOR, GColorBlack)
 
 typedef int ContactId;
@@ -50,6 +54,9 @@ typedef struct SendTextAppData {
   ContactNode *contact_list_head;
 
   EventServiceInfo event_service_info;
+
+  //! The app itself, not the chat UI's picker: a sent message exits to the watchface
+  bool standalone;
 } SendTextAppData;
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -80,7 +87,9 @@ static void prv_action_handle_response(PebbleEvent *e, void *context) {
   if (action_result->type == ActionResultTypeSuccess) {
     // Set the exit reason as "action performed successfully" so we return to the watchface
     // when we remove the window from the stack to exit the app
-    app_exit_reason_set(APP_EXIT_ACTION_PERFORMED_SUCCESSFULLY);
+    if (data->standalone) {
+      app_exit_reason_set(APP_EXIT_ACTION_PERFORMED_SUCCESSFULLY);
+    }
     app_window_stack_remove(&data->window, false);
   }
 }
@@ -372,10 +381,34 @@ static void prv_deinit(void) {
   app_free(data);
 }
 
+void send_text_push_contact_picker(void) {
+  SendTextAppData *data = app_state_get_user_data();
+  if (data) {
+    app_window_stack_push(&data->window, true /* animated */);
+  } else {
+    prv_init();
+  }
+}
+
 static void prv_main(void) {
+#ifdef CONFIG_PLATFORM_TOUCH
+  // A phone that syncs chats gets the chat UI; others keep this contact list
+  if (chat_app_is_supported()) {
+    chat_app_main();
+    if (app_state_get_user_data()) {
+      prv_deinit();
+    }
+    return;
+  }
+#endif
   prv_init();
+  ((SendTextAppData *)app_state_get_user_data())->standalone = true;
   app_event_loop();
   prv_deinit();
+#ifdef CONFIG_PLATFORM_TOUCH
+  // An Open chat that came while this ran can't reach the chat UI any more
+  chat_app_drop_launch_hint();
+#endif
 }
 
 const PebbleProcessMd *send_text_app_get_info(void) {
@@ -385,11 +418,14 @@ const PebbleProcessMd *send_text_app_get_info(void) {
           .main_func = prv_main,
           .uuid = UUID_SEND_TEXT_DATA_SOURCE,
         },
-    .name = pbl_i18n_noop("Send Text"),
+    .name = pbl_i18n_noop("Chat"),
     .icon_resource_id = RESOURCE_ID_SEND_TEXT_APP_GLANCE,
   };
 
   // If the phone doesn't support this app, we will act as if it's not installed by returning NULL
-  const bool app_supported = send_text_service_is_send_text_supported();
+  bool app_supported = send_text_service_is_send_text_supported();
+#ifdef CONFIG_PLATFORM_TOUCH
+  app_supported = app_supported || chat_app_is_supported();
+#endif
   return app_supported ? (const PebbleProcessMd *)&s_send_text_app_info : nullptr;
 }
