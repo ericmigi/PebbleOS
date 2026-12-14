@@ -660,6 +660,8 @@ static int prv_do_clean(struct epd_fast *eng, struct epd_fast_done *done) {
     eng->fps_ring_count = 0U;
     eng->fps_ring_head = 0U;
     eng->stats.fps_tenths = 0U;
+    eng->shown_fps_tenths = 0U;
+    eng->last_fps_hud_ms = 0U;
   } else {
     eng->stats.failures++;
     eng->plan.seeded = false;
@@ -1198,11 +1200,11 @@ static void prv_scan_thread(void *arg) {
     }
     pbl_mutex_unlock(&eng->io_lock);
 
-    if (done.need_yield) {
-      pbl_sleep_ms(2U);
-    }
     if (done.notify) {
       prv_notify_complete(eng, true, done.seq, done.status);
+    }
+    if (done.need_yield) {
+      pbl_sleep_ms(2U);
     }
   }
 }
@@ -1295,18 +1297,31 @@ enum epd_fast_submit_result epd_fast_submit(struct epd_fast *eng,
   const bool du_ready = eng->du_enabled && eng->ops->du_refresh_start != nullptr &&
                         eng->ops->du_refresh_wait != nullptr;
   /*
-   * Use single-shot balanced OTP DU (~220 ms, no B/W flash) for discrete UI / menus
-   * (!buf->continuous) and on watchface entry (!eng->last_continuous -> continuous) so menus
-   * never fade through muddy incremental pulses and watchfaces start on a clean slate.
+   * Use single-shot balanced OTP DU (~220 ms, no B/W flash) for discrete UI / menus and the
+   * initial frame of a watchface (!buf->continuous) so menus stay jet-black and every watchface
+   * starts on a spotless slate before continuous fast scans begin.
    */
-  const bool use_du = !need_clean && du_ready && (!buf->continuous || !eng->last_continuous);
+  const bool use_du = !need_clean && du_ready && (!buf->continuous || eng->du_pending);
   const bool force_du_clear = use_du && (eng->du_force_clear || eng->fast_dirty);
 
   eng->last_continuous = buf->continuous;
   eng->stats.frames++;
 
   bool should_wake = false;
-  const uint16_t fps = eng->fps_overlay ? prv_fps_compute(eng, now) : 0U;
+  uint16_t fps = 0U;
+  if (eng->fps_overlay) {
+    const uint16_t live_fps = prv_fps_compute(eng, now);
+    /*
+     * Throttle HUD redraws to 1.5 s (immediate on first non-zero reading or reset) so top-right
+     * badge digits do not hold upper gate rows active on every partial scan.
+     */
+    if (eng->last_drawn_fps_tenths == UINT16_MAX ||
+        (eng->shown_fps_tenths <= 10U && live_fps > 10U) || now - eng->last_fps_hud_ms >= 1500ULL) {
+      eng->shown_fps_tenths = live_fps;
+      eng->last_fps_hud_ms = now;
+    }
+    fps = eng->shown_fps_tenths;
+  }
   if (need_clean) {
     /* Store full frame with badge composited inline so full_clean renders exact screen once. */
     (void)prv_ingest_buffer(eng, buf, 0U, (uint16_t)(eng->plan.height - 1U), rotated, true,
@@ -1379,6 +1394,8 @@ void epd_fast_invalidate(struct epd_fast *eng) {
   eng->fast_dirty = false;
   eng->frame_dirty = false;
   eng->last_drawn_fps_tenths = UINT16_MAX;
+  eng->shown_fps_tenths = 0U;
+  eng->last_fps_hud_ms = 0U;
   pbl_mutex_unlock(&eng->lock);
   pbl_mutex_unlock(&eng->io_lock);
   prv_notify_complete(eng, true, seq, 0);
@@ -1520,6 +1537,8 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
     eng->plan.stats = (struct epd_fast_plan_stats){0};
     eng->fps_ring_count = 0U;
     eng->fps_ring_head = 0U;
+    eng->shown_fps_tenths = 0U;
+    eng->last_fps_hud_ms = 0U;
     pbl_mutex_unlock(&eng->lock);
   } else if (is_fps_cmd && (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0)) {
     const bool next_on = (strcmp(argv[2], "on") == 0);

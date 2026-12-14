@@ -509,7 +509,7 @@ static int prv_upload_bands(const struct pbl_display_ssd1677 *epd, bool is_uc) {
     if (is_uc) {
       /*
        * UC8279 requires both DTM1 (OLD) and DTM2 (NEW) to be written over the same active band
-       * rect before DRF; writing DTM2 alone leaves 6 gate tap columns undriven.
+       * rect before DRF; writing DTM2 alone leaves vertical gate tap columns undriven.
        */
       struct dirty_rect u = {0};
       prv_rect_union(&u, &s_cur_rect[b][0]);
@@ -1199,9 +1199,9 @@ static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
     ret = ssd1677_low_cmd(epd, UC_PSR, psr, sizeof(psr));
   }
   if (!ret && !uc8179) {
-    /* Ensure factory LUTOPT (no ALL_GATE_ON / state-XON DC bleed during long bursts). */
-    static const uint8_t lopt_norm[3] = {0x00U, 0x00U, 0x00U};
-    ret = ssd1677_low_cmd(epd, UC_LUTOPT, lopt_norm, sizeof(lopt_norm));
+    /* Skip 2 idle LUT frames (-15.7 ms per DRF at 127 Hz); cleared on leave_fast(). */
+    static const uint8_t lopt_fast[3] = {0x80U, 0x00U, 0x00U};
+    ret = ssd1677_low_cmd(epd, UC_LUTOPT, lopt_fast, sizeof(lopt_fast));
   }
   if (!ret) {
     /* Factory X4 Pro image-waveform VCOM_DC (0x24) on UC8279, 0x21 on UC8179. */
@@ -1212,13 +1212,12 @@ static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
   }
 
   /*
-   * Load all 5 explicit-mask LUT tables ONCE with identical total phase duration (fw frames) across
-   * 0x20..0x24 (VCOM + WW/KW/WK/KK): KW (WHITE) drives fw frames, WK (BLACK) drives fb frames +
-   * (fw - fb) hold frames, and VCOM/WW/KK hold for fw frames so white erase is stronger than black
-   * with zero VCOM phase mismatch or DC drift.
+   * Load all 5 explicit-mask LUT tables ONCE with identical total phase duration across 0x20..0x24
+   * (VCOM + WW/KW/WK/KK): KW (WHITE) and WK (BLACK) drive `frames` each, VCOM/WW/KK hold for
+   * `frames`, giving zero phase mismatch and ~31 ms DRF busy at 127 Hz (PLL 0x1F) with 1F/1F.
    */
   const uint8_t fb = frames;
-  const uint8_t fw = (!uc8179 && frames < 31U) ? (uint8_t)(frames + 1U) : frames;
+  const uint8_t fw = frames;
   for (unsigned i = 0; i < 5U && !ret; ++i) {
     uint8_t lut[60] = {0};
     const uint8_t rail = (i == 2U) ? 2U : ((i == 3U) ? 1U : 0U);
@@ -1239,8 +1238,17 @@ static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
     }
     ret = ssd1677_low_cmd(epd, (uint8_t)(UC_LUT + i), lut, len);
   }
-  if (ret != 0 && state->powered) {
-    (void)uc8279_x4_power_off(epd);
+  if (ret != 0) {
+    const uint8_t psr_otp[2] = {0x17U, uc8179 ? 0x0AU : 0x4DU};
+    (void)ssd1677_low_cmd(epd, UC_PSR, psr_otp, sizeof(psr_otp));
+    if (!uc8179) {
+      static const uint8_t lopt_norm[3] = {0x00U, 0x00U, 0x00U};
+      (void)ssd1677_low_cmd(epd, UC_LUTOPT, lopt_norm, sizeof(lopt_norm));
+    }
+    (void)prv_cmd1(epd, UC_PLL, uc8179 ? 0x06U : 0x0EU);
+    if (state->powered) {
+      (void)uc8279_x4_power_off(epd);
+    }
   }
   return ret;
 }
@@ -1403,9 +1411,8 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
 #endif
   /*
    * Exact per-pixel bit-sliced MONO_FULL planner with 100-byte row bitmask, 7-band sequential
-   * transpose, and async DRF pipelining. UC8279 uses factory OTP rails/VCOM_DC, LUTOPT 0x00,
-   * factory text-AA PLL 0x0F, and phase-matched 1F-black / 2F-white LUTs (10 black / 10 white
-   * pulses = 2x stronger white clear) so static pixels never drift gray over long animations.
+   * transpose, and async DRF pipelining. UC8279 uses factory OTP rails/VCOM_DC, 127 Hz PLL 0x1F,
+   * LUTOPT 0x80 (skip 2 idle frames), and symmetric 1F/1F LUTs with 7-pulse dose (3 bitplanes).
    */
   static const struct epd_fast_gray_config uc8279_cfg = {
     .dose = {{0, 2, 4, 12}, {5, 0, 2, 10}, {6, 2, 0, 8}, {12, 4, 2, 0}},
@@ -1414,9 +1421,8 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     .history_mode = 0U,
     .pair_hold = false,
     .no_trailing_hold = true,
-    .mono_black_pulses = 10U,
-    .mono_white_pulses = 10U,
-    .mono_turn_extra = 2U,
+    .mono_black_pulses = 7U,
+    .mono_white_pulses = 7U,
   };
   static const struct epd_fast_gray_config ssd_cfg = {
     .dose = {{0, 1, 2, 6}, {3, 0, 1, 5}, {3, 1, 0, 4}, {6, 2, 1, 0}},
@@ -1427,7 +1433,6 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     .no_trailing_hold = true,
     .mono_black_pulses = 6U,
     .mono_white_pulses = 6U,
-    .mono_turn_extra = 2U,
   };
   const struct epd_fast_config cfg = {
     .name = name,
@@ -1436,9 +1441,9 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     .width = FB_W,
     .height = FB_H,
     .align_rows = 8U,
-    .frame_rate = is_uc ? 0x0FU : 0x88U,
+    .frame_rate = is_uc ? (is_uc8179 ? 0x0FU : 0x1FU) : 0x88U,
     .strength = is_uc ? (is_uc8179 ? 4U : 1U) : 2U,
-    .min_pair_period_ms = 25U,
+    .min_pair_period_ms = 20U,
     .idle_off_ms = 750U,
     .full_hold_upload = false,
     .ram_volatile = false,

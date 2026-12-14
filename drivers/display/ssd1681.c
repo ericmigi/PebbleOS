@@ -409,7 +409,6 @@ static int prv_init(const struct pbl_display *disp) {
     .pair_hold = false,
     .mono_black_pulses = 8U,
     .mono_white_pulses = 8U,
-    .mono_turn_extra = 2U,
   };
 #endif
 

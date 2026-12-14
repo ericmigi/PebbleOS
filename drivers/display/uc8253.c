@@ -336,7 +336,6 @@ static int prv_init(const struct pbl_display *disp) {
     .no_trailing_hold = true,
     .mono_black_pulses = 5U,
     .mono_white_pulses = 5U,
-    .mono_turn_extra = 2U,
   };
   const struct epd_fast_config cfg = {
     .name = "uc8253",

@@ -65,7 +65,6 @@ struct epd_fast_gray_config {
   /* Mono-mode parameters (used in EPD_FAST_PLAN_MONO_FULL and EPD_FAST_PLAN_MONO_TILED). */
   uint8_t mono_black_pulses;
   uint8_t mono_white_pulses;
-  uint8_t mono_turn_extra;
 };
 
 #define EPD_FAST_GRAY_CONFIG_DEFAULT                                  \
@@ -77,7 +76,6 @@ struct epd_fast_gray_config {
     .pair_hold = true,                                                \
     .mono_black_pulses = 7U,                                          \
     .mono_white_pulses = 7U,                                          \
-    .mono_turn_extra = 2U,                                            \
   })
 
 /* Exact InkBoy 2-byte per-pixel optical state (level: 0..192, 64 per shade). */
@@ -152,6 +150,7 @@ struct epd_fast_plan {
   uint16_t mono_y0;
   uint16_t mono_y1;
   uint32_t mono_row_active[EPD_FAST_MONO_ROW_WORDS];
+  bool mono_plane3_used;
   uint32_t pending;
   bool hold_end_pending;
   bool seeded;

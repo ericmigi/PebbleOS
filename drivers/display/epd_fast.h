@@ -183,6 +183,8 @@ struct epd_fast {
   uint32_t submit_seq;
   bool fps_overlay;
   uint16_t last_drawn_fps_tenths;
+  uint16_t shown_fps_tenths;
+  uint64_t last_fps_hud_ms;
   uint32_t scans_since_clean;
   uint64_t last_clean_ms;
   uint64_t last_scan_start_ms;
