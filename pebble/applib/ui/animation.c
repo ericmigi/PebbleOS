@@ -1142,11 +1142,13 @@ void animation_private_timer_callback(void *context) {
             true /*do_update*/);
   }
 
-  // Frame rate control:
+  // Frame rate control: if the previous frame already hit 0 ms delay and we still overran,
+  // enforce a 2 ms yield so an overrunning KernelMain animation never starves SysWorkq / TaskWDT.
   const int32_t frame_interval_ms = serial_distance32(state->aux->last_frame_time_ms, now);
   const int32_t error_ms = frame_interval_ms - CONFIG_PLATFORM_ANIMATION_RENDER_INTERVAL_MS;
   const int32_t theoretic_delay_ms = state->aux->last_delay_ms - error_ms;
-  const uint32_t delay_ms = PBL_CLAMP(theoretic_delay_ms, (int32_t)0,
+  const int32_t min_delay_ms = (state->aux->last_delay_ms == 0) ? 2 : 0;
+  const uint32_t delay_ms = PBL_CLAMP(theoretic_delay_ms, min_delay_ms,
                                       (int32_t)CONFIG_PLATFORM_ANIMATION_RENDER_INTERVAL_MS);
 
   prv_reschedule_timer(state, delay_ms);

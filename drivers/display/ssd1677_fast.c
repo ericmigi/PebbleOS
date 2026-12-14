@@ -36,6 +36,10 @@ enum {
   SCAN_ROW_BYTES = SCAN_W / 8U,
   SCAN_H = 480U,
   PLANE_BYTES = SCAN_ROW_BYTES * SCAN_H,
+  DIRTY_BANDS = 7U,
+  BAND_MAX_COLS = 16U,
+  BAND_MAX_ROWS = BAND_MAX_COLS * 8U,
+  BAND_BYTES = BAND_MAX_ROWS * FB_ROW_BYTES, /* 7,680 B: holds any full vertical band */
 
   /* Solomon SSD1677 commands */
   SSD_GATE_VOLTAGE = 0x03U,
@@ -61,9 +65,12 @@ enum {
   UC_DRF = 0x12U,
   UC_DTM2 = 0x13U,
   UC_LUT = 0x20U,
+  UC_LUTOPT = 0x2AU,
   UC_PLL = 0x30U,
   UC_CDI = 0x50U,
   UC_VDCS = 0x82U,
+  UC_PTL = 0x90U,
+  UC_PTIN = 0x91U,
   UC_PTOUT = 0x92U,
   UC_CCSET = 0xE0U,
   UC_GATE_SCAN = 0xE1U,
@@ -71,84 +78,508 @@ enum {
   UC_HIDDEN_GATES = 120U,
 };
 
+struct dirty_rect {
+  bool dirty;
+  uint16_t cy0;
+  uint16_t cy1;
+  uint16_t cxb0;
+  uint16_t cxb1;
+};
+
+/*
+ * Partition the 100 landscape columns (y=0..799) into 7 contiguous band buffers inside each 48 KB
+ * PSRAM TX plane so Band 0 isolates the top-right FPS HUD (y=0..63), dirty uploads stay tight,
+ * and every band fits in 7.5 KiB internal SRAM scratch without 100-byte strided PSRAM thrashing.
+ */
+static const struct {
+  uint16_t cb0;
+  uint16_t cols;
+  uint32_t offset;
+} s_bands[DIRTY_BANDS] = {
+  {0U, 8U, 0U},
+  {8U, 16U, 8U * SCAN_H},
+  {24U, 16U, 24U * SCAN_H},
+  {40U, 16U, 40U * SCAN_H},
+  {56U, 16U, 56U * SCAN_H},
+  {72U, 16U, 72U * SCAN_H},
+  {88U, 12U, 88U * SCAN_H},
+};
+
 static struct epd_fast s_fast;
 static uint8_t *s_tx_blk;
 static uint8_t *s_tx_wht;
+/* Internal SRAM scratch (15 KiB) for one full band emit/transpose and SPI strip staging. */
+static uint8_t s_band_blk[BAND_BYTES];
+static uint8_t s_band_wht[BAND_BYTES];
+static struct dirty_rect s_cur_rect[DIRTY_BANDS][2];
+static struct dirty_rect s_prev_rect[DIRTY_BANDS][2];
+static uint16_t s_drv_cy0;
+static uint16_t s_drv_cy1;
+static bool s_tx_zeroed;
+static bool s_ram_zeroed;
+static bool s_scan_active;
+#ifdef CONFIG_DISPLAY_UC8279_X4
+static uint8_t *s_du_prev;
+static struct pbl_display_ssd1677_window s_du_win;
+static size_t s_du_bytes;
+static bool s_du_started;
+static bool s_du_force_clear;
+#endif
 PBL_THREAD_STACK_DEFINE(s_fast_stack, 4096);
+
+static inline void prv_rect_add(struct dirty_rect *r, uint16_t cy0, uint16_t cy1, uint16_t cb) {
+  if (!r->dirty) {
+    r->dirty = true;
+    r->cy0 = cy0;
+    r->cy1 = cy1;
+    r->cxb0 = cb;
+    r->cxb1 = cb;
+  } else {
+    if (cy0 < r->cy0) {
+      r->cy0 = cy0;
+    }
+    if (cy1 > r->cy1) {
+      r->cy1 = cy1;
+    }
+    if (cb < r->cxb0) {
+      r->cxb0 = cb;
+    }
+    if (cb > r->cxb1) {
+      r->cxb1 = cb;
+    }
+  }
+}
+
+static void prv_zero_band_rect(uint8_t *plane, unsigned band, const struct dirty_rect *r) {
+  if (!r->dirty) {
+    return;
+  }
+  const uint16_t stride = s_bands[band].cols;
+  const uint16_t local_c0 = (uint16_t)(r->cxb0 - s_bands[band].cb0);
+  const size_t w = (size_t)(r->cxb1 - r->cxb0 + 1U);
+  uint8_t *base = plane + s_bands[band].offset;
+  if (w == stride) {
+    memset(base + (size_t)r->cy0 * stride, 0, (size_t)(r->cy1 - r->cy0 + 1U) * stride);
+  } else {
+    for (uint16_t cy = r->cy0; cy <= r->cy1; ++cy) {
+      memset(base + (size_t)cy * stride + local_c0, 0, w);
+    }
+  }
+}
+
+static bool prv_buf_nonzero(const uint8_t *buf, size_t len) {
+  size_t i = 0U;
+  while (i + 4U <= len) {
+    uint32_t w;
+    memcpy(&w, buf + i, sizeof(w));
+    if (w != 0U) {
+      return true;
+    }
+    i += 4U;
+  }
+  for (; i < len; ++i) {
+    if (buf[i] != 0U) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /*
  * SWAR 8x8 bit transpose mapping 8 portrait rows (MSB-left, px = bx*8 + (7-b))
  * into 8 landscape gates (cy = (59-bx)*8 + b, cx = y_base + r at bit 7-r).
  */
 static inline void prv_transpose_8x8(const uint8_t in[8], uint8_t out_rev[8]) {
-  uint64_t x = ((uint64_t)in[0] << 56) | ((uint64_t)in[1] << 48) | ((uint64_t)in[2] << 40) |
-               ((uint64_t)in[3] << 32) | ((uint64_t)in[4] << 24) | ((uint64_t)in[5] << 16) |
-               ((uint64_t)in[6] << 8) | ((uint64_t)in[7]);
-  uint64_t t;
-  t = (x ^ (x >> 7)) & 0x00AA00AA00AA00AAULL;
-  x = x ^ t ^ (t << 7);
-  t = (x ^ (x >> 14)) & 0x0000CCCC0000CCCCULL;
-  x = x ^ t ^ (t << 14);
-  t = (x ^ (x >> 28)) & 0x00000000F0F0F0F0ULL;
-  x = x ^ t ^ (t << 28);
-  for (unsigned b = 0; b < 8U; ++b) {
-    out_rev[b] = (uint8_t)(x >> (b * 8U));
+  uint32_t hi = ((uint32_t)in[0] << 24) | ((uint32_t)in[1] << 16) | ((uint32_t)in[2] << 8) | in[3];
+  uint32_t lo = ((uint32_t)in[4] << 24) | ((uint32_t)in[5] << 16) | ((uint32_t)in[6] << 8) | in[7];
+  uint32_t t;
+  t = (hi ^ (hi >> 7)) & 0x00AA00AAU;
+  hi = hi ^ t ^ (t << 7);
+  t = (hi ^ (hi >> 14)) & 0x0000CCCCU;
+  hi = hi ^ t ^ (t << 14);
+  t = (lo ^ (lo >> 7)) & 0x00AA00AAU;
+  lo = lo ^ t ^ (t << 7);
+  t = (lo ^ (lo >> 14)) & 0x0000CCCCU;
+  lo = lo ^ t ^ (t << 14);
+  for (unsigned i = 0; i < 4U; ++i) {
+    const uint8_t hb = (uint8_t)(hi >> (i * 8U));
+    const uint8_t lb = (uint8_t)(lo >> (i * 8U));
+    out_rev[i] = (uint8_t)(((hb & 0x0FU) << 4) | (lb & 0x0FU));
+    out_rev[i + 4U] = (uint8_t)((hb & 0xF0U) | (lb >> 4));
   }
 }
 
-static void prv_transpose_masks(const struct epd_fast_plan *plan, uint16_t y0, uint16_t y1,
-                                bool follow, uint8_t *tx_blk, uint8_t *tx_wht) {
-  const uint16_t w_bytes = (uint16_t)((y1 - y0 + 1U) / 8U);
-  uint8_t blk8[8U * FB_ROW_BYTES];
-  uint8_t wht8[8U * FB_ROW_BYTES];
+/*
+ * Single-pass sequential transpose of one vertical band from SRAM portrait buffer into band-local
+ * PSRAM TX buffer (stride = s_bands[band].cols <= 32 B). Writes each active gate's contiguous
+ * bytes once instead of thrashing 480 PSRAM cache lines across multiple column passes.
+ */
+static void prv_transpose_band_sparse(const uint8_t *port_band, unsigned band, uint16_t col0,
+                                      uint16_t n_cols, uint8_t *plane, unsigned plane_idx) {
+  const uint16_t stride = s_bands[band].cols;
+  const uint16_t local_c0 = (uint16_t)(col0 - s_bands[band].cb0);
+  uint8_t *dst_base = plane + s_bands[band].offset;
+  struct dirty_rect *rect = &s_cur_rect[band][plane_idx];
+  uint8_t row8[8][BAND_MAX_COLS];
 
-  for (uint16_t y = y0; y <= y1; y = (uint16_t)(y + 8U)) {
-    const uint16_t cx_col = (uint16_t)((y - y0) / 8U);
-    epd_fast_plan_emit_band(plan, y, 8U, follow, blk8, wht8);
-    for (uint16_t bx = 0; bx < FB_ROW_BYTES; ++bx) {
-      const uint16_t cy_base = (uint16_t)((FB_ROW_BYTES - 1U - bx) * 8U);
-      uint8_t in_b[8], in_w[8], out_b[8], out_w[8];
-      for (unsigned r = 0; r < 8U; ++r) {
-        in_b[r] = blk8[r * FB_ROW_BYTES + bx];
-        in_w[r] = wht8[r * FB_ROW_BYTES + bx];
+  for (uint16_t bx = 0U; bx < FB_ROW_BYTES; ++bx) {
+    const uint16_t cy_base = (uint16_t)((FB_ROW_BYTES - 1U - bx) * 8U);
+    bool any = false;
+    uint8_t active_b = 0U;
+    for (uint16_t c = 0U; c < n_cols; ++c) {
+      const uint8_t *p = port_band + (uint32_t)c * 8U * FB_ROW_BYTES + bx;
+      const uint8_t in[8] = {p[0 * FB_ROW_BYTES], p[1 * FB_ROW_BYTES], p[2 * FB_ROW_BYTES],
+                             p[3 * FB_ROW_BYTES], p[4 * FB_ROW_BYTES], p[5 * FB_ROW_BYTES],
+                             p[6 * FB_ROW_BYTES], p[7 * FB_ROW_BYTES]};
+      if ((in[0] | in[1] | in[2] | in[3] | in[4] | in[5] | in[6] | in[7]) == 0U) {
+        if (any) {
+          for (unsigned b = 0U; b < 8U; ++b) {
+            row8[b][c] = 0U;
+          }
+        }
+        continue;
       }
-      prv_transpose_8x8(in_b, out_b);
-      prv_transpose_8x8(in_w, out_w);
-      for (unsigned b = 0; b < 8U; ++b) {
-        const uint32_t off = (uint32_t)(cy_base + b) * w_bytes + cx_col;
-        tx_blk[off] = out_b[b];
-        tx_wht[off] = out_w[b];
+      if (!any) {
+        for (unsigned b = 0U; b < 8U; ++b) {
+          memset(row8[b], 0, c);
+        }
+        any = true;
+      }
+      uint8_t out[8];
+      prv_transpose_8x8(in, out);
+      uint16_t g0 = 8U;
+      uint16_t g1 = 0U;
+      for (unsigned b = 0U; b < 8U; ++b) {
+        row8[b][c] = out[b];
+        if (out[b] != 0U) {
+          active_b |= (uint8_t)(1U << b);
+          if (g0 == 8U) {
+            g0 = (uint16_t)b;
+          }
+          g1 = (uint16_t)b;
+        }
+      }
+      const uint16_t cy0 = (uint16_t)(cy_base + g0);
+      const uint16_t cy1 = (uint16_t)(cy_base + g1);
+      prv_rect_add(rect, cy0, cy1, (uint16_t)(col0 + c));
+      if (cy0 < s_drv_cy0) {
+        s_drv_cy0 = cy0;
+      }
+      if (cy1 > s_drv_cy1) {
+        s_drv_cy1 = cy1;
+      }
+    }
+    if (!any) {
+      continue;
+    }
+    for (unsigned b = 0U; b < 8U; ++b) {
+      if ((active_b & (1U << b)) != 0U) {
+        memcpy(dst_base + (size_t)(cy_base + b) * stride + local_c0, row8[b], n_cols);
       }
     }
   }
 }
 
-static void prv_transpose_binary(const struct epd_fast_plan *plan, uint8_t *tx_img,
-                                 uint8_t *tx_inv) {
-  uint8_t bin8[8U * FB_ROW_BYTES];
-  for (uint16_t y = 0; y < FB_H; y = (uint16_t)(y + 8U)) {
-    const uint16_t cx_col = (uint16_t)(y / 8U);
-    epd_fast_plan_emit_binary_band(plan, y, 8U, bin8);
-    for (uint16_t bx = 0; bx < FB_ROW_BYTES; ++bx) {
-      const uint16_t cy_base = (uint16_t)((FB_ROW_BYTES - 1U - bx) * 8U);
-      uint8_t in[8], out[8];
-      for (unsigned r = 0; r < 8U; ++r) {
-        in[r] = bin8[r * FB_ROW_BYTES + bx];
+/* Dense blocked transpose into flat 100 B/gate layout for full-screen binary clean refreshes. */
+static void prv_transpose_binary(const struct epd_fast_plan *plan, uint8_t *tx_img, uint8_t *tx_inv,
+                                 bool fill_inv) {
+  uint8_t row8[8][BAND_MAX_COLS];
+  uint8_t inv8[8][BAND_MAX_COLS];
+  for (uint16_t col0 = 0U; col0 < SCAN_ROW_BYTES; col0 = (uint16_t)(col0 + BAND_MAX_COLS)) {
+    const uint16_t n_cols =
+        (uint16_t)PBL_MIN((unsigned)BAND_MAX_COLS, (unsigned)(SCAN_ROW_BYTES - col0));
+    epd_fast_plan_emit_binary_band(plan, (uint16_t)(col0 * 8U), (uint16_t)(n_cols * 8U),
+                                   s_band_blk);
+    for (uint16_t bx = 0U; bx < FB_ROW_BYTES; ++bx) {
+      for (uint16_t c = 0U; c < n_cols; ++c) {
+        const uint8_t *p = s_band_blk + (uint32_t)c * 8U * FB_ROW_BYTES + bx;
+        const uint8_t in[8] = {p[0 * FB_ROW_BYTES], p[1 * FB_ROW_BYTES], p[2 * FB_ROW_BYTES],
+                               p[3 * FB_ROW_BYTES], p[4 * FB_ROW_BYTES], p[5 * FB_ROW_BYTES],
+                               p[6 * FB_ROW_BYTES], p[7 * FB_ROW_BYTES]};
+        uint8_t out[8];
+        if ((in[0] | in[1] | in[2] | in[3] | in[4] | in[5] | in[6] | in[7]) == 0U) {
+          memset(out, 0, sizeof(out));
+        } else {
+          prv_transpose_8x8(in, out);
+        }
+        for (unsigned b = 0U; b < 8U; ++b) {
+          row8[b][c] = out[b];
+          if (fill_inv) {
+            inv8[b][c] = (uint8_t)(~out[b]);
+          }
+        }
       }
-      prv_transpose_8x8(in, out);
-      for (unsigned b = 0; b < 8U; ++b) {
-        const uint32_t off = (uint32_t)(cy_base + b) * SCAN_ROW_BYTES + cx_col;
-        tx_img[off] = out[b];
-        if (tx_inv != nullptr) {
-          tx_inv[off] = (uint8_t)(~out[b]);
+      const uint16_t cy_base = (uint16_t)((FB_ROW_BYTES - 1U - bx) * 8U);
+      for (unsigned b = 0U; b < 8U; ++b) {
+        const size_t off = (size_t)(cy_base + b) * SCAN_ROW_BYTES + col0;
+        memcpy(tx_img + off, row8[b], n_cols);
+        if (fill_inv) {
+          memcpy(tx_inv + off, inv8[b], n_cols);
         }
       }
     }
   }
 }
 
+/*
+ * Prepare both drive masks into band-local s_tx_blk / s_tx_wht under eng->lock (overlapped with
+ * any prior in-flight DRF). Only touches active bands intersecting the planner's dirty row span.
+ */
+static void prv_prepare_masks(void *ctx, const struct epd_fast_plan *plan, uint16_t y0, uint16_t y1,
+                              bool follow, bool ram_reset) {
+  (void)ctx;
+  (void)ram_reset;
+
+  if (!s_tx_zeroed) {
+    memset(s_tx_blk, 0, PLANE_BYTES);
+    memset(s_tx_wht, 0, PLANE_BYTES);
+    s_tx_zeroed = true;
+  } else {
+    for (unsigned b = 0U; b < DIRTY_BANDS; ++b) {
+      prv_zero_band_rect(s_tx_blk, b, &s_prev_rect[b][0]);
+      prv_zero_band_rect(s_tx_wht, b, &s_prev_rect[b][1]);
+    }
+  }
+  memset(s_cur_rect, 0, sizeof(s_cur_rect));
+  s_drv_cy0 = SCAN_H;
+  s_drv_cy1 = 0U;
+
+  uint16_t ey0 = y0;
+  uint16_t ey1 = y1;
+  if (plan->mode == EPD_FAST_PLAN_MONO_FULL) {
+    if (plan->mono_y0 > plan->mono_y1) {
+      ey0 = 1U;
+      ey1 = 0U;
+    } else {
+      const uint16_t my0 = (uint16_t)(plan->mono_y0 & ~7U);
+      const uint16_t my1 = (uint16_t)PBL_MIN((unsigned)(FB_H - 1U), (unsigned)(plan->mono_y1 | 7U));
+      if (my0 > ey0) {
+        ey0 = my0;
+      }
+      if (my1 < ey1) {
+        ey1 = my1;
+      }
+    }
+  }
+
+  if (ey0 <= ey1) {
+    const uint16_t cb_start = (uint16_t)(ey0 / 8U);
+    const uint16_t cb_end = (uint16_t)(ey1 / 8U);
+    for (unsigned b = 0U; b < DIRTY_BANDS; ++b) {
+      const uint16_t b_end = (uint16_t)(s_bands[b].cb0 + s_bands[b].cols - 1U);
+      if (cb_end < s_bands[b].cb0 || cb_start > b_end) {
+        continue;
+      }
+      const uint16_t col0 = PBL_MAX(cb_start, s_bands[b].cb0);
+      const uint16_t col1 = PBL_MIN(cb_end, b_end);
+      const uint16_t n_cols = (uint16_t)(col1 - col0 + 1U);
+      const uint16_t rows = (uint16_t)(n_cols * 8U);
+      if (plan->mode == EPD_FAST_PLAN_MONO_FULL) {
+        /* Skip untouched bands in internal SRAM without touching PSRAM or memset. */
+        if (!epd_fast_plan_mono_band_active(plan, (uint16_t)(col0 * 8U), rows)) {
+          continue;
+        }
+      } else if (plan->mode == EPD_FAST_PLAN_MONO_TILED) {
+        const uint32_t ty0 = (uint32_t)col0 * 2U;
+        const uint32_t ty1 = (uint32_t)col1 * 2U + 1U;
+        const size_t t_off = (ty0 * plan->tile_w) >> 1;
+        const size_t t_len = ((ty1 - ty0 + 1U) * plan->tile_w) >> 1;
+        if (!prv_buf_nonzero(plan->mem.tile_map + t_off, t_len)) {
+          continue;
+        }
+      }
+      const size_t band_sz = (size_t)rows * FB_ROW_BYTES;
+      epd_fast_plan_emit_band(plan, (uint16_t)(col0 * 8U), rows, follow, s_band_blk, s_band_wht);
+      if (prv_buf_nonzero(s_band_blk, band_sz)) {
+        prv_transpose_band_sparse(s_band_blk, b, col0, n_cols, s_tx_blk, 0U);
+      }
+      if (prv_buf_nonzero(s_band_wht, band_sz)) {
+        prv_transpose_band_sparse(s_band_wht, b, col0, n_cols, s_tx_wht, 1U);
+      }
+    }
+  }
+  /* Explicit all-HOLD scans (PAIR HOLD follow-up or trailing hold) must still drive full gates. */
+  if (s_drv_cy0 > s_drv_cy1 && (follow || !plan->cfg.no_trailing_hold)) {
+    s_drv_cy0 = 0U;
+    s_drv_cy1 = SCAN_H - 1U;
+  }
+}
+
 static int prv_cmd1(const struct pbl_display_ssd1677 *epd, uint8_t cmd, uint8_t v) {
   return ssd1677_low_cmd(epd, cmd, &v, 1U);
+}
+
+/*
+ * Upload a 2D controller rect via SRAM strip staging (s_band_blk). When src_base is nullptr,
+ * uploads all zeros. Because BAND_BYTES (15,360 B) covers any full band, every dirty band uploads
+ * in a single SPI window transfer.
+ */
+static int prv_upload_rect(const struct pbl_display_ssd1677 *epd, bool is_uc, uint8_t cmd,
+                           const uint8_t *src_base, uint16_t src_stride, uint16_t src_cb0,
+                           const struct dirty_rect *r) {
+  const uint16_t w_bytes = (uint16_t)(r->cxb1 - r->cxb0 + 1U);
+  const uint16_t max_gates = (uint16_t)(BAND_BYTES / w_bytes);
+  const uint16_t local_c0 = (uint16_t)(r->cxb0 - src_cb0);
+  for (uint16_t g = r->cy0; g <= r->cy1; g = (uint16_t)(g + max_gates)) {
+    const uint16_t g1 = (uint16_t)PBL_MIN((unsigned)r->cy1, (unsigned)(g + max_gates - 1U));
+    const uint16_t cnt = (uint16_t)(g1 - g + 1U);
+    const size_t bytes = (size_t)cnt * w_bytes;
+    if (src_base == nullptr) {
+      memset(s_band_blk, 0, bytes);
+    } else if (w_bytes == src_stride && local_c0 == 0U) {
+      memcpy(s_band_blk, src_base + (size_t)g * src_stride, bytes);
+    } else {
+      for (uint16_t i = 0U; i < cnt; ++i) {
+        memcpy(s_band_blk + (size_t)i * w_bytes, src_base + (size_t)(g + i) * src_stride + local_c0,
+               w_bytes);
+      }
+    }
+    const struct pbl_display_ssd1677_window w = {
+      .x0 = r->cxb0,
+      .x1 = r->cxb1,
+      .y0 = g,
+      .y1 = g1,
+    };
+    int ret;
+#ifdef CONFIG_DISPLAY_UC8279_X4
+    if (is_uc) {
+      ret = uc8279_x4_partial_window(epd, &w);
+      if (!ret) {
+        ret = ssd1677_low_cmd(epd, cmd, s_band_blk, bytes);
+      }
+      const int out = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+      if (!ret) {
+        ret = out;
+      }
+    } else
+#else
+    (void)is_uc;
+#endif
+    {
+      ret = ssd1677_low_ram_window(epd, &w);
+      if (!ret) {
+        ret = ssd1677_low_cmd(epd, cmd, s_band_blk, bytes);
+      }
+    }
+    if (ret != 0) {
+      return ret;
+    }
+  }
+  return 0;
+}
+
+/* Zero both visible controller RAM planes (0/0 = HOLD) once after a full clean refresh. */
+static int prv_zero_visible_ram(const struct pbl_display_ssd1677 *epd, bool is_uc) {
+  static const struct dirty_rect all = {
+    .dirty = true,
+    .cy0 = 0U,
+    .cy1 = SCAN_H - 1U,
+    .cxb0 = 0U,
+    .cxb1 = SCAN_ROW_BYTES - 1U,
+  };
+  const uint8_t cmd0 = is_uc ? UC_DTM1 : SSD_WRITE_RAM_RED;
+  const uint8_t cmd1 = is_uc ? UC_DTM2 : SSD_WRITE_RAM_BW;
+  int ret = prv_upload_rect(epd, is_uc, cmd0, nullptr, 0U, 0U, &all);
+  if (!ret) {
+    ret = prv_upload_rect(epd, is_uc, cmd1, nullptr, 0U, 0U, &all);
+  }
+  if (!ret) {
+    s_ram_zeroed = true;
+    memset(s_prev_rect, 0, sizeof(s_prev_rect));
+  }
+  return ret;
+}
+
+static void prv_rect_union(struct dirty_rect *dst, const struct dirty_rect *a) {
+  if (!a->dirty) {
+    return;
+  }
+  if (!dst->dirty) {
+    *dst = *a;
+  } else {
+    dst->cy0 = PBL_MIN(dst->cy0, a->cy0);
+    dst->cy1 = PBL_MAX(dst->cy1, a->cy1);
+    dst->cxb0 = PBL_MIN(dst->cxb0, a->cxb0);
+    dst->cxb1 = PBL_MAX(dst->cxb1, a->cxb1);
+  }
+}
+
+static int prv_upload_bands(const struct pbl_display_ssd1677 *epd, bool is_uc) {
+  for (unsigned b = 0U; b < DIRTY_BANDS; ++b) {
+    if (is_uc) {
+      /*
+       * UC8279 requires both DTM1 (OLD) and DTM2 (NEW) to be written over the same active band
+       * rect before DRF; writing DTM2 alone leaves vertical gate tap columns undriven.
+       */
+      struct dirty_rect u = {0};
+      prv_rect_union(&u, &s_cur_rect[b][0]);
+      prv_rect_union(&u, &s_prev_rect[b][0]);
+      prv_rect_union(&u, &s_cur_rect[b][1]);
+      prv_rect_union(&u, &s_prev_rect[b][1]);
+      if (!u.dirty) {
+        continue;
+      }
+      for (unsigned pl = 0U; pl < 2U; ++pl) {
+        const uint8_t cmd = pl ? UC_DTM2 : UC_DTM1;
+        const uint8_t *src =
+            s_cur_rect[b][pl].dirty ? ((pl ? s_tx_wht : s_tx_blk) + s_bands[b].offset) : nullptr;
+        const int ret = prv_upload_rect(epd, true, cmd, src, s_bands[b].cols, s_bands[b].cb0, &u);
+        if (ret != 0) {
+          s_ram_zeroed = false;
+          s_tx_zeroed = false;
+          memset(s_prev_rect, 0, sizeof(s_prev_rect));
+          return ret;
+        }
+        s_prev_rect[b][pl] = s_cur_rect[b][pl];
+      }
+      continue;
+    }
+    for (unsigned pl = 0U; pl < 2U; ++pl) {
+      const struct dirty_rect *cr = &s_cur_rect[b][pl];
+      const struct dirty_rect *pr = &s_prev_rect[b][pl];
+      if (!cr->dirty && !pr->dirty) {
+        continue;
+      }
+      struct dirty_rect u = {0};
+      prv_rect_union(&u, cr);
+      prv_rect_union(&u, pr);
+      const uint8_t cmd = pl ? SSD_WRITE_RAM_BW : SSD_WRITE_RAM_RED;
+      const uint8_t *src = cr->dirty ? ((pl ? s_tx_wht : s_tx_blk) + s_bands[b].offset) : nullptr;
+      const int ret = prv_upload_rect(epd, false, cmd, src, s_bands[b].cols, s_bands[b].cb0, &u);
+      if (ret != 0) {
+        s_ram_zeroed = false;
+        s_tx_zeroed = false;
+        memset(s_prev_rect, 0, sizeof(s_prev_rect));
+        return ret;
+      }
+      s_prev_rect[b][pl] = *cr;
+    }
+  }
+  return 0;
+}
+
+/* Zero remaining controller RAM drive rects before leaving fast mode so OLD==NEW==0 on wake. */
+static void prv_clear_prev_ram(const struct pbl_display_ssd1677 *epd, bool is_uc) {
+  for (unsigned b = 0U; b < DIRTY_BANDS; ++b) {
+    for (unsigned pl = 0U; pl < 2U; ++pl) {
+      const struct dirty_rect *pr = &s_prev_rect[b][pl];
+      if (!pr->dirty) {
+        continue;
+      }
+      const uint8_t cmd =
+          is_uc ? (pl ? UC_DTM2 : UC_DTM1) : (pl ? SSD_WRITE_RAM_BW : SSD_WRITE_RAM_RED);
+      if (prv_upload_rect(epd, is_uc, cmd, nullptr, 0U, 0U, pr) != 0) {
+        s_ram_zeroed = false;
+        s_tx_zeroed = false;
+        memset(s_prev_rect, 0, sizeof(s_prev_rect));
+        return;
+      }
+      if (s_tx_zeroed) {
+        prv_zero_band_rect(pl ? s_tx_wht : s_tx_blk, b, pr);
+      }
+      s_prev_rect[b][pl].dirty = false;
+    }
+  }
 }
 
 /* ============================================================================
@@ -158,7 +589,11 @@ static int prv_cmd1(const struct pbl_display_ssd1677 *epd, uint8_t cmd, uint8_t 
 static int prv_ssd_full_clean_start(void *ctx, const struct epd_fast_plan *plan) {
   const struct pbl_display_ssd1677 *epd = ctx;
   const struct pbl_display_ssd1677_window all = {0U, SCAN_ROW_BYTES - 1U, 0U, SCAN_H - 1U};
-  prv_transpose_binary(plan, s_tx_wht, nullptr);
+  s_tx_zeroed = false;
+  s_ram_zeroed = false;
+  s_scan_active = false;
+  memset(s_prev_rect, 0, sizeof(s_prev_rect));
+  prv_transpose_binary(plan, s_tx_wht, s_tx_blk, false);
 
   int ret = ssd1677_low_ram_window(epd, &all);
   if (!ret) {
@@ -198,10 +633,16 @@ static int prv_ssd_full_clean_wait(void *ctx) {
 
 static int prv_ssd_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
   const struct pbl_display_ssd1677 *epd = ctx;
-  (void)strength;
+  const uint8_t frames = (strength >= 1U && strength <= 31U) ? strength : 2U;
+
+  if (!s_tx_zeroed) {
+    memset(s_tx_blk, 0, PLANE_BYTES);
+    memset(s_tx_wht, 0, PLANE_BYTES);
+    s_tx_zeroed = true;
+  }
 
   /*
-   * 1-frame explicit-mask LUT:
+   * Explicit-mask LUT (default 2 frames):
    *   class 0 (RED=0, BW=0) = HOLD (0 V)
    *   class 1 (RED=0, BW=1) = WHITE (VSL, 0x20 in phase B)
    *   class 2 (RED=1, BW=0) = BLACK (VSH1, 0x10 in phase B)
@@ -211,7 +652,7 @@ static int prv_ssd_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
   uint8_t lut[SSD_LUT_LEN] = {0};
   lut[10] = 0x20U;
   lut[20] = 0x10U;
-  lut[51] = 1U;
+  lut[51] = frames;
   lut[99] = 0x01U;
   memset(&lut[100], frame_rate, 5U);
 
@@ -231,6 +672,9 @@ static int prv_ssd_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
   if (!ret) {
     ret = prv_cmd1(epd, SSD_UPDATE_CTRL1, 0x00U);
   }
+  if (!ret && !s_ram_zeroed) {
+    ret = prv_zero_visible_ram(epd, false);
+  }
   if (!ret && !epd->state->powered) {
     ret = prv_cmd1(epd, SSD_UPDATE_CTRL2, 0xC0U);
     if (!ret) {
@@ -248,39 +692,50 @@ static int prv_ssd_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
 static int prv_ssd_upload_masks(void *ctx, const struct epd_fast_plan *plan, uint16_t y0,
                                 uint16_t y1, bool follow) {
   const struct pbl_display_ssd1677 *epd = ctx;
-  const struct pbl_display_ssd1677_window w = {
-    .x0 = (uint16_t)(y0 / 8U),
-    .x1 = (uint16_t)(y1 / 8U),
-    .y0 = 0U,
-    .y1 = SCAN_H - 1U,
-  };
-  const size_t bytes = (size_t)(w.x1 - w.x0 + 1U) * SCAN_H;
-  prv_transpose_masks(plan, y0, y1, follow, s_tx_blk, s_tx_wht);
-
-  int ret = ssd1677_low_ram_window(epd, &w);
-  if (!ret) {
-    ret = ssd1677_low_cmd(epd, SSD_WRITE_RAM_RED, s_tx_blk, bytes);
+  if (plan != nullptr) {
+    prv_prepare_masks(ctx, plan, y0, y1, follow, !s_fast.ram_known);
   }
-  if (!ret) {
-    ret = ssd1677_low_ram_window(epd, &w);
-  }
-  if (!ret) {
-    ret = ssd1677_low_cmd(epd, SSD_WRITE_RAM_BW, s_tx_wht, bytes);
-  }
-  return ret;
+  return prv_upload_bands(epd, false);
 }
 
-static int prv_ssd_scan_once(void *ctx, uint16_t y0, uint16_t y1) {
+static int prv_ssd_scan_start(void *ctx, uint16_t y0, uint16_t y1) {
   const struct pbl_display_ssd1677 *epd = ctx;
   (void)y0;
   (void)y1;
+  if (s_drv_cy0 > s_drv_cy1) {
+    s_scan_active = false;
+    return 0;
+  }
   int ret = prv_cmd1(epd, SSD_UPDATE_CTRL2, 0x0CU);
   if (!ret) {
     ret = ssd1677_low_cmd(epd, SSD_ACTIVATE, nullptr, 0U);
   }
   if (!ret) {
-    pbl_busy_wait_us(200U);
-    ret = ssd1677_low_wait_busy(epd);
+    (void)PBL_POLL_BUSY_US(pbl_gpio_get(&epd->busy) != 0, 20U, 1000U);
+    s_scan_active = true;
+  }
+  return ret;
+}
+
+static bool prv_ssd_scan_busy(void *ctx) {
+  const struct pbl_display_ssd1677 *epd = ctx;
+  return s_scan_active && pbl_gpio_get(&epd->busy) != 0;
+}
+
+static int prv_ssd_scan_wait(void *ctx) {
+  const struct pbl_display_ssd1677 *epd = ctx;
+  if (!s_scan_active) {
+    return 0;
+  }
+  const int ret = ssd1677_low_wait_busy(epd);
+  s_scan_active = false;
+  return ret;
+}
+
+static int prv_ssd_scan_once(void *ctx, uint16_t y0, uint16_t y1) {
+  int ret = prv_ssd_scan_start(ctx, y0, y1);
+  if (!ret) {
+    ret = prv_ssd_scan_wait(ctx);
   }
   return ret;
 }
@@ -306,6 +761,7 @@ static int prv_ssd_analog_power(void *ctx, bool on) {
 
 static int prv_ssd_leave_fast(void *ctx) {
   const struct pbl_display_ssd1677 *epd = ctx;
+  prv_clear_prev_ram(epd, false);
   int ret = prv_ssd_analog_power(ctx, false);
   (void)prv_cmd1(epd, SSD_BORDER, 0x80U);
   return ret;
@@ -340,14 +796,24 @@ static void prv_toggle_unlock(void *ctx) {
   pbl_mutex_unlock(&epd->state->lock);
 }
 
+static void prv_notify_complete(void *ctx, int status) {
+  const struct pbl_display_ssd1677 *epd = ctx;
+  pbl_display_complete(&epd->disp, status);
+}
+
 static const struct epd_fast_ops s_ssd_ops = {
   .full_clean_start = prv_ssd_full_clean_start,
   .full_clean_wait = prv_ssd_full_clean_wait,
   .enter_fast = prv_ssd_enter_fast,
+  .prepare_masks = prv_prepare_masks,
   .upload_masks = prv_ssd_upload_masks,
   .scan_once = prv_ssd_scan_once,
+  .scan_start = prv_ssd_scan_start,
+  .scan_busy = prv_ssd_scan_busy,
+  .scan_wait = prv_ssd_scan_wait,
   .analog_power = prv_ssd_analog_power,
   .leave_fast = prv_ssd_leave_fast,
+  .notify_complete = prv_notify_complete,
   .toggle_lock = prv_toggle_lock,
   .toggle_unlock = prv_toggle_unlock,
 };
@@ -378,7 +844,13 @@ static int prv_uc_full_clean_start(void *ctx, const struct epd_fast_plan *plan) 
   const struct pbl_display_ssd1677 *epd = ctx;
   struct pbl_display_ssd1677_state *state = epd->state;
   const struct pbl_display_ssd1677_window all = {0U, SCAN_ROW_BYTES - 1U, 0U, SCAN_H - 1U};
-  prv_transpose_binary(plan, s_tx_wht, s_tx_blk);
+  s_tx_zeroed = false;
+  s_ram_zeroed = false;
+  s_scan_active = false;
+  s_du_started = false;
+  memset(s_prev_rect, 0, sizeof(s_prev_rect));
+  prv_transpose_binary(plan, s_tx_wht, s_tx_blk, true);
+  epd_fast_plan_export_binary(plan, s_du_prev);
 
   int ret = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
   if (!ret) {
@@ -426,6 +898,9 @@ static int prv_uc_full_clean_start(void *ctx, const struct epd_fast_plan *plan) 
   if (!ret) {
     ret = ssd1677_low_cmd(epd, UC_DRF, nullptr, 0U);
   }
+  if (ret != 0 && state->powered) {
+    (void)uc8279_x4_power_off(epd);
+  }
   return ret;
 }
 
@@ -454,41 +929,255 @@ static int prv_uc_full_clean_wait(void *ctx) {
   return ret;
 }
 
+static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool force_clear) {
+  const struct pbl_display_ssd1677 *epd = ctx;
+  struct pbl_display_ssd1677_state *state = epd->state;
+  const bool uc8179 = state->uc8179;
+  s_du_started = false;
+  s_du_force_clear = force_clear;
+
+  if (force_clear) {
+    s_tx_zeroed = false;
+    s_ram_zeroed = false;
+    s_scan_active = false;
+    memset(s_prev_rect, 0, sizeof(s_prev_rect));
+    prv_transpose_binary(plan, s_tx_wht, s_tx_blk, true);
+    epd_fast_plan_export_binary(plan, s_du_prev);
+    s_du_win = (struct pbl_display_ssd1677_window){0U, SCAN_ROW_BYTES - 1U, 0U, SCAN_H - 1U};
+    s_du_bytes = PLANE_BYTES;
+  } else {
+    uint16_t py0 = FB_H, py1 = 0U;
+    uint16_t bx0 = FB_ROW_BYTES, bx1 = 0U;
+    for (uint16_t y = 0U; y < FB_H; ++y) {
+      const uint8_t *old_r = s_du_prev + (uint32_t)y * FB_ROW_BYTES;
+      const uint8_t *new_r = plan->mem.target + (uint32_t)y * FB_ROW_BYTES;
+      if (memcmp(old_r, new_r, FB_ROW_BYTES) == 0) {
+        continue;
+      }
+      if (y < py0) {
+        py0 = y;
+      }
+      py1 = y;
+      for (uint16_t bx = 0U; bx < FB_ROW_BYTES; ++bx) {
+        if (old_r[bx] != new_r[bx]) {
+          if (bx < bx0) {
+            bx0 = bx;
+          }
+          if (bx > bx1) {
+            bx1 = bx;
+          }
+        }
+      }
+    }
+    if (py0 > py1) {
+      return 0;
+    }
+
+    py0 &= (uint16_t)~7U;
+    py1 = (uint16_t)PBL_MIN((unsigned)(FB_H - 1U), (unsigned)(py1 | 7U));
+    const uint16_t cb0 = (uint16_t)(py0 / 8U);
+    const uint16_t cb1 = (uint16_t)(py1 / 8U);
+    const uint16_t w_cols = (uint16_t)(cb1 - cb0 + 1U);
+    const uint16_t cy0 = (uint16_t)((FB_ROW_BYTES - 1U - bx1) * 8U);
+    const uint16_t cy1 = (uint16_t)((FB_ROW_BYTES - 1U - bx0) * 8U + 7U);
+    const uint16_t w_gates = (uint16_t)((bx1 - bx0 + 1U) * 8U);
+
+    s_tx_zeroed = false;
+    s_ram_zeroed = false;
+    s_scan_active = false;
+    memset(s_prev_rect, 0, sizeof(s_prev_rect));
+    s_du_win = (struct pbl_display_ssd1677_window){cb0, cb1, cy0, cy1};
+    s_du_bytes = (size_t)w_gates * w_cols;
+
+    uint16_t cy_local = 0U;
+    for (int bx = (int)bx1; bx >= (int)bx0; --bx, cy_local = (uint16_t)(cy_local + 8U)) {
+      for (uint16_t c = 0U; c < w_cols; ++c) {
+        const uint32_t row_base = (uint32_t)(cb0 + c) * 8U * FB_ROW_BYTES + (uint32_t)bx;
+        const uint8_t *po = s_du_prev + row_base;
+        const uint8_t *pn = plan->mem.target + row_base;
+        const uint8_t in_o[8] = {po[0 * FB_ROW_BYTES], po[1 * FB_ROW_BYTES], po[2 * FB_ROW_BYTES],
+                                 po[3 * FB_ROW_BYTES], po[4 * FB_ROW_BYTES], po[5 * FB_ROW_BYTES],
+                                 po[6 * FB_ROW_BYTES], po[7 * FB_ROW_BYTES]};
+        const uint8_t in_n[8] = {pn[0 * FB_ROW_BYTES], pn[1 * FB_ROW_BYTES], pn[2 * FB_ROW_BYTES],
+                                 pn[3 * FB_ROW_BYTES], pn[4 * FB_ROW_BYTES], pn[5 * FB_ROW_BYTES],
+                                 pn[6 * FB_ROW_BYTES], pn[7 * FB_ROW_BYTES]};
+        uint8_t out_o[8], out_n[8];
+        prv_transpose_8x8(in_o, out_o);
+        prv_transpose_8x8(in_n, out_n);
+        for (unsigned b = 0U; b < 8U; ++b) {
+          s_band_blk[b * SCAN_ROW_BYTES + c] = out_o[b];
+          s_band_wht[b * SCAN_ROW_BYTES + c] = out_n[b];
+        }
+      }
+      for (unsigned b = 0U; b < 8U; ++b) {
+        const size_t off = (size_t)(cy_local + b) * w_cols;
+        memcpy(s_tx_blk + off, s_band_blk + b * SCAN_ROW_BYTES, w_cols);
+        memcpy(s_tx_wht + off, s_band_wht + b * SCAN_ROW_BYTES, w_cols);
+      }
+    }
+    memcpy(s_du_prev + (uint32_t)py0 * FB_ROW_BYTES,
+           plan->mem.target + (uint32_t)py0 * FB_ROW_BYTES,
+           (size_t)(py1 - py0 + 1U) * FB_ROW_BYTES);
+  }
+
+  int ret = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+  if (!ret) {
+    ret = uc8279_x4_partial_window(epd, &s_du_win);
+    if (!ret) {
+      ret = ssd1677_low_cmd(epd, UC_DTM1, s_tx_blk, s_du_bytes);
+    }
+    const int out = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+    if (!ret) {
+      ret = out;
+    }
+  }
+  if (!ret) {
+    ret = uc8279_x4_partial_window(epd, &s_du_win);
+    if (!ret) {
+      ret = ssd1677_low_cmd(epd, UC_DTM2, s_tx_wht, s_du_bytes);
+    }
+    const int out = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+    if (!ret) {
+      ret = out;
+    }
+  }
+  if (!ret) {
+    if (uc8179) {
+      static const uint8_t cdi[] = {0x29U, 0x07U};
+      ret = ssd1677_low_cmd(epd, UC_CDI, cdi, sizeof(cdi));
+    } else {
+      ret = prv_cmd1(epd, UC_CDI, 0xD7U);
+    }
+  }
+  if (!ret) {
+    ret = prv_cmd1(epd, UC_CCSET, 0x02U);
+  }
+  if (!ret) {
+    ret = prv_cmd1(epd, UC_TSSET, 0x5AU);
+  }
+  if (!ret) {
+    ret = prv_cmd1(epd, UC_PFS, 0x20U);
+  }
+  if (!ret) {
+    ret = prv_cmd1(epd, UC_GATE_SCAN, 0x02U);
+  }
+  if (!ret) {
+    ret = prv_cmd1(epd, UC_PLL, uc8179 ? 0x06U : 0x0EU);
+  }
+  if (!ret && !state->powered) {
+    ret = ssd1677_low_cmd(epd, UC_PON, nullptr, 0U);
+    if (!ret) {
+      ret = uc8279_x4_wait(epd);
+    }
+    state->powered = (ret == 0);
+    if (state->powered) {
+      state->power_off_pending = false;
+    }
+  }
+  if (!ret) {
+    ret = uc8279_x4_partial_window(epd, &s_du_win);
+    if (!ret) {
+      const uint8_t psr[2] = {0x17U, uc8179 ? 0x0AU : 0x4DU};
+      ret = ssd1677_low_cmd(epd, UC_PSR, psr, sizeof(psr));
+    }
+    if (!ret) {
+      ret = ssd1677_low_cmd(epd, UC_DRF, nullptr, 0U);
+    }
+    if (ret != 0) {
+      (void)ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+    }
+  }
+  if (!ret) {
+    s_du_started = true;
+  } else if (state->powered) {
+    (void)uc8279_x4_power_off(epd);
+  }
+  return ret;
+}
+
+static int prv_uc_du_wait(void *ctx) {
+  const struct pbl_display_ssd1677 *epd = ctx;
+  struct pbl_display_ssd1677_state *state = epd->state;
+  if (!s_du_started) {
+    return 0;
+  }
+  s_du_started = false;
+  (void)PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 0, 1U, 100U);
+  int ret = uc8279_x4_wait(epd);
+  const int out1 = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+  if (!ret) {
+    ret = out1;
+  }
+  if (!ret) {
+    /* Sync OLD to NEW across the dirty window so both controller planes agree at idle. */
+    ret = uc8279_x4_partial_window(epd, &s_du_win);
+    if (!ret) {
+      ret = ssd1677_low_cmd(epd, UC_DTM1, s_tx_wht, s_du_bytes);
+    }
+    const int out2 = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+    if (!ret) {
+      ret = out2;
+    }
+  }
+  if (!ret && state->uc8179) {
+    static const uint8_t idle_cdi[] = {0xA9U, 0x07U};
+    ret = ssd1677_low_cmd(epd, UC_CDI, idle_cdi, sizeof(idle_cdi));
+  }
+  if (!ret) {
+    state->completed_drives++;
+    state->last_drive = s_du_force_clear ? UC8279_DRIVE_TRANSITION : UC8279_DRIVE_PARTIAL;
+  }
+  return ret;
+}
+
 static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
   const struct pbl_display_ssd1677 *epd = ctx;
   struct pbl_display_ssd1677_state *state = epd->state;
   const bool uc8179 = state->uc8179;
-  (void)strength;
+  const uint8_t frames = (strength >= 1U && strength <= 31U) ? strength : 1U;
 
-  int ret;
-  if (uc8179) {
-    static const uint8_t cdi[] = {0x21U, 0x07U};
-    static const uint8_t pwr[] = {0x17U, 0x07U, 0x3FU, 0x3FU, 0x0DU};
-    ret = ssd1677_low_cmd(epd, UC_CDI, cdi, sizeof(cdi));
-    if (!ret) {
-      ret = prv_cmd1(epd, UC_CCSET, 0x02U);
-    }
-    if (!ret) {
-      ret = prv_cmd1(epd, UC_TSSET, 0x5AU);
-    }
-    if (!ret) {
-      ret = ssd1677_low_cmd(epd, UC_PWR, pwr, sizeof(pwr));
-    }
-  } else {
-    static const uint8_t pwr[] = {0x17U, 0x00U, 0x78U, 0x78U, 0x14U};
-    ret = prv_cmd1(epd, UC_CDI, 0xD7U);
-    if (!ret) {
-      ret = prv_cmd1(epd, UC_CCSET, 0x02U);
-    }
-    if (!ret) {
-      ret = prv_cmd1(epd, UC_TSSET, 0x5AU);
-    }
-    if (!ret) {
-      ret = ssd1677_low_cmd(epd, UC_PWR, pwr, sizeof(pwr));
+  if (!s_tx_zeroed) {
+    memset(s_tx_blk, 0, PLANE_BYTES);
+    memset(s_tx_wht, 0, PLANE_BYTES);
+    s_tx_zeroed = true;
+  }
+
+  int ret = 0;
+  /* Zero BOTH OLD and NEW visible planes once after a full clean so per-band/plane uploads
+   * never leave stale 1-bits from the clean image in the untouched plane. */
+  if (!s_ram_zeroed) {
+    ret = prv_zero_visible_ram(epd, true);
+  }
+  if (!ret) {
+    if (uc8179) {
+      static const uint8_t cdi[] = {0x21U, 0x07U};
+      static const uint8_t pwr[] = {0x17U, 0x07U, 0x3FU, 0x3FU, 0x0DU};
+      ret = ssd1677_low_cmd(epd, UC_CDI, cdi, sizeof(cdi));
+      if (!ret) {
+        ret = prv_cmd1(epd, UC_CCSET, 0x02U);
+      }
+      if (!ret) {
+        ret = prv_cmd1(epd, UC_TSSET, 0x5AU);
+      }
+      if (!ret) {
+        ret = ssd1677_low_cmd(epd, UC_PWR, pwr, sizeof(pwr));
+      }
+    } else {
+      static const uint8_t pwr[] = {0x17U, 0x00U, 0x78U, 0x78U, 0x14U};
+      ret = prv_cmd1(epd, UC_CDI, 0xD7U);
+      if (!ret) {
+        ret = prv_cmd1(epd, UC_CCSET, 0x02U);
+      }
+      if (!ret) {
+        ret = prv_cmd1(epd, UC_TSSET, 0x5AU);
+      }
+      if (!ret && !state->powered) {
+        /* Factory X4 Pro image-waveform source rails (+-15 V) must precede PON. */
+        ret = ssd1677_low_cmd(epd, UC_PWR, pwr, sizeof(pwr));
+      }
     }
   }
 
-  /* PON reloads panel defaults (clears PSR REG bit), so send PON before PSR + LUTs. */
   if (!ret && !state->powered) {
     ret = ssd1677_low_cmd(epd, UC_PON, nullptr, 0U);
     if (!ret) {
@@ -509,7 +1198,13 @@ static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
     const uint8_t psr[2] = {uc8179 ? 0x3FU : 0x37U, uc8179 ? 0x0AU : 0x4DU};
     ret = ssd1677_low_cmd(epd, UC_PSR, psr, sizeof(psr));
   }
+  if (!ret && !uc8179) {
+    /* Skip 2 idle LUT frames (-15.7 ms per DRF at 127 Hz); cleared on leave_fast(). */
+    static const uint8_t lopt_fast[3] = {0x80U, 0x00U, 0x00U};
+    ret = ssd1677_low_cmd(epd, UC_LUTOPT, lopt_fast, sizeof(lopt_fast));
+  }
   if (!ret) {
+    /* Factory X4 Pro image-waveform VCOM_DC (0x24) on UC8279, 0x21 on UC8179. */
     ret = prv_cmd1(epd, UC_VDCS, uc8179 ? 0x21U : 0x24U);
   }
   if (!ret) {
@@ -517,29 +1212,43 @@ static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
   }
 
   /*
-   * Load all 5 2-frame (~10 ms at PLL 0x0F) LUT tables ONCE:
-   * 0x22 (KW=0/1) drives WHITE, 0x23 (WK=1/0) drives BLACK, 0x21/0x24 HOLD (0 V).
+   * Load all 5 explicit-mask LUT tables ONCE with identical total phase duration across 0x20..0x24
+   * (VCOM + WW/KW/WK/KK): KW (WHITE) and WK (BLACK) drive `frames` each, VCOM/WW/KK hold for
+   * `frames`, giving zero phase mismatch and ~31 ms DRF busy at 127 Hz (PLL 0x1F) with 1F/1F.
    */
+  const uint8_t fb = frames;
+  const uint8_t fw = frames;
   for (unsigned i = 0; i < 5U && !ret; ++i) {
     uint8_t lut[60] = {0};
     const uint8_t rail = (i == 2U) ? 2U : ((i == 3U) ? 1U : 0U);
+    const uint8_t drv = (i == 2U) ? fw : ((i == 3U) ? fb : 0U);
     size_t len;
     if (uc8179) {
       lut[0] = (uint8_t)(rail << 6);
-      lut[1] = 2U;
+      lut[1] = frames;
       lut[5] = 1U;
       len = (i == 1U) ? 42U : 60U;
     } else {
       lut[0] = 1U;
-      lut[1] = rail ? (uint8_t)((rail << 6) | 2U) : 2U;
+      lut[1] = rail ? (uint8_t)((rail << 6) | drv) : fw;
+      lut[2] = rail ? (uint8_t)(fw - drv) : 0U;
       lut[5] = 1U;
       lut[6] = 1U;
       len = 49U;
     }
     ret = ssd1677_low_cmd(epd, (uint8_t)(UC_LUT + i), lut, len);
   }
-  if (ret != 0 && state->powered) {
-    (void)uc8279_x4_power_off(epd);
+  if (ret != 0) {
+    const uint8_t psr_otp[2] = {0x17U, uc8179 ? 0x0AU : 0x4DU};
+    (void)ssd1677_low_cmd(epd, UC_PSR, psr_otp, sizeof(psr_otp));
+    if (!uc8179) {
+      static const uint8_t lopt_norm[3] = {0x00U, 0x00U, 0x00U};
+      (void)ssd1677_low_cmd(epd, UC_LUTOPT, lopt_norm, sizeof(lopt_norm));
+    }
+    (void)prv_cmd1(epd, UC_PLL, uc8179 ? 0x06U : 0x0EU);
+    if (state->powered) {
+      (void)uc8279_x4_power_off(epd);
+    }
   }
   return ret;
 }
@@ -547,52 +1256,69 @@ static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
 static int prv_uc_upload_masks(void *ctx, const struct epd_fast_plan *plan, uint16_t y0,
                                uint16_t y1, bool follow) {
   const struct pbl_display_ssd1677 *epd = ctx;
-  const struct pbl_display_ssd1677_window w = {
-    .x0 = (uint16_t)(y0 / 8U),
-    .x1 = (uint16_t)(y1 / 8U),
-    .y0 = 0U,
-    .y1 = SCAN_H - 1U,
-  };
-  const size_t bytes = (size_t)(w.x1 - w.x0 + 1U) * SCAN_H;
-  prv_transpose_masks(plan, y0, y1, follow, s_tx_blk, s_tx_wht);
+  if (plan != nullptr) {
+    prv_prepare_masks(ctx, plan, y0, y1, follow, !s_fast.ram_known);
+  }
+  return prv_upload_bands(epd, true);
+}
 
-  int ret = uc8279_x4_partial_window(epd, &w);
+static int prv_uc_scan_start(void *ctx, uint16_t y0, uint16_t y1) {
+  const struct pbl_display_ssd1677 *epd = ctx;
+  (void)y0;
+  (void)y1;
+  if (s_drv_cy0 > s_drv_cy1) {
+    s_scan_active = false;
+    return 0;
+  }
+  /*
+   * Gate-only PTL (x=0..799, cy=s_drv_cy0..s_drv_cy1) with PT_SCAN=0 (scan strictly inside the
+   * partial gate window): avoids both UC8279 rev 0x68's x0>=400 horizontal white-line glitch and
+   * the 6 undriven vertical gate columns produced in custom-LUT mode when PT_SCAN=1 scans the
+   * 120 hidden off-glass gates.
+   */
+  const uint16_t gy0 = (uint16_t)(s_drv_cy0 + UC_HIDDEN_GATES);
+  const uint16_t gy1 = (uint16_t)(s_drv_cy1 + UC_HIDDEN_GATES);
+  const uint8_t coords[9] = {
+    0U,
+    0U,
+    (uint8_t)((SCAN_W - 1U) >> 8),
+    (uint8_t)(SCAN_W - 1U),
+    (uint8_t)(gy0 >> 8),
+    (uint8_t)gy0,
+    (uint8_t)(gy1 >> 8),
+    (uint8_t)gy1,
+    0U,
+  };
+  int ret = ssd1677_low_cmd(epd, UC_PTIN, nullptr, 0U);
   if (!ret) {
-    ret = ssd1677_low_cmd(epd, UC_DTM1, s_tx_blk, bytes);
+    ret = ssd1677_low_cmd(epd, UC_PTL, coords, sizeof(coords));
+    if (!ret) {
+      ret = ssd1677_low_cmd(epd, UC_DRF, nullptr, 0U);
+    }
+    if (ret != 0) {
+      (void)ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+    }
   }
   if (!ret) {
-    ret = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
-  }
-  if (!ret) {
-    ret = uc8279_x4_partial_window(epd, &w);
-  }
-  if (!ret) {
-    ret = ssd1677_low_cmd(epd, UC_DTM2, s_tx_wht, bytes);
-  }
-  if (!ret) {
-    ret = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+    (void)PBL_POLL_BUSY_US(pbl_gpio_get(&epd->busy) == 0, 20U, 4000U);
+    s_scan_active = true;
   }
   return ret;
 }
 
-static int prv_uc_scan_once(void *ctx, uint16_t y0, uint16_t y1) {
+static bool prv_uc_scan_busy(void *ctx) {
   const struct pbl_display_ssd1677 *epd = ctx;
-  const struct pbl_display_ssd1677_window w = {
-    .x0 = (uint16_t)(y0 / 8U),
-    .x1 = (uint16_t)(y1 / 8U),
-    .y0 = 0U,
-    .y1 = SCAN_H - 1U,
-  };
-  int ret = uc8279_x4_partial_window(epd, &w);
-  if (!ret) {
-    ret = ssd1677_low_cmd(epd, UC_DRF, nullptr, 0U);
+  return s_scan_active && pbl_gpio_get(&epd->busy) == 0;
+}
+
+static int prv_uc_scan_wait(void *ctx) {
+  const struct pbl_display_ssd1677 *epd = ctx;
+  if (!s_scan_active) {
+    return 0;
   }
-  if (!ret) {
-    /* Short 2-frame scans may complete before the thread resumes; wait for idle regardless. */
-    (void)PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 0, 1U, 20U);
-    ret = uc8279_x4_wait(epd);
-  }
+  int ret = PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 1, 1U, 5000U);
   const int out = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+  s_scan_active = false;
   if (!ret) {
     ret = out;
   }
@@ -603,9 +1329,23 @@ static int prv_uc_scan_once(void *ctx, uint16_t y0, uint16_t y1) {
   return ret;
 }
 
+static int prv_uc_scan_once(void *ctx, uint16_t y0, uint16_t y1) {
+  int ret = prv_uc_scan_start(ctx, y0, y1);
+  if (!ret) {
+    ret = prv_uc_scan_wait(ctx);
+  }
+  return ret;
+}
+
 static int prv_uc_leave_fast(void *ctx) {
   const struct pbl_display_ssd1677 *epd = ctx;
   const bool uc8179 = epd->state->uc8179;
+  (void)ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
+  prv_clear_prev_ram(epd, true);
+  if (!uc8179) {
+    static const uint8_t lopt_norm[3] = {0x00U, 0x00U, 0x00U};
+    (void)ssd1677_low_cmd(epd, UC_LUTOPT, lopt_norm, sizeof(lopt_norm));
+  }
   (void)prv_cmd1(epd, UC_PLL, uc8179 ? 0x06U : 0x0EU);
   if (uc8179) {
     static const uint8_t idle_cdi[] = {0xA9U, 0x07U};
@@ -617,11 +1357,18 @@ static int prv_uc_leave_fast(void *ctx) {
 static const struct epd_fast_ops s_uc_ops = {
   .full_clean_start = prv_uc_full_clean_start,
   .full_clean_wait = prv_uc_full_clean_wait,
+  .du_refresh_start = prv_uc_du_start,
+  .du_refresh_wait = prv_uc_du_wait,
   .enter_fast = prv_uc_enter_fast,
+  .prepare_masks = prv_prepare_masks,
   .upload_masks = prv_uc_upload_masks,
   .scan_once = prv_uc_scan_once,
+  .scan_start = prv_uc_scan_start,
+  .scan_busy = prv_uc_scan_busy,
+  .scan_wait = prv_uc_scan_wait,
   .analog_power = nullptr,
   .leave_fast = prv_uc_leave_fast,
+  .notify_complete = prv_notify_complete,
   .toggle_lock = prv_toggle_lock,
   .toggle_unlock = prv_toggle_unlock,
 };
@@ -636,58 +1383,85 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     return 0;
   }
 
-  uint8_t *target = pbl_psram_alloc(EPD_FAST_GRAY2BPP_BYTES(FB_W, FB_H));
-  epd_fast_pixel_t *pixels = pbl_psram_alloc((size_t)FB_W * FB_H * sizeof(epd_fast_pixel_t));
-  uint8_t *active = pbl_psram_alloc(EPD_FAST_MONO_BYTES(FB_W, FB_H));
+  uint8_t *target = pbl_psram_alloc(EPD_FAST_MONO_BYTES(FB_W, FB_H));
+  uint8_t *mono_counts = pbl_psram_alloc(4U * EPD_FAST_MONO_BYTES(FB_W, FB_H));
   s_tx_blk = pbl_psram_alloc(PLANE_BYTES);
   s_tx_wht = pbl_psram_alloc(PLANE_BYTES);
-  if (!target || !pixels || !active || !s_tx_blk || !s_tx_wht) {
+#ifdef CONFIG_DISPLAY_UC8279_X4
+  s_du_prev = epd->state->uc8279 ? pbl_psram_alloc(PLANE_BYTES) : nullptr;
+  if (epd->state->uc8279 && !s_du_prev) {
+    PBL_LOG_WRN("ssd1677_fast: PSRAM unavailable, using stock refresh");
+    return -ENOMEM;
+  }
+#endif
+  if (!target || !mono_counts || !s_tx_blk || !s_tx_wht) {
     PBL_LOG_WRN("ssd1677_fast: PSRAM unavailable, using stock refresh");
     return -ENOMEM;
   }
 
-  epd_fast_history_t *history = nullptr;
-  const size_t hist_bytes = (size_t)FB_W * FB_H * sizeof(epd_fast_history_t);
-  if (pbl_psram_free() >= hist_bytes) {
-    history = pbl_psram_alloc(hist_bytes);
-  }
-
   bool is_uc = false;
+  bool is_uc8179 = false;
   const char *name = "ssd1677";
 #ifdef CONFIG_DISPLAY_UC8279_X4
   is_uc = epd->state->uc8279;
   if (is_uc) {
-    name = epd->state->uc8179 ? "uc8179" : "uc8279";
+    is_uc8179 = epd->state->uc8179;
+    name = is_uc8179 ? "uc8179" : "uc8279";
   }
 #endif
+  /*
+   * Exact per-pixel bit-sliced MONO_FULL planner with 100-byte row bitmask, 7-band sequential
+   * transpose, and async DRF pipelining. UC8279 uses factory OTP rails/VCOM_DC, 127 Hz PLL 0x1F,
+   * LUTOPT 0x80 (skip 2 idle frames), and symmetric 1F/1F LUTs with 7-pulse dose (3 bitplanes).
+   */
+  static const struct epd_fast_gray_config uc8279_cfg = {
+    .dose = {{0, 2, 4, 12}, {5, 0, 2, 10}, {6, 2, 0, 8}, {12, 4, 2, 0}},
+    .hold_mask = EPD_FAST_HOLD_DEFAULT,
+    .retarget_percent = 100U,
+    .history_mode = 0U,
+    .pair_hold = false,
+    .no_trailing_hold = true,
+    .mono_black_pulses = 7U,
+    .mono_white_pulses = 7U,
+  };
+  static const struct epd_fast_gray_config ssd_cfg = {
+    .dose = {{0, 1, 2, 6}, {3, 0, 1, 5}, {3, 1, 0, 4}, {6, 2, 1, 0}},
+    .hold_mask = EPD_FAST_HOLD_DEFAULT,
+    .retarget_percent = 100U,
+    .history_mode = 0U,
+    .pair_hold = false,
+    .no_trailing_hold = true,
+    .mono_black_pulses = 6U,
+    .mono_white_pulses = 6U,
+  };
   const struct epd_fast_config cfg = {
     .name = name,
-    .mode = EPD_FAST_PLAN_GRAY_FULL,
+    .mode = EPD_FAST_PLAN_MONO_FULL,
     .format = PBL_DISPLAY_FORMAT_MONO,
     .width = FB_W,
     .height = FB_H,
     .align_rows = 8U,
-    .frame_rate = is_uc ? 0x0FU : 0x88U,
-    .strength = 0U,
-    .min_pair_period_ms = 30U,
+    .frame_rate = is_uc ? (is_uc8179 ? 0x0FU : 0x1FU) : 0x88U,
+    .strength = is_uc ? (is_uc8179 ? 4U : 1U) : 2U,
+    .min_pair_period_ms = 20U,
     .idle_off_ms = 750U,
     .full_hold_upload = false,
     .ram_volatile = false,
 #ifdef CONFIG_DISPLAY_UC8279_SIM
     .clean_after_scans = 1U,
     .idle_clean_scans = 0U,
+    .clean_interval_s = 0U,
 #else
     .clean_after_scans = 0U,
-    .idle_clean_scans = 30U,
-    .idle_clean_ms = 2500U,
+    .idle_clean_scans = 60U,
+    .idle_clean_ms = 3000U,
+    .clean_interval_s = 60U,
 #endif
-    .clean_interval_s = 0U,
+    .gray_cfg = (is_uc && !is_uc8179) ? &uc8279_cfg : &ssd_cfg,
     .buffers =
         {
           .target = target,
-          .pixels = pixels,
-          .active = active,
-          .history = history,
+          .mono_counts = mono_counts,
         },
 #ifdef CONFIG_DISPLAY_UC8279_X4
     .ops = is_uc ? &s_uc_ops : &s_ssd_ops,
@@ -705,12 +1479,12 @@ bool ssd1677_fast_enabled(void) {
   return epd_fast_enabled(&s_fast);
 }
 
-bool ssd1677_fast_submit(const struct pbl_display_ssd1677 *epd,
-                         const struct pbl_display_buffer *buf, uint16_t y0, uint16_t y1) {
+int ssd1677_fast_submit(const struct pbl_display_ssd1677 *epd, const struct pbl_display_buffer *buf,
+                        uint16_t y0, uint16_t y1) {
   /*
    * Quarter-turned 270 deg mounting has flip=true (normal upright); flip=false is rotated 180 deg.
    */
-  return epd_fast_submit(&s_fast, buf, y0, y1, !epd->state->flip);
+  return (int)epd_fast_submit(&s_fast, buf, y0, y1, !epd->state->flip);
 }
 
 void ssd1677_fast_invalidate(void) {
@@ -736,13 +1510,13 @@ bool ssd1677_fast_enabled(void) {
   return false;
 }
 
-bool ssd1677_fast_submit(const struct pbl_display_ssd1677 *epd,
-                         const struct pbl_display_buffer *buf, uint16_t y0, uint16_t y1) {
+int ssd1677_fast_submit(const struct pbl_display_ssd1677 *epd, const struct pbl_display_buffer *buf,
+                        uint16_t y0, uint16_t y1) {
   (void)epd;
   (void)buf;
   (void)y0;
   (void)y1;
-  return false;
+  return 0;
 }
 
 void ssd1677_fast_invalidate(void) {

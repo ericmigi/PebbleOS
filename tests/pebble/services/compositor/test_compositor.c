@@ -73,6 +73,11 @@ void app_manager_get_framebuffer_size(GSize *size) {
   *size = (GSize){PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT};
 }
 
+static bool s_watchface_running = false;
+bool app_manager_is_watchface_running(void) {
+  return s_watchface_running;
+}
+
 static int s_count_bitblt;
 static GRect s_last_bitblt_rect;
 void bitblt_bitmap_into_bitmap(GBitmap *dest_bitmap, const GBitmap *src_bitmap, GPoint dest_offset,
@@ -305,6 +310,7 @@ void test_compositor__initialize(void) {
   s_display_update_in_progress = false;
 
   s_render_pending = false;
+  s_watchface_running = false;
 
   s_launcher_callback = nullptr;
   s_launcher_callback_data = nullptr;
@@ -375,6 +381,7 @@ void test_compositor__app_render_busy(void) {
   cl_assert_equal_i(s_count_display_update, 0);
   cl_assert_equal_i(s_last_event.type, PEBBLE_RENDER_REQUEST_EVENT);
   cl_assert(s_last_event.render.reuse_frame);
+  cl_assert(!s_last_event.render.coalesced);
   compositor_app_render_ready();
   cl_assert_equal_i(s_framebuffer_data[0], 20);
 #endif
@@ -411,6 +418,34 @@ void test_compositor__app_render_busy(void) {
   compositor_app_render_ready();
   cl_assert_equal_i(s_count_animation_schedule, 1);
   cl_assert_equal_i(s_count_display_update, 2);
+}
+
+void test_compositor__watchface_render_busy(void) {
+  s_watchface_running = true;
+  s_display_update_in_progress = true;
+  s_app_framebuffer_data[0] = 7;
+  s_render_pending = true;
+  compositor_app_render_ready();
+  cl_assert_equal_i(s_count_display_update, 0);
+#ifdef CONFIG_SERVICE_COMPOSITOR_COALESCE_FRAMES
+  cl_assert_equal_i(s_last_event.type, PEBBLE_RENDER_FINISHED_EVENT);
+  cl_assert(s_last_event.render.reuse_frame);
+  cl_assert(!s_render_pending);
+#endif
+
+  s_display_update_in_progress = false;
+  prv_handle_display_update_complete(true /* success */);
+#ifdef CONFIG_SERVICE_COMPOSITOR_COALESCE_FRAMES
+  // Coalesced watchfaces request a fresh VSYNC redraw guarded by the coalesced flag.
+  cl_assert_equal_i(s_count_display_update, 0);
+  cl_assert_equal_i(s_last_event.type, PEBBLE_RENDER_REQUEST_EVENT);
+  cl_assert(!s_last_event.render.reuse_frame);
+  cl_assert(s_last_event.render.coalesced);
+  s_app_framebuffer_data[0] = 8;
+  compositor_app_render_ready();
+  cl_assert_equal_i(s_framebuffer_data[0], 8);
+#endif
+  cl_assert_equal_i(s_count_display_update, 1);
 }
 
 void test_compositor__modal_transition_cancels_deferred_app(void) {
