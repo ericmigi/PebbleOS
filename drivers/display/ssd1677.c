@@ -620,7 +620,7 @@ int ssd1677_low_wait_busy(const struct pbl_display_ssd1677 *epd) {
 #ifdef CONFIG_DISPLAY_UC8279_X4
 bool pbl_display_ssd1677_text_grey_supported(const struct pbl_display *disp) {
   const struct pbl_display_ssd1677 *epd = prv_epd(disp);
-  return ssd1677_fast_enabled() || !epd->state->uc8279 || epd->state->panel_id[0][3] == 0x68;
+  return !ssd1677_fast_enabled() && (!epd->state->uc8279 || epd->state->panel_id[0][3] == 0x68);
 }
 
 uint32_t pbl_display_uc8279_motion_settle(const struct pbl_display *disp, bool arm) {
@@ -1982,16 +1982,22 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
   enum refresh_mode mode;
   int ret = 0;
 
-  if (ssd1677_fast_submit(epd, buf, y0, y1)) {
-    pbl_display_complete(disp, 0);
+  int fast_rc = ssd1677_fast_submit(epd, buf, y0, y1);
+  if (fast_rc != 0) {
+    if (fast_rc == 1) {
+      pbl_display_complete(disp, 0);
+    }
     return 0;
   }
 
   (void)pbl_mutex_lock(&state->lock, PBL_FOREVER);
 
-  if (ssd1677_fast_submit(epd, buf, y0, y1)) {
+  fast_rc = ssd1677_fast_submit(epd, buf, y0, y1);
+  if (fast_rc != 0) {
     pbl_mutex_unlock(&state->lock);
-    pbl_display_complete(disp, 0);
+    if (fast_rc == 1) {
+      pbl_display_complete(disp, 0);
+    }
     return 0;
   }
 

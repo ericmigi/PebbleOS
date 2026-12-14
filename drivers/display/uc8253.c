@@ -216,7 +216,7 @@ static int prv_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
     const uint8_t rail = (i == 2U) ? 2U : ((i == 3U) ? 1U : 0U);
     const size_t len = (i == 0U || i == 2U) ? 56U : 42U;
     lut[0] = 1U;
-    lut[1] = rail ? (uint8_t)((rail << 6) | 2U) : 2U;
+    lut[1] = rail ? (uint8_t)((rail << 6) | 4U) : 4U;
     lut[5] = 1U;
     lut[6] = 1U;
     ret = prv_send(panel, (uint8_t)(LUT + i), lut, len);
@@ -333,8 +333,9 @@ static int prv_init(const struct pbl_display *disp) {
     .retarget_percent = 100U,
     .history_mode = 0U,
     .pair_hold = false,
-    .mono_black_pulses = 8U,
-    .mono_white_pulses = 8U,
+    .no_trailing_hold = true,
+    .mono_black_pulses = 5U,
+    .mono_white_pulses = 5U,
     .mono_turn_extra = 2U,
   };
   const struct epd_fast_config cfg = {

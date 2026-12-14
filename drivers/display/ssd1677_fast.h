@@ -14,8 +14,9 @@
  */
 int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd);
 bool ssd1677_fast_enabled(void);
-bool ssd1677_fast_submit(const struct pbl_display_ssd1677 *epd,
-                         const struct pbl_display_buffer *buf, uint16_t y0, uint16_t y1);
+/* Returns 0 if disabled, 1 if caller should complete synchronously, 2 if completing async. */
+int ssd1677_fast_submit(const struct pbl_display_ssd1677 *epd, const struct pbl_display_buffer *buf,
+                        uint16_t y0, uint16_t y1);
 void ssd1677_fast_invalidate(void);
 void ssd1677_fast_drain(uint32_t timeout_ms);
 void ssd1677_fast_request_clean(void);

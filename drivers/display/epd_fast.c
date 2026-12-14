@@ -203,7 +203,8 @@ static void prv_badge_overlay_row_2bpp(uint8_t *row_2bpp, uint16_t w, uint16_t h
 
 /* Stamp only badge rows not already covered by [skip_y0 .. skip_y1] in prv_ingest_buffer(). */
 static uint32_t prv_stamp_fps_badge_uncovered(struct epd_fast *eng, uint16_t fps_tenths,
-                                              bool rotated, uint16_t skip_y0, uint16_t skip_y1) {
+                                              bool rotated, bool store_only, uint16_t skip_y0,
+                                              uint16_t skip_y1) {
   const uint16_t w = eng->plan.width;
   const uint16_t h = eng->plan.height;
   const struct badge_geom g = prv_badge_geom(w, h);
@@ -224,9 +225,17 @@ static uint32_t prv_stamp_fps_badge_uncovered(struct epd_fast *eng, uint16_t fps
       if (py >= skip_y0 && py <= skip_y1) {
         continue;
       }
-      memcpy(row_1bpp, eng->plan.mem.target + (uint32_t)py * row_bytes, row_bytes);
+      uint8_t *dst = eng->plan.mem.target + (uint32_t)py * row_bytes;
+      memcpy(row_1bpp, dst, row_bytes);
       prv_badge_overlay_row_1bpp(row_1bpp, w, h, py, rotated, &g, fps_tenths);
-      changed += epd_fast_plan_submit_row_1bpp(&eng->plan, py, row_1bpp);
+      if (store_only) {
+        if (memcmp(dst, row_1bpp, row_bytes) != 0) {
+          epd_fast_plan_store_row_1bpp(&eng->plan, py, row_1bpp);
+          changed++;
+        }
+      } else {
+        changed += epd_fast_plan_submit_row_1bpp(&eng->plan, py, row_1bpp);
+      }
     }
     return changed;
   }
@@ -242,12 +251,43 @@ static uint32_t prv_stamp_fps_badge_uncovered(struct epd_fast *eng, uint16_t fps
     if (py >= skip_y0 && py <= skip_y1) {
       continue;
     }
-    memcpy(row_2bpp, eng->plan.mem.target + (uint32_t)py * row_stride, row_stride);
+    uint8_t *dst = eng->plan.mem.target + (uint32_t)py * row_stride;
+    memcpy(row_2bpp, dst, row_stride);
     prv_badge_overlay_row_2bpp(row_2bpp, w, h, py, rotated, &g, fps_tenths);
-    changed += epd_fast_plan_submit_row_2bpp(&eng->plan, py, row_2bpp);
+    if (store_only) {
+      if (memcmp(dst, row_2bpp, row_stride) != 0) {
+        epd_fast_plan_store_row_2bpp(&eng->plan, py, row_2bpp);
+        changed++;
+      }
+    } else {
+      changed += epd_fast_plan_submit_row_2bpp(&eng->plan, py, row_2bpp);
+    }
   }
   return changed;
 }
+
+/* Bit-reversal table for converting Pebble LSB-left 1bpp rows to controller MSB-left bytes. */
+static const uint8_t s_bitrev[256] = {
+  0x00U, 0x80U, 0x40U, 0xC0U, 0x20U, 0xA0U, 0x60U, 0xE0U, 0x10U, 0x90U, 0x50U, 0xD0U, 0x30U, 0xB0U,
+  0x70U, 0xF0U, 0x08U, 0x88U, 0x48U, 0xC8U, 0x28U, 0xA8U, 0x68U, 0xE8U, 0x18U, 0x98U, 0x58U, 0xD8U,
+  0x38U, 0xB8U, 0x78U, 0xF8U, 0x04U, 0x84U, 0x44U, 0xC4U, 0x24U, 0xA4U, 0x64U, 0xE4U, 0x14U, 0x94U,
+  0x54U, 0xD4U, 0x34U, 0xB4U, 0x74U, 0xF4U, 0x0CU, 0x8CU, 0x4CU, 0xCCU, 0x2CU, 0xACU, 0x6CU, 0xECU,
+  0x1CU, 0x9CU, 0x5CU, 0xDCU, 0x3CU, 0xBCU, 0x7CU, 0xFCU, 0x02U, 0x82U, 0x42U, 0xC2U, 0x22U, 0xA2U,
+  0x62U, 0xE2U, 0x12U, 0x92U, 0x52U, 0xD2U, 0x32U, 0xB2U, 0x72U, 0xF2U, 0x0AU, 0x8AU, 0x4AU, 0xCAU,
+  0x2AU, 0xAAU, 0x6AU, 0xEAU, 0x1AU, 0x9AU, 0x5AU, 0xDAU, 0x3AU, 0xBAU, 0x7AU, 0xFAU, 0x06U, 0x86U,
+  0x46U, 0xC6U, 0x26U, 0xA6U, 0x66U, 0xE6U, 0x16U, 0x96U, 0x56U, 0xD6U, 0x36U, 0xB6U, 0x76U, 0xF6U,
+  0x0EU, 0x8EU, 0x4EU, 0xCEU, 0x2EU, 0xAEU, 0x6EU, 0xEEU, 0x1EU, 0x9EU, 0x5EU, 0xDEU, 0x3EU, 0xBEU,
+  0x7EU, 0xFEU, 0x01U, 0x81U, 0x41U, 0xC1U, 0x21U, 0xA1U, 0x61U, 0xE1U, 0x11U, 0x91U, 0x51U, 0xD1U,
+  0x31U, 0xB1U, 0x71U, 0xF1U, 0x09U, 0x89U, 0x49U, 0xC9U, 0x29U, 0xA9U, 0x69U, 0xE9U, 0x19U, 0x99U,
+  0x59U, 0xD9U, 0x39U, 0xB9U, 0x79U, 0xF9U, 0x05U, 0x85U, 0x45U, 0xC5U, 0x25U, 0xA5U, 0x65U, 0xE5U,
+  0x15U, 0x95U, 0x55U, 0xD5U, 0x35U, 0xB5U, 0x75U, 0xF5U, 0x0DU, 0x8DU, 0x4DU, 0xCDU, 0x2DU, 0xADU,
+  0x6DU, 0xEDU, 0x1DU, 0x9DU, 0x5DU, 0xDDU, 0x3DU, 0xBDU, 0x7DU, 0xFDU, 0x03U, 0x83U, 0x43U, 0xC3U,
+  0x23U, 0xA3U, 0x63U, 0xE3U, 0x13U, 0x93U, 0x53U, 0xD3U, 0x33U, 0xB3U, 0x73U, 0xF3U, 0x0BU, 0x8BU,
+  0x4BU, 0xCBU, 0x2BU, 0xABU, 0x6BU, 0xEBU, 0x1BU, 0x9BU, 0x5BU, 0xDBU, 0x3BU, 0xBBU, 0x7BU, 0xFBU,
+  0x07U, 0x87U, 0x47U, 0xC7U, 0x27U, 0xA7U, 0x67U, 0xE7U, 0x17U, 0x97U, 0x57U, 0xD7U, 0x37U, 0xB7U,
+  0x77U, 0xF7U, 0x0FU, 0x8FU, 0x4FU, 0xCFU, 0x2FU, 0xAFU, 0x6FU, 0xEFU, 0x1FU, 0x9FU, 0x5FU, 0xDFU,
+  0x3FU, 0xBFU, 0x7FU, 0xFFU,
+};
 
 static void prv_pack_mono_row_msb(const uint8_t *src_lsb, uint16_t width, bool flip_x,
                                   uint8_t *dst_msb) {
@@ -255,11 +295,7 @@ static void prv_pack_mono_row_msb(const uint8_t *src_lsb, uint16_t width, bool f
   if (!flip_x) {
     for (uint16_t bx = 0; bx < row_bytes; ++bx) {
       /* Pebble MONO is LSB-left; controller planes are MSB-left. */
-      uint8_t v = src_lsb[bx];
-      v = (uint8_t)(((v & 0xF0U) >> 4) | ((v & 0x0FU) << 4));
-      v = (uint8_t)(((v & 0xCCU) >> 2) | ((v & 0x33U) << 2));
-      v = (uint8_t)(((v & 0xAAU) >> 1) | ((v & 0x55U) << 1));
-      dst_msb[bx] = v;
+      dst_msb[bx] = s_bitrev[src_lsb[bx]];
     }
   } else {
     for (uint16_t bx = 0; bx < row_bytes; ++bx) {
@@ -303,12 +339,24 @@ static uint32_t prv_ingest_buffer(struct epd_fast *eng, const struct pbl_display
           epd_fast_plan_argb2222_row_to_1bpp(row, w, y, rotated, row_1bpp);
           prv_badge_overlay_row_1bpp(row_1bpp, w, h, y, rotated, &g, fps_tenths);
           if (store_only) {
-            epd_fast_plan_store_row_1bpp(&eng->plan, y, row_1bpp);
+            if (memcmp(eng->plan.mem.target + (uint32_t)y * eng->plan.row_bytes, row_1bpp,
+                       eng->plan.row_bytes) != 0) {
+              epd_fast_plan_store_row_1bpp(&eng->plan, y, row_1bpp);
+              changed++;
+            }
           } else {
             changed += epd_fast_plan_submit_row_1bpp(&eng->plan, y, row_1bpp);
           }
+        } else if (store_only && eng->plan.row_bytes <= sizeof(row_1bpp)) {
+          epd_fast_plan_argb2222_row_to_1bpp(row, w, y, rotated, row_1bpp);
+          if (memcmp(eng->plan.mem.target + (uint32_t)y * eng->plan.row_bytes, row_1bpp,
+                     eng->plan.row_bytes) != 0) {
+            epd_fast_plan_store_row_1bpp(&eng->plan, y, row_1bpp);
+            changed++;
+          }
         } else if (store_only) {
           epd_fast_plan_store_row_argb2222(&eng->plan, y, row, rotated);
+          changed++;
         } else {
           changed += epd_fast_plan_submit_row_argb2222(&eng->plan, y, row, rotated);
         }
@@ -343,12 +391,16 @@ static uint32_t prv_ingest_buffer(struct epd_fast *eng, const struct pbl_display
         }
         prv_badge_overlay_row_2bpp(row_2bpp, w, h, y, rotated, &g, fps_tenths);
         if (store_only) {
-          epd_fast_plan_store_row_2bpp(&eng->plan, y, row_2bpp);
+          if (memcmp(eng->plan.mem.target + (uint32_t)y * row_stride, row_2bpp, row_stride) != 0) {
+            epd_fast_plan_store_row_2bpp(&eng->plan, y, row_2bpp);
+            changed++;
+          }
         } else {
           changed += epd_fast_plan_submit_row_2bpp(&eng->plan, y, row_2bpp);
         }
       } else if (store_only) {
         epd_fast_plan_store_row_argb2222(&eng->plan, y, row, rotated);
+        changed++;
       } else {
         changed += epd_fast_plan_submit_row_argb2222(&eng->plan, y, row, rotated);
       }
@@ -360,10 +412,10 @@ static uint32_t prv_ingest_buffer(struct epd_fast *eng, const struct pbl_display
   uint8_t msb_row[128];
   uint8_t detail_row[256];
   uint8_t row_2bpp[256];
-  const bool use_detail =
-      (buf->detail != nullptr) && buf->detail->grey &&
-      (eng->plan.mode != EPD_FAST_PLAN_MONO_FULL && eng->plan.mode != EPD_FAST_PLAN_MONO_TILED) &&
-      ((uint32_t)w / 4U <= sizeof(detail_row));
+  const bool mono_plan =
+      (eng->plan.mode == EPD_FAST_PLAN_MONO_FULL || eng->plan.mode == EPD_FAST_PLAN_MONO_TILED);
+  const bool use_detail = (buf->detail != nullptr) && buf->detail->grey && !mono_plan &&
+                          ((uint32_t)w / 4U <= sizeof(detail_row));
 
   for (uint16_t y = start_y; y <= end_y; ++y) {
     const uint16_t sy = rotated ? (uint16_t)(h - 1U - y) : y;
@@ -400,7 +452,10 @@ static uint32_t prv_ingest_buffer(struct epd_fast *eng, const struct pbl_display
         prv_badge_overlay_row_2bpp(row_2bpp, w, h, y, rotated, &g, fps_tenths);
       }
       if (store_only) {
-        epd_fast_plan_store_row_2bpp(&eng->plan, y, row_2bpp);
+        if (memcmp(eng->plan.mem.target + (uint32_t)y * row_stride, row_2bpp, row_stride) != 0) {
+          epd_fast_plan_store_row_2bpp(&eng->plan, y, row_2bpp);
+          changed++;
+        }
       } else {
         changed += epd_fast_plan_submit_row_2bpp(&eng->plan, y, row_2bpp);
       }
@@ -409,7 +464,11 @@ static uint32_t prv_ingest_buffer(struct epd_fast *eng, const struct pbl_display
         prv_badge_overlay_row_1bpp(msb_row, w, h, y, rotated, &g, fps_tenths);
       }
       if (store_only) {
-        epd_fast_plan_store_row_1bpp(&eng->plan, y, msb_row);
+        if (!mono_plan || memcmp(eng->plan.mem.target + (uint32_t)y * eng->plan.row_bytes, msb_row,
+                                 eng->plan.row_bytes) != 0) {
+          epd_fast_plan_store_row_1bpp(&eng->plan, y, msb_row);
+          changed++;
+        }
       } else {
         changed += epd_fast_plan_submit_row_1bpp(&eng->plan, y, msb_row);
       }
@@ -419,15 +478,55 @@ static uint32_t prv_ingest_buffer(struct epd_fast *eng, const struct pbl_display
 }
 
 /* Caller holds io_lock (lock NOT held on entry or exit). */
+static int prv_finish_inflight_io(struct epd_fast *eng) {
+  (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+  const bool inflight = eng->scan_inflight;
+  const uint64_t t0 = eng->inflight_start_ms;
+  pbl_mutex_unlock(&eng->lock);
+  if (!inflight) {
+    return 0;
+  }
+  const int ret = eng->ops->scan_wait(eng->ops_ctx);
+  const uint32_t busy_ms = (uint32_t)(pbl_uptime_ms() - t0);
+  (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+  eng->scan_inflight = false;
+  eng->stats.busy_ms += busy_ms;
+  eng->stats.total_ms += busy_ms;
+  pbl_mutex_unlock(&eng->lock);
+  return ret;
+}
+
+/*
+ * While an async DRF is scanning on the panel, sleep on wake until either a new frame arrives
+ * (so prepare_masks + commit can overlap with the rest of BUSY) or the panel finishes BUSY.
+ * Returns true if woken early by a frame/clean/disable while BUSY is still active.
+ */
+static bool prv_wait_inflight_or_frame_io(struct epd_fast *eng) {
+  while (eng->ops->scan_busy(eng->ops_ctx)) {
+    (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+    const bool wake_now = !eng->enabled || eng->clean_pending || eng->du_pending ||
+                          (eng->frame_dirty && epd_fast_plan_busy(&eng->plan));
+    pbl_mutex_unlock(&eng->lock);
+    if (wake_now) {
+      return true;
+    }
+    (void)pbl_sem_take(&eng->wake, PBL_MSEC(1U));
+  }
+  return false;
+}
+
+/* Caller holds io_lock (lock NOT held on entry or exit). */
 static void prv_leave_fast_full_io(struct epd_fast *eng) {
+  (void)prv_finish_inflight_io(eng);
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
   const bool in_fast = eng->in_fast;
+  const bool du_powered = eng->du_powered;
   const bool analog_on = eng->analog_on;
   pbl_mutex_unlock(&eng->lock);
-  if (!in_fast) {
+  if (!in_fast && !du_powered) {
     return;
   }
-  if (analog_on && eng->ops->analog_power != nullptr) {
+  if (in_fast && analog_on && eng->ops->analog_power != nullptr) {
     (void)eng->ops->analog_power(eng->ops_ctx, false);
   }
   if (eng->ops->leave_fast != nullptr) {
@@ -436,6 +535,7 @@ static void prv_leave_fast_full_io(struct epd_fast *eng) {
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
   eng->analog_on = false;
   eng->in_fast = false;
+  eng->du_powered = false;
   eng->ram_known = false;
   pbl_mutex_unlock(&eng->lock);
 }
@@ -444,17 +544,19 @@ static void prv_leave_fast_full_io(struct epd_fast *eng) {
  * Idle power-down after idle_off_ms: when the controller supports analog_power() (SSD1681,
  * SSD1677), drop analog boost rails while keeping the volatile LUT and RAM planes warm so the
  * next button press wakes in ~15 ms without a hardware reset. Controllers without separate
- * analog_power (UC8279, UC8253) leave fast mode via POF.
+ * analog_power (UC8279, UC8253) leave fast/DU mode via POF.
  */
 static void prv_idle_power_off_io(struct epd_fast *eng) {
+  (void)prv_finish_inflight_io(eng);
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
   const bool in_fast = eng->in_fast;
+  const bool du_powered = eng->du_powered;
   const bool analog_on = eng->analog_on;
   pbl_mutex_unlock(&eng->lock);
-  if (!in_fast) {
+  if (!in_fast && !du_powered) {
     return;
   }
-  if (eng->ops->analog_power != nullptr) {
+  if (in_fast && eng->ops->analog_power != nullptr) {
     if (analog_on) {
       (void)eng->ops->analog_power(eng->ops_ctx, false);
       (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
@@ -466,31 +568,62 @@ static void prv_idle_power_off_io(struct epd_fast *eng) {
   prv_leave_fast_full_io(eng);
 }
 
+struct epd_fast_done {
+  bool notify;
+  bool need_yield;
+  uint32_t seq;
+  int status;
+};
+
+/* Fire pending async frame completion outside all locks (exact once per ASYNC submit). */
+static void prv_notify_complete(struct epd_fast *eng, bool match_seq, uint32_t seq, int status) {
+  if (eng->ops->notify_complete == nullptr) {
+    return;
+  }
+  bool fire = false;
+  (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+  if (eng->complete_pending && (!match_seq || eng->submit_seq == seq)) {
+    eng->complete_pending = false;
+    fire = true;
+  }
+  pbl_mutex_unlock(&eng->lock);
+  if (fire) {
+    eng->ops->notify_complete(eng->ops_ctx, status);
+  }
+}
+
 /* Caller holds io_lock; lock is acquired briefly around plan upload & seed, then released for wait.
  */
-static int prv_do_clean(struct epd_fast *eng) {
+static int prv_do_clean(struct epd_fast *eng, struct epd_fast_done *done) {
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
   if (!eng->enabled || !eng->clean_pending) {
     eng->clean_pending = false;
+    done->notify = true;
+    done->seq = eng->submit_seq;
     pbl_mutex_unlock(&eng->lock);
     return 0;
   }
-  const bool was_in_fast = eng->in_fast;
+  const bool need_leave = eng->in_fast || eng->du_powered;
   pbl_mutex_unlock(&eng->lock);
 
-  if (was_in_fast) {
+  if (need_leave) {
     prv_leave_fast_full_io(eng);
   }
 
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
   if (!eng->enabled || !eng->clean_pending) {
     eng->clean_pending = false;
+    done->notify = true;
+    done->seq = eng->submit_seq;
     pbl_mutex_unlock(&eng->lock);
     return 0;
   }
+  const uint32_t done_seq = eng->submit_seq;
   int ret = eng->ops->full_clean_start(eng->ops_ctx, &eng->plan);
   eng->ram_known = false;
   eng->clean_pending = false;
+  eng->du_pending = false;
+  eng->du_force_clear = false;
   if (ret == 0) {
     /*
      * Seed optical state from the exact binary frame now refreshing and reset clean counters
@@ -499,16 +632,21 @@ static int prv_do_clean(struct epd_fast *eng) {
      */
     epd_fast_plan_seed_from_target(&eng->plan);
     eng->frame_dirty = false;
+    eng->fast_dirty = false;
     eng->scans_since_clean = 0U;
     eng->last_clean_ms = pbl_uptime_ms();
   } else {
     eng->stats.failures++;
     eng->plan.seeded = false;
+    eng->frame_dirty = false;
     PBL_LOG_ERR("%s full clean start failed (%d)", eng->name, ret);
   }
   pbl_mutex_unlock(&eng->lock);
 
   if (ret != 0) {
+    done->notify = true;
+    done->seq = done_seq;
+    done->status = ret;
     return ret;
   }
 
@@ -525,46 +663,175 @@ static int prv_do_clean(struct epd_fast *eng) {
   } else {
     eng->stats.failures++;
     eng->plan.seeded = false;
+    eng->frame_dirty = false;
     PBL_LOG_ERR("%s full clean wait failed (%d)", eng->name, ret);
   }
   pbl_mutex_unlock(&eng->lock);
+  done->notify = true;
+  done->seq = done_seq;
+  done->status = ret;
+  return ret;
+}
+
+/*
+ * Caller holds io_lock (lock NOT held on entry or exit). Executes one balanced differential DU
+ * refresh (~220 ms, no B/W flash) for discrete UI / menus and watchface entry/exit transitions.
+ */
+static int prv_do_du(struct epd_fast *eng, struct epd_fast_done *done) {
+  (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+  if (!eng->enabled || !eng->plan.seeded || eng->clean_pending || !eng->du_pending) {
+    eng->du_pending = false;
+    eng->du_force_clear = false;
+    if (!eng->clean_pending) {
+      done->notify = true;
+      done->seq = eng->submit_seq;
+    }
+    pbl_mutex_unlock(&eng->lock);
+    return 0;
+  }
+  const bool was_in_fast = eng->in_fast;
+  pbl_mutex_unlock(&eng->lock);
+
+  /* Power-cycle out of custom-LUT fast mode so OTP DU reloads factory rails cleanly. */
+  if (was_in_fast) {
+    prv_leave_fast_full_io(eng);
+  }
+
+  (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+  if (!eng->enabled || !eng->plan.seeded || eng->clean_pending || !eng->du_pending) {
+    eng->du_pending = false;
+    eng->du_force_clear = false;
+    if (!eng->clean_pending) {
+      done->notify = true;
+      done->seq = eng->submit_seq;
+    }
+    pbl_mutex_unlock(&eng->lock);
+    return 0;
+  }
+  const uint32_t done_seq = eng->submit_seq;
+  const bool force_clear = eng->du_force_clear || eng->fast_dirty;
+  const uint64_t t0 = pbl_uptime_ms();
+  int ret = eng->ops->du_refresh_start(eng->ops_ctx, &eng->plan, force_clear);
+  eng->du_pending = false;
+  eng->du_force_clear = false;
+  eng->ram_known = false;
+  if (ret == 0) {
+    epd_fast_plan_seed_from_target(&eng->plan);
+    eng->frame_dirty = false;
+    eng->in_fast = false;
+    eng->du_powered = true;
+    if (force_clear) {
+      eng->fast_dirty = false;
+      eng->scans_since_clean = 0U;
+      eng->last_clean_ms = pbl_uptime_ms();
+    }
+  } else {
+    eng->stats.failures++;
+    eng->plan.seeded = false;
+    eng->plan.pending = 0U;
+    eng->plan.hold_end_pending = false;
+    eng->frame_dirty = false;
+    PBL_LOG_ERR("%s DU refresh start failed (%d)", eng->name, ret);
+  }
+  pbl_mutex_unlock(&eng->lock);
+
+  if (ret != 0) {
+    prv_leave_fast_full_io(eng);
+    done->notify = true;
+    done->seq = done_seq;
+    done->status = ret;
+    return ret;
+  }
+
+  const uint64_t t_wait0 = pbl_uptime_ms();
+  ret = eng->ops->du_refresh_wait(eng->ops_ctx);
+  const uint64_t t_end = pbl_uptime_ms();
+
+  (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+  if (ret == 0) {
+    eng->stats.du_scans++;
+    eng->stats.upload_ms += (uint32_t)(t_wait0 - t0);
+    eng->stats.busy_ms += (uint32_t)(t_end - t_wait0);
+    eng->stats.total_ms += (uint32_t)(t_end - t0);
+    prv_fps_record(eng, t_end);
+  } else {
+    eng->stats.failures++;
+    eng->plan.seeded = false;
+    eng->plan.pending = 0U;
+    eng->plan.hold_end_pending = false;
+    eng->frame_dirty = false;
+    PBL_LOG_ERR("%s DU refresh wait failed (%d)", eng->name, ret);
+  }
+  pbl_mutex_unlock(&eng->lock);
+  if (ret != 0) {
+    prv_leave_fast_full_io(eng);
+  }
+  done->notify = true;
+  done->seq = done_seq;
+  done->status = ret;
   return ret;
 }
 
 /* Caller holds io_lock (lock NOT held on entry or exit). */
-static int prv_step_once(struct epd_fast *eng) {
+static int prv_step_once(struct epd_fast *eng, struct epd_fast_done *done) {
   const uint16_t h = eng->plan.height;
 
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
-  if (!eng->enabled || !eng->plan.seeded || eng->clean_pending ||
+  if (!eng->enabled || !eng->plan.seeded || eng->clean_pending || eng->du_pending ||
       (eng->plan.pending == 0U && !eng->plan.hold_end_pending)) {
+    if (!eng->clean_pending && !eng->du_pending) {
+      done->notify = true;
+      done->seq = eng->submit_seq;
+    }
     pbl_mutex_unlock(&eng->lock);
     return 0;
   }
 
   /* Enforce minimum drive-pair period (default 30 ms = 33.3 FPS safety floor). */
+  const uint16_t min_period = eng->min_pair_period_ms;
+  const uint64_t last_scan_start = eng->last_scan_start_ms;
   uint32_t wait_ms = 0U;
-  if (eng->last_scan_start_ms != 0U && eng->min_pair_period_ms != 0U) {
+  if (last_scan_start != 0U && min_period != 0U) {
     const uint64_t now = pbl_uptime_ms();
-    const uint64_t elapsed = now - eng->last_scan_start_ms;
-    if (elapsed < eng->min_pair_period_ms) {
-      wait_ms = (uint32_t)(eng->min_pair_period_ms - elapsed);
+    const uint64_t elapsed = now - last_scan_start;
+    if (elapsed < min_period) {
+      wait_ms = (uint32_t)(min_period - elapsed);
     }
   }
   const uint8_t fr = eng->frame_rate;
   const uint8_t strength = eng->strength;
   const bool in_fast = eng->in_fast;
+  const bool du_powered = eng->du_powered;
   const bool analog_on = eng->analog_on;
+  const bool inflight = eng->scan_inflight;
+  const bool pair_hold = eng->plan.cfg.pair_hold;
+  uint32_t fail_seq = eng->submit_seq;
   pbl_mutex_unlock(&eng->lock);
 
-  if (wait_ms != 0U) {
+  int ret = 0;
+  bool waited_for_busy = false;
+  if (inflight) {
+    if (pair_hold || eng->ops->prepare_masks == nullptr) {
+      ret = prv_finish_inflight_io(eng);
+      if (ret != 0) {
+        goto fail;
+      }
+    } else {
+      /* Overlap App rendering with in-flight BUSY; wake early when a new frame arrives. */
+      (void)prv_wait_inflight_or_frame_io(eng);
+    }
+  } else if (wait_ms != 0U) {
     pbl_sleep_ms(wait_ms);
+    waited_for_busy = wait_ms >= 2U;
   }
 
-  int ret = 0;
   bool entered_fast = false;
   bool powered_analog = false;
   if (!in_fast) {
+    /* Power-cycle out of DU mode so enter_fast configures custom source rails before PON. */
+    if (du_powered) {
+      prv_leave_fast_full_io(eng);
+    }
     ret = eng->ops->enter_fast(eng->ops_ctx, fr, strength);
     if (ret != 0) {
       goto fail;
@@ -583,23 +850,32 @@ static int prv_step_once(struct epd_fast *eng) {
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
   if (entered_fast) {
     eng->in_fast = true;
+    eng->du_powered = false;
     eng->analog_on = true;
     eng->ram_known = false;
   } else if (powered_analog) {
     eng->analog_on = true;
   }
-  if (!eng->enabled || !eng->plan.seeded || eng->clean_pending) {
+  if (!eng->enabled || !eng->plan.seeded || eng->clean_pending || eng->du_pending) {
+    if (!eng->clean_pending && !eng->du_pending) {
+      done->notify = true;
+      done->seq = eng->submit_seq;
+    }
     pbl_mutex_unlock(&eng->lock);
     return 0;
   }
   uint16_t used_first = h, used_last = 0U;
   const uint32_t cur_driven = epd_fast_plan_scan_bounds(&eng->plan, false, &used_first, &used_last);
   if (cur_driven == 0U && !eng->plan.hold_end_pending) {
+    done->notify = true;
+    done->seq = eng->submit_seq;
     pbl_mutex_unlock(&eng->lock);
     return 0;
   }
 
   const bool carried_frame = eng->frame_dirty;
+  const uint32_t done_seq = eng->submit_seq;
+  fail_seq = done_seq;
   eng->frame_dirty = false;
 
   /* Compute minimal dirty row span so untouched rows remain 0 in both controller planes. */
@@ -622,28 +898,116 @@ static int prv_step_once(struct epd_fast *eng) {
   u0 = prv_align_down(u0, eng->align_rows);
   u1 = prv_align_up(u1, eng->align_rows, (uint16_t)(h - 1U));
 
+  const bool need_upload = (cur_driven != 0U || !eng->ram_known || eng->ram_first <= eng->ram_last);
+  const bool do_pair = eng->plan.cfg.pair_hold && cur_driven != 0U;
+  const bool split_io = (eng->ops->prepare_masks != nullptr && !do_pair);
+  const bool async_scan = split_io && eng->ops->scan_start != nullptr &&
+                          eng->ops->scan_busy != nullptr && eng->ops->scan_wait != nullptr;
   const uint64_t up0 = pbl_uptime_ms();
-  if (cur_driven != 0U || !eng->ram_known || eng->ram_first <= eng->ram_last) {
-    ret = eng->ops->upload_masks(eng->ops_ctx, &eng->plan, u0, u1, false);
+  uint32_t prep_ms = 0U, commit_ms = 0U, spi_ms = 0U;
+  if (split_io) {
+    if (need_upload || cur_driven == 0U) {
+      eng->ops->prepare_masks(eng->ops_ctx, &eng->plan, u0, u1, false,
+                              !eng->ram_known || eng->ram_volatile);
+    }
+    const uint64_t t_prep = pbl_uptime_ms();
+    prep_ms = (uint32_t)(t_prep - up0);
+    eng->ram_known = !eng->ram_volatile;
+    eng->ram_first = cur_driven != 0U ? used_first : h;
+    eng->ram_last = cur_driven != 0U ? used_last : 0U;
+    /*
+     * Commit and release lock before waiting for prior BUSY / running SPI so KernelMain submits
+     * never stall on SPI and diff cleanly against the post-scan optical state.
+     */
+    epd_fast_plan_commit(&eng->plan, cur_driven != 0U, false);
+    const uint64_t t_commit = pbl_uptime_ms();
+    commit_ms = (uint32_t)(t_commit - t_prep);
+    pbl_mutex_unlock(&eng->lock);
+
+    const uint64_t tw1 = pbl_uptime_ms();
+    ret = prv_finish_inflight_io(eng);
     if (ret != 0) {
-      pbl_mutex_unlock(&eng->lock);
       goto fail;
+    }
+    if ((pbl_uptime_ms() - tw1) >= 2U) {
+      waited_for_busy = true;
+    }
+    if (async_scan && min_period != 0U && last_scan_start != 0U) {
+      const uint64_t elapsed = pbl_uptime_ms() - last_scan_start;
+      if (elapsed < min_period) {
+        const uint32_t pad_ms = (uint32_t)(min_period - elapsed);
+        pbl_sleep_ms(pad_ms);
+        if (pad_ms >= 2U) {
+          waited_for_busy = true;
+        }
+      }
+    }
+
+    const uint64_t t_spi0 = pbl_uptime_ms();
+    if (need_upload) {
+      ret = eng->ops->upload_masks(eng->ops_ctx, nullptr, u0, u1, false);
+      if (ret != 0) {
+        goto fail;
+      }
+    }
+    spi_ms = (uint32_t)(pbl_uptime_ms() - t_spi0);
+
+    if (async_scan) {
+      const uint64_t t_drf = pbl_uptime_ms();
+      ret = eng->ops->scan_start(eng->ops_ctx, u0, u1);
+      if (ret != 0) {
+        goto fail;
+      }
+      (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+      eng->scan_inflight = true;
+      eng->inflight_start_ms = t_drf;
+      eng->last_scan_start_ms = t_drf;
+      eng->fast_dirty = true;
+      eng->stats.scans++;
+      eng->scans_since_clean++;
+      eng->stats.upload_ms += prep_ms + commit_ms + spi_ms;
+      eng->stats.prep_ms += prep_ms;
+      eng->stats.commit_ms += commit_ms;
+      eng->stats.spi_ms += spi_ms;
+      eng->stats.total_ms += spi_ms;
+      eng->stats.last_u0 = u0;
+      eng->stats.last_u1 = u1;
+      if (carried_frame) {
+        prv_fps_record(eng, t_drf);
+      }
+      const bool need_yield = !waited_for_busy || (t_drf - eng->last_yield_ms) >= 250U;
+      if (need_yield) {
+        eng->last_yield_ms = t_drf;
+      }
+      pbl_mutex_unlock(&eng->lock);
+      /* Unblock Compositor after releasing io_lock so App renders next frame during panel BUSY. */
+      done->need_yield = need_yield;
+      done->notify = true;
+      done->seq = done_seq;
+      done->status = 0;
+      return 0;
+    }
+  } else {
+    if (need_upload) {
+      ret = eng->ops->upload_masks(eng->ops_ctx, &eng->plan, u0, u1, false);
+      if (ret != 0) {
+        pbl_mutex_unlock(&eng->lock);
+        goto fail;
+      }
+    }
+    eng->ram_known = !eng->ram_volatile;
+    eng->ram_first = cur_driven != 0U ? used_first : h;
+    eng->ram_last = cur_driven != 0U ? used_last : 0U;
+    if (!do_pair) {
+      /*
+       * Commit before releasing lock so submits arriving during BUSY diff against the post-scan
+       * optical state and never block KernelMain.
+       */
+      epd_fast_plan_commit(&eng->plan, cur_driven != 0U, false);
+      pbl_mutex_unlock(&eng->lock);
     }
   }
   const uint64_t up1 = pbl_uptime_ms();
-  eng->ram_known = !eng->ram_volatile;
-  eng->ram_first = cur_driven != 0U ? used_first : h;
-  eng->ram_last = cur_driven != 0U ? used_last : 0U;
-
-  const bool do_pair = eng->plan.cfg.pair_hold && cur_driven != 0U;
-  if (!do_pair) {
-    /*
-     * Commit before releasing lock so submits arriving during BUSY diff against the post-scan
-     * optical state and never block KernelMain.
-     */
-    epd_fast_plan_commit(&eng->plan, cur_driven != 0U, false);
-    pbl_mutex_unlock(&eng->lock);
-  }
 
   ret = eng->ops->scan_once(eng->ops_ctx, u0, u1);
   if (ret != 0) {
@@ -701,18 +1065,27 @@ static int prv_step_once(struct epd_fast *eng) {
   const uint64_t scan_end = pbl_uptime_ms();
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
   eng->last_scan_start_ms = scan_start;
+  eng->fast_dirty = true;
   eng->stats.scans++;
   if (do_pair) {
     eng->stats.pair_scans++;
   }
   eng->scans_since_clean++;
   eng->stats.upload_ms += upload_ms;
+  eng->stats.prep_ms += prep_ms;
+  eng->stats.commit_ms += commit_ms;
+  eng->stats.spi_ms += spi_ms;
   eng->stats.busy_ms += busy_ms;
   eng->stats.total_ms += (uint32_t)(scan_end - scan_start);
+  eng->stats.last_u0 = u0;
+  eng->stats.last_u1 = u1;
   if (carried_frame) {
     prv_fps_record(eng, scan_end);
   }
   pbl_mutex_unlock(&eng->lock);
+  done->notify = true;
+  done->seq = done_seq;
+  done->status = 0;
   return 0;
 
 fail:
@@ -722,8 +1095,12 @@ fail:
   eng->plan.seeded = false;
   eng->plan.pending = 0U;
   eng->plan.hold_end_pending = false;
+  eng->frame_dirty = false;
   PBL_LOG_ERR("%s fast scan failed (%d)", eng->name, ret);
   pbl_mutex_unlock(&eng->lock);
+  done->notify = true;
+  done->seq = fail_seq;
+  done->status = ret;
   return ret;
 }
 
@@ -732,9 +1109,12 @@ static void prv_scan_thread(void *arg) {
   for (;;) {
     (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
     const bool enabled = eng->enabled;
-    const bool work = enabled && (eng->clean_pending || epd_fast_plan_busy(&eng->plan));
+    const bool work =
+        (enabled && (eng->clean_pending || eng->du_pending || epd_fast_plan_busy(&eng->plan))) ||
+        eng->scan_inflight;
     const bool need_idle_timer =
-        !work && eng->in_fast && (eng->ops->analog_power != nullptr ? eng->analog_on : true);
+        !work && (eng->in_fast || eng->du_powered) &&
+        (eng->in_fast && eng->ops->analog_power != nullptr ? eng->analog_on : true);
     const bool need_idle_clean = !work && !need_idle_timer && enabled && eng->plan.seeded &&
                                  eng->idle_clean_scans != 0U &&
                                  eng->scans_since_clean >= eng->idle_clean_scans;
@@ -753,39 +1133,77 @@ static void prv_scan_thread(void *arg) {
     }
     const int woken = pbl_sem_take(&eng->wake, wait);
 
+    struct epd_fast_done done = {0};
     (void)pbl_mutex_lock(&eng->io_lock, PBL_FOREVER);
     (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
     bool do_clean = eng->enabled && eng->clean_pending;
-    const bool do_step = !do_clean && eng->enabled && epd_fast_plan_busy(&eng->plan);
-    const bool do_idle = !do_clean && !do_step && woken != 0 && need_idle_timer && eng->in_fast &&
-                         (eng->ops->analog_power == nullptr || eng->analog_on);
-    if (!do_clean && !do_step && !do_idle && woken != 0 && need_idle_clean && eng->enabled &&
-        eng->plan.seeded && eng->idle_clean_scans != 0U &&
+    const bool do_du = !do_clean && eng->enabled && eng->plan.seeded && eng->du_pending;
+    const bool do_step = !do_clean && !do_du && eng->enabled && epd_fast_plan_busy(&eng->plan);
+    const bool do_finish = !do_clean && !do_du && !do_step && eng->scan_inflight;
+    const bool do_idle = !do_clean && !do_du && !do_step && !do_finish && woken != 0 &&
+                         need_idle_timer && (eng->in_fast || eng->du_powered) &&
+                         (!eng->in_fast || eng->ops->analog_power == nullptr || eng->analog_on);
+    if (!do_clean && !do_du && !do_step && !do_finish && !do_idle && woken != 0 &&
+        need_idle_clean && eng->enabled && eng->plan.seeded && eng->idle_clean_scans != 0U &&
         eng->scans_since_clean >= eng->idle_clean_scans) {
       eng->clean_pending = true;
       do_clean = true;
     }
-    if (do_clean || do_step) {
+    const uint32_t snap_seq = eng->submit_seq;
+    if (do_clean || do_du || do_step || do_finish) {
       eng->in_flight = true;
     }
     pbl_mutex_unlock(&eng->lock);
 
     if (do_clean) {
-      (void)prv_do_clean(eng);
+      (void)prv_do_clean(eng, &done);
+    } else if (do_du) {
+      (void)prv_do_du(eng, &done);
     } else if (do_step) {
-      (void)prv_step_once(eng);
-    } else if (do_idle) {
-      prv_idle_power_off_io(eng);
-      (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
-      eng->stats.fps_tenths = prv_fps_compute(eng, pbl_uptime_ms());
-      pbl_mutex_unlock(&eng->lock);
+      (void)prv_step_once(eng, &done);
+    } else if (do_finish) {
+      /* Finish final async DRF cleanly, unless a new frame arrives first so we can pipeline it. */
+      if (!prv_wait_inflight_or_frame_io(eng)) {
+        const int ret = prv_finish_inflight_io(eng);
+        if (ret != 0) {
+          prv_leave_fast_full_io(eng);
+          (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+          eng->stats.failures++;
+          eng->plan.seeded = false;
+          eng->plan.pending = 0U;
+          eng->plan.hold_end_pending = false;
+          eng->frame_dirty = false;
+          PBL_LOG_ERR("%s async scan wait failed (%d)", eng->name, ret);
+          pbl_mutex_unlock(&eng->lock);
+        }
+        done.notify = true;
+        done.seq = snap_seq;
+        done.status = ret;
+      }
+    } else {
+      if (do_idle) {
+        prv_idle_power_off_io(eng);
+        (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+        eng->stats.fps_tenths = prv_fps_compute(eng, pbl_uptime_ms());
+        pbl_mutex_unlock(&eng->lock);
+      }
+      done.notify = true;
+      done.seq = snap_seq;
+      done.status = 0;
     }
-    if (do_clean || do_step) {
+    if (do_clean || do_du || do_step || do_finish) {
       (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
       eng->in_flight = false;
       pbl_mutex_unlock(&eng->lock);
     }
     pbl_mutex_unlock(&eng->io_lock);
+
+    if (done.need_yield) {
+      pbl_sleep_ms(2U);
+    }
+    if (done.notify) {
+      prv_notify_complete(eng, true, done.seq, done.status);
+    }
   }
 }
 
@@ -820,7 +1238,12 @@ int epd_fast_init(struct epd_fast *eng, const struct epd_fast_config *cfg) {
   eng->clean_interval_s = cfg->clean_interval_s;
   eng->full_hold_upload = cfg->full_hold_upload;
   eng->ram_volatile = cfg->ram_volatile;
+  eng->du_enabled = (cfg->ops->du_refresh_start != nullptr && cfg->ops->du_refresh_wait != nullptr);
+#ifdef CONFIG_RELEASE
   eng->fps_overlay = false;
+#else
+  eng->fps_overlay = true;
+#endif
   eng->last_drawn_fps_tenths = UINT16_MAX;
 
   const struct pbl_thread_attr attr = {
@@ -842,15 +1265,16 @@ int epd_fast_init(struct epd_fast *eng, const struct epd_fast_config *cfg) {
   return 0;
 }
 
-bool epd_fast_submit(struct epd_fast *eng, const struct pbl_display_buffer *buf, uint16_t y0,
-                     uint16_t y1, bool rotated) {
+enum epd_fast_submit_result epd_fast_submit(struct epd_fast *eng,
+                                            const struct pbl_display_buffer *buf, uint16_t y0,
+                                            uint16_t y1, bool rotated) {
   if (!eng->ready) {
-    return false;
+    return EPD_FAST_SUBMIT_DISABLED;
   }
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
   if (!eng->enabled) {
     pbl_mutex_unlock(&eng->lock);
-    return false;
+    return EPD_FAST_SUBMIT_DISABLED;
   }
 
   const uint64_t now = pbl_uptime_ms();
@@ -861,11 +1285,22 @@ bool epd_fast_submit(struct epd_fast *eng, const struct pbl_display_buffer *buf,
       eng->scans_since_clean >= eng->clean_after_scans) {
     need_clean = true;
   }
-  /* Optional periodic clean while animating continuously. */
-  if (!need_clean && eng->clean_interval_s != 0U && eng->scans_since_clean != 0U &&
+  /* Optional periodic clean while animating continuously (skip quiet minute-tick updates). */
+  if (!need_clean && eng->clean_interval_s != 0U &&
+      (buf->continuous || eng->scans_since_clean >= 60U) && eng->scans_since_clean != 0U &&
       now - eng->last_clean_ms >= (uint64_t)eng->clean_interval_s * 1000ULL) {
     need_clean = true;
   }
+
+  const bool du_ready = eng->du_enabled && eng->ops->du_refresh_start != nullptr &&
+                        eng->ops->du_refresh_wait != nullptr;
+  /*
+   * Use single-shot balanced OTP DU (~220 ms, no B/W flash) for discrete UI / menus
+   * (!buf->continuous) and on watchface entry (!eng->last_continuous -> continuous) so menus
+   * never fade through muddy incremental pulses and watchfaces start on a clean slate.
+   */
+  const bool use_du = !need_clean && du_ready && (!buf->continuous || !eng->last_continuous);
+  const bool force_du_clear = use_du && (eng->du_force_clear || eng->fast_dirty);
 
   eng->last_continuous = buf->continuous;
   eng->stats.frames++;
@@ -878,7 +1313,28 @@ bool epd_fast_submit(struct epd_fast *eng, const struct pbl_display_buffer *buf,
                             eng->fps_overlay, fps, nullptr, nullptr);
     eng->last_drawn_fps_tenths = eng->fps_overlay ? fps : UINT16_MAX;
     eng->clean_pending = true;
+    eng->du_pending = false;
+    eng->du_force_clear = false;
     should_wake = true;
+  } else if (use_du) {
+    const uint16_t in_y0 = force_du_clear ? 0U : y0;
+    const uint16_t in_y1 = force_du_clear ? (uint16_t)(eng->plan.height - 1U) : y1;
+    uint16_t start_y = 0U, end_y = 0U;
+    uint32_t changed = prv_ingest_buffer(eng, buf, in_y0, in_y1, rotated, true, eng->fps_overlay,
+                                         fps, &start_y, &end_y);
+    if (changed != 0U || force_du_clear || eng->du_pending) {
+      if (eng->fps_overlay) {
+        if (fps != eng->last_drawn_fps_tenths) {
+          changed += prv_stamp_fps_badge_uncovered(eng, fps, rotated, true, start_y, end_y);
+        }
+        eng->last_drawn_fps_tenths = fps;
+      }
+      if (force_du_clear) {
+        eng->du_force_clear = true;
+      }
+      eng->du_pending = true;
+      should_wake = true;
+    }
   } else {
     uint16_t start_y = 0U, end_y = 0U;
     uint32_t changed = prv_ingest_buffer(eng, buf, y0, y1, rotated, false, eng->fps_overlay, fps,
@@ -887,18 +1343,23 @@ bool epd_fast_submit(struct epd_fast *eng, const struct pbl_display_buffer *buf,
       eng->frame_dirty = true;
       if (eng->fps_overlay) {
         if (fps != eng->last_drawn_fps_tenths) {
-          changed += prv_stamp_fps_badge_uncovered(eng, fps, rotated, start_y, end_y);
+          changed += prv_stamp_fps_badge_uncovered(eng, fps, rotated, false, start_y, end_y);
         }
         eng->last_drawn_fps_tenths = fps;
       }
       should_wake = true;
     }
   }
+  const bool async = should_wake && (eng->ops->notify_complete != nullptr);
+  if (async) {
+    eng->submit_seq++;
+    eng->complete_pending = true;
+  }
   pbl_mutex_unlock(&eng->lock);
   if (should_wake) {
     pbl_sem_give(&eng->wake);
   }
-  return true;
+  return async ? EPD_FAST_SUBMIT_ASYNC : EPD_FAST_SUBMIT_DONE;
 }
 
 void epd_fast_invalidate(struct epd_fast *eng) {
@@ -908,14 +1369,19 @@ void epd_fast_invalidate(struct epd_fast *eng) {
   (void)pbl_mutex_lock(&eng->io_lock, PBL_FOREVER);
   prv_leave_fast_full_io(eng);
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+  const uint32_t seq = eng->submit_seq;
   eng->plan.seeded = false;
   eng->plan.pending = 0U;
   eng->plan.hold_end_pending = false;
   eng->clean_pending = false;
+  eng->du_pending = false;
+  eng->du_force_clear = false;
+  eng->fast_dirty = false;
   eng->frame_dirty = false;
   eng->last_drawn_fps_tenths = UINT16_MAX;
   pbl_mutex_unlock(&eng->lock);
   pbl_mutex_unlock(&eng->io_lock);
+  prv_notify_complete(eng, true, seq, 0);
 }
 
 void epd_fast_drain(struct epd_fast *eng, uint32_t timeout_ms) {
@@ -926,7 +1392,8 @@ void epd_fast_drain(struct epd_fast *eng, uint32_t timeout_ms) {
   for (;;) {
     (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
     const bool busy =
-        eng->in_flight || (eng->enabled && (eng->clean_pending || epd_fast_plan_busy(&eng->plan)));
+        eng->in_flight || eng->scan_inflight ||
+        (eng->enabled && (eng->clean_pending || eng->du_pending || epd_fast_plan_busy(&eng->plan)));
     pbl_mutex_unlock(&eng->lock);
     if (!busy || pbl_uptime_ms() >= deadline) {
       break;
@@ -956,6 +1423,7 @@ void epd_fast_hw_lock(struct epd_fast *eng) {
     return;
   }
   (void)pbl_mutex_lock(&eng->io_lock, PBL_FOREVER);
+  (void)prv_finish_inflight_io(eng);
   (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
 }
 
@@ -990,7 +1458,8 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
   }
 
   const bool need_io = (argc == 2 && (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "off") == 0)) ||
-                       (argc == 3 && strcmp(argv[1], "fr") == 0);
+                       (argc == 3 && (strcmp(argv[1], "fr") == 0 || strcmp(argv[1], "str") == 0 ||
+                                      strcmp(argv[1], "hold") == 0 || strcmp(argv[1], "du") == 0));
   if (need_io) {
     (void)pbl_mutex_lock(&eng->io_lock, PBL_FOREVER);
   }
@@ -1005,6 +1474,9 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
     eng->plan.pending = 0U;
     eng->plan.hold_end_pending = false;
     eng->clean_pending = false;
+    eng->du_pending = false;
+    eng->du_force_clear = false;
+    eng->fast_dirty = false;
     eng->frame_dirty = false;
     eng->last_drawn_fps_tenths = UINT16_MAX;
     eng->enabled = true;
@@ -1024,6 +1496,9 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
     eng->plan.pending = 0U;
     eng->plan.hold_end_pending = false;
     eng->clean_pending = false;
+    eng->du_pending = false;
+    eng->du_force_clear = false;
+    eng->fast_dirty = false;
     eng->frame_dirty = false;
     eng->last_drawn_fps_tenths = UINT16_MAX;
     pbl_mutex_unlock(&eng->lock);
@@ -1057,6 +1532,10 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
       eng->plan.seeded = false;
       eng->plan.pending = 0U;
       eng->plan.hold_end_pending = false;
+      eng->du_pending = false;
+      eng->du_force_clear = false;
+      eng->frame_dirty = false;
+      wake = true;
     }
     pbl_mutex_unlock(&eng->lock);
   } else if (argc == 3 && strcmp(argv[1], "fr") == 0 && val <= 0xFFU) {
@@ -1064,13 +1543,38 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
     (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
     eng->frame_rate = (uint8_t)val;
     pbl_mutex_unlock(&eng->lock);
+  } else if (argc == 3 && strcmp(argv[1], "str") == 0 && val <= 0xFFU) {
+    prv_leave_fast_full_io(eng);
+    (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+    eng->strength = (uint8_t)val;
+    pbl_mutex_unlock(&eng->lock);
+  } else if (argc == 3 && strcmp(argv[1], "dose") == 0 && val >= 1U && val <= 15U) {
+    (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+    const uint8_t gray_d = (uint8_t)(val > EPD_FAST_DOSE_MAX ? EPD_FAST_DOSE_MAX : val);
+    eng->plan.cfg.dose[0][3] = gray_d;
+    eng->plan.cfg.dose[3][0] = gray_d;
+    eng->plan.cfg.mono_black_pulses = (uint8_t)val;
+    eng->plan.cfg.mono_white_pulses = (uint8_t)val;
+    pbl_mutex_unlock(&eng->lock);
   } else if (argc == 3 && strcmp(argv[1], "period") == 0 && val <= 500U) {
     (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
     eng->min_pair_period_ms = (uint16_t)val;
     pbl_mutex_unlock(&eng->lock);
   } else if (argc == 3 && strcmp(argv[1], "hold") == 0 && val <= 1U) {
+    (void)prv_finish_inflight_io(eng);
     (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
     eng->plan.cfg.pair_hold = (val != 0U);
+    pbl_mutex_unlock(&eng->lock);
+  } else if (argc == 3 && strcmp(argv[1], "du") == 0 && val <= 1U) {
+    prv_leave_fast_full_io(eng);
+    (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
+    eng->du_enabled = (val != 0U) && eng->ops->du_refresh_start != nullptr &&
+                      eng->ops->du_refresh_wait != nullptr;
+    if (eng->du_pending) {
+      eng->plan.seeded = false;
+    }
+    eng->du_pending = false;
+    eng->du_force_clear = false;
     pbl_mutex_unlock(&eng->lock);
   } else if (argc == 3 && strcmp(argv[1], "clean_s") == 0 && val <= 86400U) {
     (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
@@ -1091,18 +1595,28 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
   const struct epd_fast_plan_stats pst = eng->plan.stats;
   const enum epd_fast_plan_mode mode = eng->plan.mode;
   const uint8_t fr = eng->frame_rate;
+  const uint8_t strength = eng->strength;
+  const uint8_t bw_dose = (mode == EPD_FAST_PLAN_MONO_FULL || mode == EPD_FAST_PLAN_MONO_TILED)
+                              ? eng->plan.cfg.mono_black_pulses
+                              : eng->plan.cfg.dose[3][0];
   const uint16_t period = eng->min_pair_period_ms;
   const uint16_t idle_clean = eng->idle_clean_scans;
   const bool pair_hold = eng->plan.cfg.pair_hold;
   const bool enabled = eng->enabled;
   const bool seeded = eng->plan.seeded;
   const bool in_fast = eng->in_fast;
+  const bool du_powered = eng->du_powered;
+  const bool du_on = eng->du_enabled;
   const bool analog_on = eng->analog_on;
   const bool fps_overlay = eng->fps_overlay;
   const uint8_t slots = eng->plan.pool_slots;
+  const uint32_t snap_seq = eng->submit_seq;
   pbl_mutex_unlock(&eng->lock);
   if (need_io) {
     pbl_mutex_unlock(&eng->io_lock);
+  }
+  if (!enabled) {
+    prv_notify_complete(eng, true, snap_seq, 0);
   }
 
   if (wake) {
@@ -1111,24 +1625,37 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
 
   if (ret != 0) {
     pbl_shell_error(sh,
-                    "epdfast [on|off|clean|reset|fps on|off|fr <code|hex>|period <ms>|"
-                    "hold <0|1>|clean_s <sec>|clean_scans <N>]");
+                    "epdfast [on|off|clean|reset|fps on|off|fr <code|hex>|str <N>|dose <N>|"
+                    "du <0|1>|period <ms>|hold <0|1>|clean_s <sec>|clean_scans <N>]");
     return ret;
   }
+  const uint32_t total_scans = st.scans + st.du_scans;
   pbl_shell_print(
-      sh, "%s fast %s (%s%s%s): fr=0x%02x pair_hold=%u period=%u ms idle_clean=%u fps_hud=%s",
+      sh,
+      "%s fast %s (%s%s%s): fr=0x%02x str=%u dose=%u du=%s pair_hold=%u period=%u ms "
+      "idle_clean=%u fps_hud=%s",
       eng->name, enabled ? "on" : "off", s_mode_names[mode], seeded ? "" : " unseeded",
-      (in_fast && analog_on) ? " active" : (in_fast ? " standby" : " idle"), fr,
-      pair_hold ? 1U : 0U, period, (unsigned)idle_clean, fps_overlay ? "on" : "off");
+      (in_fast && analog_on) ? " active" : (du_powered ? " du" : (in_fast ? " standby" : " idle")),
+      fr, (unsigned)strength, (unsigned)bw_dose, du_on ? "on" : "off", pair_hold ? 1U : 0U, period,
+      (unsigned)idle_clean, fps_overlay ? "on" : "off");
+  pbl_shell_print(sh,
+                  "fps: %u.%u (peak %u.%u), frames=%u delivered=%u scans=%u du=%u pairs=%u "
+                  "cleans=%u err=%u",
+                  st.fps_tenths / 10U, st.fps_tenths % 10U, st.peak_fps_tenths / 10U,
+                  st.peak_fps_tenths % 10U, (unsigned)st.frames, (unsigned)st.delivered_frames,
+                  (unsigned)st.scans, (unsigned)st.du_scans, (unsigned)st.pair_scans,
+                  (unsigned)st.cleans, (unsigned)st.failures);
   pbl_shell_print(
-      sh, "fps: %u.%u (peak %u.%u), frames=%u delivered=%u scans=%u pairs=%u cleans=%u err=%u",
-      st.fps_tenths / 10U, st.fps_tenths % 10U, st.peak_fps_tenths / 10U, st.peak_fps_tenths % 10U,
-      (unsigned)st.frames, (unsigned)st.delivered_frames, (unsigned)st.scans,
-      (unsigned)st.pair_scans, (unsigned)st.cleans, (unsigned)st.failures);
-  pbl_shell_print(sh, "avg scan: %u ms (upload %u ms, busy %u ms), retargets=%u",
-                  st.scans ? (unsigned)(st.total_ms / st.scans) : 0U,
-                  st.scans ? (unsigned)(st.upload_ms / st.scans) : 0U,
-                  st.scans ? (unsigned)(st.busy_ms / st.scans) : 0U, (unsigned)pst.retargets);
+      sh,
+      "avg scan: %u ms (upload %u ms [prep %u commit %u spi %u], busy %u ms, y=%u..%u), "
+      "retargets=%u",
+      total_scans ? (unsigned)(st.total_ms / total_scans) : 0U,
+      total_scans ? (unsigned)(st.upload_ms / total_scans) : 0U,
+      st.scans ? (unsigned)(st.prep_ms / st.scans) : 0U,
+      st.scans ? (unsigned)(st.commit_ms / st.scans) : 0U,
+      st.scans ? (unsigned)(st.spi_ms / st.scans) : 0U,
+      total_scans ? (unsigned)(st.busy_ms / total_scans) : 0U, (unsigned)st.last_u0,
+      (unsigned)st.last_u1, (unsigned)pst.retargets);
   if (mode == EPD_FAST_PLAN_GRAY_POOL) {
     pbl_shell_print(sh, "pool: peak %u/%u slots, spills=%u", (unsigned)pst.peak_pool_used,
                     (unsigned)slots, (unsigned)pst.pool_spills);
