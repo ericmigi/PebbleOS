@@ -30,6 +30,13 @@ config APPS_WATCH_MOTION
       box, a sweeping hand and a marching cell. For judging animation and
       tuning the drive on an e-paper panel.
 
+config APPS_WATCH_EPD_DEMOS
+    bool "Fast e-paper demo watch faces (Vortex, Waterfall, Drifting Digits)"
+    default y if DISPLAY_EPD_FAST
+    help
+      Three high-FPS animated watch faces (Vortex, Waterfall, and Drifting
+      Digits) for benchmarking e-paper refresh speed and ghosting.
+
 endmenu
 
 config APPS_WATCH_KICKSTART

@@ -48,6 +48,30 @@
       ]
     },
     {
+      "id": -104,
+      "enum": "VORTEX_FACE",
+      "md_fn": "vortex_face_get_app_info",
+      "ifdefs": [
+        "CONFIG_APPS_WATCH_EPD_DEMOS"
+      ]
+    },
+    {
+      "id": -105,
+      "enum": "WATERFALL_FACE",
+      "md_fn": "waterfall_face_get_app_info",
+      "ifdefs": [
+        "CONFIG_APPS_WATCH_EPD_DEMOS"
+      ]
+    },
+    {
+      "id": -106,
+      "enum": "DVD_FACE",
+      "md_fn": "dvd_face_get_app_info",
+      "ifdefs": [
+        "CONFIG_APPS_WATCH_EPD_DEMOS"
+      ]
+    },
+    {
       "id": -7,
       "enum": "SETTINGS",
       "md_fn": "settings_get_app_info",
