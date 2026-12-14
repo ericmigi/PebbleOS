@@ -24,7 +24,7 @@
 #include <shell/system_theme.h>
 
 #define INDICATOR          "»"
-#define GLYPH_SCRATCH_SIZE 32
+#define GLYPH_SCRATCH_SIZE ACTION_MENU_GLYPH_SCRATCH_SIZE
 #define GLYPH_CELL_SIZE    48
 // On color, short rows take part of their spacing so the selection has room around the label
 #define SHORT_CELL_EXTRA         PBL_IF_COLOR_ELSE(6, 0)
@@ -119,8 +119,8 @@ static uint16_t prv_get_num_rows(MenuLayer *menu_layer, uint16_t section_index,
   return aml->num_items + prv_short_row_count(aml);
 }
 
-static void prv_draw_scaled_glyph(GContext *ctx, const char *label, GFont font, const GRect *cell,
-                                  uint8_t *pixels) {
+void action_menu_draw_scaled_glyph(GContext *ctx, const char *label, GFont font, const GRect *cell,
+                                   uint8_t *pixels, GColor text_color) {
 #if CONFIG_SCREEN_COLOR_DEPTH_BITS == 8
   // Reuse the context's font cache while rendering into a small transparent tile.
   memset(pixels, 0, GLYPH_SCRATCH_SIZE * GLYPH_SCRATCH_SIZE);
@@ -137,7 +137,7 @@ static void prv_draw_scaled_glyph(GContext *ctx, const char *label, GFont font, 
   ctx->parent_framebuffer = nullptr;
   ctx->draw_state.clip_box = bounds;
   ctx->draw_state.drawing_box = bounds;
-  ctx->draw_state.text_color = GColorWhite;
+  ctx->draw_state.text_color = text_color;
   graphics_draw_text(ctx, label, font, bounds, GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, nullptr);
   ctx->dest_bitmap = saved_bitmap;
@@ -227,7 +227,7 @@ static void prv_draw_glyph_columns(GContext *ctx, const GRect *bounds, GFont fon
       graphics_fill_round_rect(ctx, &highlight, 8, GCornersAll);
     }
     if (pixels) {
-      prv_draw_scaled_glyph(ctx, items[i].label, font, &cell, pixels);
+      action_menu_draw_scaled_glyph(ctx, items[i].label, font, &cell, pixels, GColorWhite);
     } else {
       GRect text = cell;
       text.origin.y +=

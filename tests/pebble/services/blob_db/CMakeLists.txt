@@ -148,3 +148,12 @@ pbl_clar_test(test_health_db
     pebble/services/blob_db/health_db.c
   OVERRIDES dummy_board
 )
+
+pbl_clar_test(test_chat_db
+  MODULES pfs settings time rand
+  SOURCES
+    tests/fakes/fake_kernel_services_notifications.c
+    tests/fakes/fake_rtc.c
+    pebble/services/blob_db/chat_db.c
+  OVERRIDES dummy_board
+)

@@ -27,6 +27,9 @@
 #include <pbl/services/protobuf_log/protobuf_log.h>
 #include <pbl/services/runlevel_impl.h>
 #include <pbl/services/send_text_service.h>
+#ifdef CONFIG_SERVICE_BLOB_DB
+#include <pbl/services/chat/chat_service.h>
+#endif
 #include <pbl/services/services_normal.h>
 #include <pbl/services/speaker/speaker_service.h>
 #include <pbl/services/stationary.h>
@@ -123,6 +126,9 @@ void services_normal_init(void) {
   notifications_init();
   alerts_init();
   send_text_service_init();
+#ifdef CONFIG_SERVICE_BLOB_DB
+  chat_service_init();
+#endif
   protobuf_log_init();
 
   weather_service_init();
