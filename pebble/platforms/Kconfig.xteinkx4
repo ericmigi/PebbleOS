@@ -12,7 +12,7 @@ config PLATFORM_ABI
     default "riscv32"
 
 config PLATFORM_TOUCH
-    default y if BOARD_XTEINK_X4_PRO
+    default y if BOARD_XTEINK_X4_PRO || BOARD_NATIVE_XTEINKX4PRO
 
 config PLATFORM_DISPLAY_WIDTH
     default 240
