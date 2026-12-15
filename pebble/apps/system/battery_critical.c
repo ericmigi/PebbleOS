@@ -1,9 +1,13 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <pbl/i18n/i18n.h>
+
 #include <applib/app.h>
 #include <applib/app_malloc.h>
+#include <applib/fonts/fonts.h>
 #include <applib/graphics/graphics.h>
+#include <applib/graphics/text.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/window_private.h>
 #include <process_management/pebble_process_md.h>
@@ -19,6 +23,18 @@ typedef struct BatteryCriticalAppData {
 static void update_proc(Layer *layer, GContext *ctx) {
   BatteryCriticalAppData *app_data = app_state_get_user_data();
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int center = PBL_DISPLAY_HEIGHT / 2;
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, pbl_i18n_get("Battery low", app_data),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+                     GRect(20, center - 90, PBL_DISPLAY_WIDTH - 40, 76),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  graphics_draw_text(ctx, pbl_i18n_get("Connect a charger", app_data),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                     GRect(20, center - 18, PBL_DISPLAY_WIDTH - 40, 110), GTextOverflowModeWordWrap,
+                     GTextAlignmentCenter, nullptr);
+#endif
   GRect low_battery_bounds = {
     .origin =
         {
@@ -41,6 +57,9 @@ static void handle_init(void) {
   Window *window = &data->window;
 
   window_init(window, WINDOW_NAME("Battery Critical"));
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  window_set_background_color(window, GColorWhite);
+#endif
   window_set_overrides_back_button(window, true);
 
   layer_init(&data->layer, &window_get_root_layer(&data->window)->frame);
@@ -54,6 +73,9 @@ static void handle_init(void) {
 static void handle_deinit(void) {
   BatteryCriticalAppData *app_data = app_state_get_user_data();
   gbitmap_deinit(&app_data->bitmap);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_i18n_free_all(app_data);
+#endif
   app_free(app_data);
 }
 

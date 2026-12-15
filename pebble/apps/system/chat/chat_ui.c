@@ -35,12 +35,20 @@
 #include <applib/ui/scroll_layer_private.h> // the system lists' rubber band and fling
 #endif
 
+// Layout distances use watch pixels. The native reader draws at twice that density.
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && PBL_DISPLAY_WIDTH == 480
+#define CHAT_PX(n) ((n) * 2)
+#else
+#define CHAT_PX(n) (n)
+#endif
+
 #define MAX_CHATS 20
+#define CHAT_CLOCK_SIZE sizeof("12:59 PM")
 #define MAX_MESSAGES 9
 // Room above the first message for the "Loading..." pill while older history may exist
-#define OLDER_LOADER_H 30
+#define OLDER_LOADER_H        CHAT_PX(30)
 #define OLDER_LOADER_FRAME_MS 80
-#define OLDER_SPINNER_R 10
+#define OLDER_SPINNER_R       CHAT_PX(10)
 #define MAX_TEXT 460
 #define MAX_FULL_TEXT 1200
 #define MESSAGE_PREVIEW_TEXT PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 132, 132, 132, 132, 220, 132, 220)
@@ -49,7 +57,7 @@
 #define REACTION_LINE_H 17
 #define REACTION_MAX_LINES 3
 #if CHAT_BW_EINK
-#define REACTION_OVERLAP 2
+#define REACTION_OVERLAP CHAT_PX(2)
 #else
 #define REACTION_OVERLAP 10  // how much of a reaction pill sits on its bubble
 #endif
@@ -151,9 +159,13 @@ static Theme s_theme;
 #define TG_ON_ACCENT s_theme.on_accent
 #define TG_ON_RING s_theme.on_ring
 #if defined(CONFIG_PLATFORM_XTEINKX4PRO)
-#define HEADER_H 34
-#define CHAT_AVATAR_R 17
+#define HEADER_H      CHAT_PX(32)
+#define CHAT_AVATAR_R CHAT_PX(14)
+#define CHAT_MARGIN   CHAT_PX(10)
+#define CHAT_ROW_H    CHAT_PX(46)
 #else
+#define CHAT_MARGIN   CHAT_PX(6)
+#define CHAT_ROW_H    PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 44, 44, 44, 44, 48, 44, 46)
 #define HEADER_H PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 26, 26, 26, 26, 32, 26, 34)
 // Chat list avatar radius. The phone sends profile photos at exactly this
 // diameter (see AVATAR_SIZE in index.js), so they are drawn pixel for pixel.
@@ -288,11 +300,16 @@ static void theme_apply(void) {
 #else
   GColor fg = s_appearance.dark ? GColorWhite : GColorBlack;
   GColor bg = s_appearance.dark ? GColorBlack : GColorWhite;
-  t->header = t->list_selected = t->text = t->subtext = t->separator = t->link = fg;
+  t->header = CHAT_BW_EINK ? bg : fg;
+  t->list_selected = t->text = t->subtext = t->separator = t->link = fg;
   t->badge = t->badge_muted = t->bubble_shadow = t->in_meta = t->out_meta = t->out_accent = fg;
   t->select_ring = t->accent = t->service_pill = fg;
   t->list_bg = t->chat_bg = t->in_bubble = t->out_bubble = bg;
   t->pill_in = t->pill_out = t->ctx_in = t->ctx_out = bg;
+#ifdef CONFIG_READER_GREY
+  t->list_selected = s_appearance.dark ? GColorDarkGray : GColorLightGray;
+  t->subtext = s_appearance.dark ? GColorLightGray : GColorDarkGray;
+#endif
 #endif
   t->on_header = contrast_on(t->header);
   t->on_selected = contrast_on(t->list_selected);
@@ -324,7 +341,7 @@ static const uint8_t TG_NAME_COLORS[7] = {
 // Scrolls ease out over CHAT_SCROLL_MS, however long a frame takes to draw.
 #define CHAT_SCROLL_MS 220
 #define CHAT_SCROLL_FRAME_MS 16
-#define CHAT_SCROLL_DELTA 30
+#define CHAT_SCROLL_DELTA    CHAT_PX(30)
 #define REPEAT_SCROLL_MS 140
 #define MESSAGE_MODE_INITIAL 0
 #define MESSAGE_MODE_OLDER 1
@@ -505,7 +522,7 @@ typedef struct {
   int unread_count;
   GBitmap *avatar_bitmap;
   uint8_t *avatar_data;  // pixels behind avatar_bitmap when it came as a ready bitmap
-  char time[8];
+  char time[CHAT_CLOCK_SIZE];
   uint8_t flags;
   uint8_t receipt;
 } Chat;
@@ -1635,7 +1652,7 @@ static int visible_message_height(GRect bounds) {
   if (s_touch_keyboard_open) return touch_keyboard_viewport_height(bounds);
 #endif
 #if CHAT_BW_EINK
-  return PG_MAX(1, bounds.size.h - compose_bar_h() - 10);
+  return PG_MAX(1, bounds.size.h - compose_bar_h() - CHAT_PX(10));
 #else
   return bounds.size.h;
 #endif
@@ -1997,9 +2014,10 @@ static int text_width(const char *text, GFont font) {
   if (!text || !text[0]) {
     return 0;
   }
-  return graphics_text_layout_get_content_size(text, font, GRect(0, 0, 400, 40),
+  return graphics_text_layout_get_content_size(text, font, GRect(0, 0, CHAT_PX(400), CHAT_PX(40)),
                                                GTextOverflowModeTrailingEllipsis,
-                                               GTextAlignmentLeft).w;
+                                               GTextAlignmentLeft)
+      .w;
 }
 
 static void fill_polygon(GContext *ctx, GPoint *points, int count, GColor color) {
@@ -2036,14 +2054,18 @@ static void draw_beeper_mark_centered(GContext *ctx, GPoint c, int scale, GColor
 // Compact 12x10 speech-bubble icon for iMessage chat rows.
 static void draw_imessage_icon(GContext *ctx, int x, int y, GColor color) {
   graphics_context_set_fill_color(ctx, color);
-  graphics_fill_rect(ctx, GRect(x, y, 12, 9), 4, GCornersAll);
-  GPoint tail[3] = {{x + 1, y + 5}, {x, y + 9}, {x + 5, y + 8}};
+  graphics_fill_rect(ctx, GRect(x, y, CHAT_PX(12), CHAT_PX(9)), CHAT_PX(4), GCornersAll);
+  GPoint tail[3] = {
+    {x + CHAT_PX(1), y + CHAT_PX(5)},
+    {x, y + CHAT_PX(9)},
+    {x + CHAT_PX(5), y + CHAT_PX(8)}
+  };
   fill_polygon(ctx, tail, 3, color);
 }
 
 // Compact 11x13 Beeper "B" mark for multi-network chat rows (inset hole top keeps 1px stroke unbroken).
 static void draw_beeper_badge(GContext *ctx, int x, int y, GColor color, GColor fold) {
-  #define PBB(px, py) GPoint(x + ((px) * 7 + 40) / 80, y + ((py) * 7 + 40) / 80)
+#define PBB(px, py) GPoint(x + ((px) * CHAT_PX(7) + 40) / 80, y + ((py) * CHAT_PX(7) + 40) / 80)
   GPoint body[19] = {PBB(0, 45), PBB(5, 23), PBB(20, 7), PBB(45, 0), PBB(82, 0), PBB(107, 7), PBB(122, 23),
                      PBB(127, 45), PBB(122, 69), PBB(113, 78), PBB(105, 86), PBB(120, 98), PBB(127, 120),
                      PBB(120, 144), PBB(104, 157), PBB(85, 160), PBB(22, 160), PBB(22, 84), PBB(9, 72)};
@@ -2067,9 +2089,11 @@ static bool multiple_networks_enabled(void) {
 
 static void draw_back_chevron(GContext *ctx, GPoint center, GColor color) {
   graphics_context_set_stroke_color(ctx, color);
-  graphics_context_set_stroke_width(ctx, 3);
-  graphics_draw_line(ctx, GPoint(center.x + 3, center.y - 6), GPoint(center.x - 3, center.y));
-  graphics_draw_line(ctx, GPoint(center.x - 3, center.y), GPoint(center.x + 3, center.y + 6));
+  graphics_context_set_stroke_width(ctx, CHAT_PX(3));
+  graphics_draw_line(ctx, GPoint(center.x + CHAT_PX(3), center.y - CHAT_PX(6)),
+                     GPoint(center.x - CHAT_PX(3), center.y));
+  graphics_draw_line(ctx, GPoint(center.x - CHAT_PX(3), center.y),
+                     GPoint(center.x + CHAT_PX(3), center.y + CHAT_PX(6)));
   graphics_context_set_stroke_width(ctx, 1);
 }
 
@@ -2077,14 +2101,15 @@ static void draw_back_chevron(GContext *ctx, GPoint center, GColor color) {
 static void draw_ticks(GContext *ctx, int x, int y, int count, GColor color) {
   graphics_context_set_stroke_color(ctx, color);
   for (int i = 0; i < count; i++) {
-    int ox = x + i * 4;
-    graphics_draw_line(ctx, GPoint(ox, y + 4), GPoint(ox + 2, y + 6));
-    graphics_draw_line(ctx, GPoint(ox + 2, y + 6), GPoint(ox + 7, y + 1));
+    int ox = x + i * CHAT_PX(4);
+    graphics_draw_line(ctx, GPoint(ox, y + CHAT_PX(4)), GPoint(ox + CHAT_PX(2), y + CHAT_PX(6)));
+    graphics_draw_line(ctx, GPoint(ox + CHAT_PX(2), y + CHAT_PX(6)),
+                       GPoint(ox + CHAT_PX(7), y + CHAT_PX(1)));
   }
 }
 
 static int ticks_width(int count) {
-  return count <= 0 ? 0 : (count == 1 ? 8 : 12);
+  return count <= 0 ? 0 : (count == 1 ? CHAT_PX(8) : CHAT_PX(12));
 }
 
 // Coloured circle with initials, or the chat photo when one has loaded.
@@ -2192,27 +2217,30 @@ static void draw_avatar(GContext *ctx, GPoint center, int radius, const char *ke
   }
   char initials[3];
   chat_initials(title, initials, sizeof(initials));
-  graphics_context_set_fill_color(ctx, tg_avatar_color(key && key[0] ? key : title));
+  const GColor fill = CHAT_BW_EINK ? contrast_on(bg) : tg_avatar_color(key && key[0] ? key : title);
+  graphics_context_set_fill_color(ctx, fill);
   graphics_fill_circle(ctx, center, radius);
-  if (BW_UI) {
+  if (BW_UI && !CHAT_BW_EINK) {
     graphics_context_set_stroke_color(ctx, GColorWhite);
     graphics_draw_circle(ctx, center, radius - 1);
   }
-  GFont font = radius >= 16 ? font_bold18() : font_bold14();
-  int font_h = radius >= 16 ? 18 : 14;
-  graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, initials, font,
-                     GRect(center.x - radius, center.y - (font_h / 2) - (radius >= 16 ? 4 : 3),
-                           radius * 2, font_h + 4),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  GFont font = radius >= CHAT_PX(16) ? font_bold18() : font_bold14();
+  int font_h = radius >= CHAT_PX(16) ? CHAT_PX(18) : CHAT_PX(14);
+  graphics_context_set_text_color(ctx, CHAT_BW_EINK ? contrast_on(fill) : GColorWhite);
+  graphics_draw_text(
+      ctx, initials, font,
+      GRect(center.x - radius,
+            center.y - (font_h / 2) - (radius >= CHAT_PX(16) ? CHAT_PX(4) : CHAT_PX(3)), radius * 2,
+            font_h + CHAT_PX(4)),
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
 // Rounded count badge ("12", "99+"), or a dot when there's no count.
 static int draw_badge(GContext *ctx, int right, int center_y, int count, GColor fill, GColor text) {
   graphics_context_set_fill_color(ctx, fill);
   if (count <= 0) {
-    graphics_fill_circle(ctx, GPoint(right - 5, center_y), 5);
-    return 10;
+    graphics_fill_circle(ctx, GPoint(right - CHAT_PX(5), center_y), CHAT_PX(5));
+    return CHAT_PX(10);
   }
   char label[8];
   if (count > 999) {
@@ -2220,12 +2248,16 @@ static int draw_badge(GContext *ctx, int right, int center_y, int count, GColor 
   } else {
     snprintf(label, sizeof(label), "%d", count);
   }
-  int w = PG_MAX(20, text_width(label, font_bold14()) + 11);
-  GRect pill = GRect(right - w, center_y - 10, w, 20);
-  graphics_fill_rect(ctx, pill, 10, GCornersAll);
+  int radius = CHAT_BW_EINK ? CHAT_PX(8) : CHAT_PX(10);
+  int w = PG_MAX(radius * 2,
+                 text_width(label, font_bold14()) + (CHAT_BW_EINK ? CHAT_PX(8) : CHAT_PX(11)));
+  GRect pill = GRect(right - w, center_y - radius, w, radius * 2);
+  graphics_fill_rect(ctx, pill, radius, GCornersAll);
   graphics_context_set_text_color(ctx, text);
-  graphics_draw_text(ctx, label, font_bold14(), GRect(pill.origin.x, pill.origin.y + 1, w, 18),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  graphics_draw_text(
+      ctx, label, font_bold14(),
+      GRect(pill.origin.x, center_y - (CHAT_BW_EINK ? CHAT_PX(10) : CHAT_PX(9)), w, CHAT_PX(18)),
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   return w;
 }
 
@@ -2273,31 +2305,45 @@ static void header_update_proc(Layer *layer, GContext *ctx) {
     return;
   }
 
-  int x = 8;
+  int x = CHAT_BW_EINK ? CHAT_MARGIN : 8;
   int mid = b.size.h / 2;
+#if CHAT_BW_EINK
+  graphics_context_set_stroke_color(ctx, TG_SEPARATOR);
+  graphics_draw_line(ctx, GPoint(0, b.size.h - 1), GPoint(b.size.w - 1, b.size.h - 1));
+#endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (!chat && s_view_state == ViewStateChatList) {
+    draw_back_chevron(ctx, GPoint(CHAT_PX(19), mid), on_header);
+    x = CHAT_PX(38);
+  }
+#endif
   if (chat) {
-    draw_back_chevron(ctx, GPoint(x + 2, mid), on_header);
-    x += 12;
-    if (b.size.h >= 30) {
-      int r = PG_MIN((b.size.h / 2) - 4, CHAT_AVATAR_R);
+    draw_back_chevron(ctx, GPoint(x + CHAT_PX(2), mid), on_header);
+    x += CHAT_PX(12);
+    if (b.size.h >= CHAT_PX(30)) {
+      int r = PG_MIN((b.size.h / 2) - CHAT_PX(4), CHAT_AVATAR_R);
       Chat *current = (s_selected_chat >= 0 && s_selected_chat < s_chat_count &&
                        strcmp(s_chats[s_selected_chat].id, s_current_chat_id) == 0) ?
                       &s_chats[s_selected_chat] : NULL;
       draw_avatar(ctx, GPoint(x + r, mid), r, s_current_chat_id, s_current_chat_title,
                   current && s_appearance.photos ? header_avatar_for(current->avatar_bitmap, r) : NULL, TG_HEADER);
-      x += (r * 2) + 7;
+      x += (r * 2) + CHAT_PX(7);
     }
   }
   graphics_context_set_text_color(ctx, on_header);
-  int w = b.size.w - x - 4;
+  int w = b.size.w - x - (CHAT_BW_EINK ? CHAT_MARGIN : CHAT_PX(4));
   if (subtitle) {
-    graphics_draw_text(ctx, title, font_bold18(), GRect(x, mid - 17, w, 22),
+    graphics_draw_text(ctx, title, font_bold18(), GRect(x, mid - CHAT_PX(17), w, CHAT_PX(22)),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     graphics_context_set_text_color(ctx, sub_color);
-    graphics_draw_text(ctx, subtitle, font_14(), GRect(x, mid - 1, w, 16),
+    graphics_draw_text(ctx, subtitle, font_14(), GRect(x, mid - 1, w, CHAT_PX(16)),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   } else {
-    graphics_draw_text(ctx, title, font_bold18(), GRect(x, mid - 13, w, 22),
+    GFont title_font =
+        CHAT_BW_EINK ? fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD) : font_bold18();
+    graphics_draw_text(ctx, title, title_font,
+                       GRect(x, mid - (CHAT_BW_EINK ? CHAT_PX(18) : 13), w,
+                             CHAT_BW_EINK ? CHAT_PX(28) : CHAT_PX(22)),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
 }
@@ -2318,13 +2364,13 @@ static uint16_t chat_menu_get_num_rows_callback(MenuLayer *menu_layer, uint16_t 
 #else
 #define FAV_COLS 3
 #endif
-#define FAV_ROW_H (CHAT_AVATAR_R * 2 + 24)
+#define FAV_ROW_H (CHAT_AVATAR_R * 2 + CHAT_PX(24))
 
 static int fav_strip_h(void) {
   if (s_chat_count == 0 || s_search_query[0] || s_archive_view || s_favorite_count == 0) {
     return 0;
   }
-  return ((s_favorite_count + FAV_COLS - 1) / FAV_COLS) * FAV_ROW_H + 4;
+  return ((s_favorite_count + FAV_COLS - 1) / FAV_COLS) * FAV_ROW_H + CHAT_PX(4);
 }
 
 // Whether the buttons are on a bubble; a bubble gone (fewer favourites, a search) drops the focus
@@ -2338,7 +2384,7 @@ static bool fav_focused(void) {
 // Scrolls the focused bubble's row into view (a long strip is taller than the screen)
 static void fav_reveal(void) {
   int frame_h = layer_get_frame(menu_layer_get_layer(s_chat_menu)).size.h;
-  int bottom = (s_fav_focus / FAV_COLS + 1) * FAV_ROW_H + 4;
+  int bottom = (s_fav_focus / FAV_COLS + 1) * FAV_ROW_H + CHAT_PX(4);
   scroll_layer_set_content_offset(menu_layer_get_scroll_layer(s_chat_menu),
                                   GPoint(0, -PG_MAX(0, bottom - frame_h)), false);
 }
@@ -2358,10 +2404,11 @@ static int16_t chat_menu_get_header_height_callback(MenuLayer *menu_layer, uint1
 }
 
 static GPoint fav_center(int i, int width) {
-  int pitch = PG_MIN(width / FAV_COLS, CHAT_AVATAR_R * 2 + 26);
+  int pitch = PG_MIN(width / FAV_COLS, CHAT_AVATAR_R * 2 + CHAT_PX(26));
   int in_row = PG_MIN(FAV_COLS, s_favorite_count - (i / FAV_COLS) * FAV_COLS);
   int left = width / 2 - (in_row * pitch) / 2 + pitch / 2;
-  return GPoint(left + (i % FAV_COLS) * pitch, (i / FAV_COLS) * FAV_ROW_H + CHAT_AVATAR_R + 4);
+  return GPoint(left + (i % FAV_COLS) * pitch,
+                (i / FAV_COLS) * FAV_ROW_H + CHAT_AVATAR_R + CHAT_PX(4));
 }
 
 static void chat_menu_draw_header_callback(GContext *ctx, const Layer *cell_layer, uint16_t section_index,
@@ -2369,7 +2416,7 @@ static void chat_menu_draw_header_callback(GContext *ctx, const Layer *cell_laye
   GRect bounds = layer_get_bounds(cell_layer);
   graphics_context_set_fill_color(ctx, TG_LIST_BG);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
-  int pitch = PG_MIN(bounds.size.w / FAV_COLS, CHAT_AVATAR_R * 2 + 26);
+  int pitch = PG_MIN(bounds.size.w / FAV_COLS, CHAT_AVATAR_R * 2 + CHAT_PX(26));
   for (int i = 0; i < s_favorite_count; i++) {
     GPoint c = fav_center(i, bounds.size.w);
     int chat = find_chat_index_by_id(s_favorites[i].id);
@@ -2377,12 +2424,13 @@ static void chat_menu_draw_header_callback(GContext *ctx, const Layer *cell_laye
     const char *name = s_favorites[i].name[0] ? s_favorites[i].name : "Favorite";
     if (i == s_fav_focus) {
       graphics_context_set_fill_color(ctx, TG_LIST_SELECTED);
-      graphics_fill_circle(ctx, c, CHAT_AVATAR_R + 3);
+      graphics_fill_circle(ctx, c, CHAT_AVATAR_R + CHAT_PX(3));
     }
     draw_avatar(ctx, c, CHAT_AVATAR_R, s_favorites[i].id, name, photo,
                 i == s_fav_focus ? TG_LIST_SELECTED : TG_LIST_BG);
     graphics_context_set_text_color(ctx, i == s_fav_focus ? TG_LINK : TG_TEXT);
-    graphics_draw_text(ctx, name, font_14(), GRect(c.x - pitch / 2 + 1, c.y + CHAT_AVATAR_R + 1, pitch - 2, 18),
+    graphics_draw_text(ctx, name, font_14(),
+                       GRect(c.x - pitch / 2 + 1, c.y + CHAT_AVATAR_R + 1, pitch - 2, CHAT_PX(18)),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
@@ -2407,7 +2455,7 @@ static void mark_chat_menu_dirty(void) {
 // does not eat the zone. The reserves below keep a 3px module on 144px watches.
 static void draw_login_qr(GContext *ctx, GRect bounds) {
   int quiet = 4;
-  int caption_h = 16;
+  int caption_h = CHAT_PX(16);
   int span = s_qr_modules + (quiet * 2);
   int avail_w = bounds.size.w - (ROUND_UI ? 36 : 8);
   int avail_h = bounds.size.h - (ROUND_UI ? 28 : caption_h);
@@ -2448,7 +2496,7 @@ static void draw_login_qr(GContext *ctx, GRect bounds) {
   }
   graphics_context_set_text_color(ctx, TG_TEXT);
   graphics_draw_text(ctx, "Scan in Telegram", font_14(),
-                     GRect(bounds.origin.x, y0 + plate + 1, bounds.size.w, 16),
+                     GRect(bounds.origin.x, y0 + plate + 1, bounds.size.w, CHAT_PX(16)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
@@ -2469,9 +2517,10 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
       return;
     }
     // Splash / login screen: Telegram-style logo, progress and status.
-    int logo_r = PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 24, 24, 24, 24, 30, 24, 30);
-    int block_h = logo_r * 2 + 64;
-    int top = PG_MAX(4, (bounds.size.h - block_h) / 2 - (ROUND_UI ? 8 : 0));
+    int logo_r =
+        CHAT_PX(PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 24, 24, 24, 24, 30, 24, 30));
+    int block_h = logo_r * 2 + CHAT_PX(64);
+    int top = PG_MAX(4, (bounds.size.h - block_h) / 2 - (ROUND_UI ? CHAT_PX(8) : 0));
     GPoint logo_c = GPoint(bounds.size.w / 2, top + logo_r);
     graphics_context_set_fill_color(ctx, s_loading_error ? PBL_IF_COLOR_ELSE(GColorSunsetOrange, GColorBlack) :
                                                            PBL_IF_COLOR_ELSE(GColorVividCerulean, GColorBlack));
@@ -2479,7 +2528,7 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
     if (s_loading_error) {
       graphics_context_set_text_color(ctx, GColorWhite);
       graphics_draw_text(ctx, "!", fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                         GRect(logo_c.x - logo_r, logo_c.y - 20, logo_r * 2, 34),
+                         GRect(logo_c.x - logo_r, logo_c.y - CHAT_PX(20), logo_r * 2, CHAT_PX(34)),
                          GTextOverflowModeFill, GTextAlignmentCenter, NULL);
     } else {
       int scale = (logo_r * 4) / 15;
@@ -2489,21 +2538,24 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
     const char *headline = s_loading_error ? "Login needs attention" :
                            s_archive_view ? "No archived chats" : (s_bridge_ready ? "No chats yet" : "Chat");
     graphics_context_set_text_color(ctx, TG_TEXT);
-    graphics_draw_text(ctx, headline, font_bold18(), GRect(safe.origin.x, text_y, safe.size.w, 24),
+    graphics_draw_text(ctx, headline, font_bold18(),
+                       GRect(safe.origin.x, text_y, safe.size.w, CHAT_PX(24)),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     if (s_loading_error) {
       graphics_context_set_text_color(ctx, TG_SUBTEXT);
       graphics_draw_text(ctx, s_loading_text, font_14(),
-                         GRect(safe.origin.x + 6, text_y + 22, safe.size.w - 12, bounds.size.h - text_y - 40),
+                         GRect(safe.origin.x + CHAT_PX(6), text_y + CHAT_PX(22),
+                               safe.size.w - CHAT_PX(12), bounds.size.h - text_y - CHAT_PX(40)),
                          GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
       if (s_offer_qr) {
-        graphics_draw_text(ctx, "Select: QR login", font_bold14(),
-                           GRect(safe.origin.x, bounds.size.h - 22, safe.size.w, 18),
-                           GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+        graphics_draw_text(
+            ctx, "Select: QR login", font_bold14(),
+            GRect(safe.origin.x, bounds.size.h - CHAT_PX(22), safe.size.w, CHAT_PX(18)),
+            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
     } else if (s_chats_loading) {
-      int bar_w = PG_MIN(safe.size.w - 40, 110);
-      GRect track = GRect((bounds.size.w - bar_w) / 2, text_y + 28, bar_w, 4);
+      int bar_w = PG_MIN(safe.size.w - CHAT_PX(40), CHAT_PX(110));
+      GRect track = GRect((bounds.size.w - bar_w) / 2, text_y + CHAT_PX(28), bar_w, 4);
       graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite));
       graphics_fill_rect(ctx, track, 2, GCornersAll);
       if (BW_UI) {
@@ -2514,8 +2566,10 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
       graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(GColorVividCerulean, GColorBlack));
       graphics_fill_rect(ctx, GRect(track.origin.x, track.origin.y, PG_MAX(4, fill_w), 4), 2, GCornersAll);
       graphics_context_set_text_color(ctx, TG_SUBTEXT);
-      graphics_draw_text(ctx, s_loading_text, font_14(), GRect(safe.origin.x, track.origin.y + 8, safe.size.w, 18),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      graphics_draw_text(
+          ctx, s_loading_text, font_14(),
+          GRect(safe.origin.x, track.origin.y + CHAT_PX(8), safe.size.w, CHAT_PX(18)),
+          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     }
     return;
   }
@@ -2533,7 +2587,8 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
       round_fill(ctx, GRect(0, 0, bounds.size.w, bounds.size.h - 1), 0, GCornerNone, 0, row_bg);
     } else {
 #if CHAT_BW_EINK
-      graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+      graphics_fill_rect(ctx, grect_inset(bounds, GEdgeInsets(CHAT_PX(2), CHAT_PX(4))), CHAT_PX(5),
+                         GCornersAll);
 #else
       // Leave a 1px gap above the highlight and above the separator line.
       graphics_fill_rect(ctx, GRect(0, 1, bounds.size.w, bounds.size.h - 3), 0, GCornerNone);
@@ -2542,10 +2597,11 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   }
 
   int avatar_r = CHAT_AVATAR_R;
-  GPoint avatar_c = GPoint(safe.origin.x + avatar_r + 4, bounds.size.h / 2);
-  int line1_y = PBL_IF_ROUND_ELSE(-1, 1);
-  int line2_y = line1_y + 21;
-  int right = safe.origin.x + safe.size.w - 5;
+  GPoint avatar_c =
+      GPoint(safe.origin.x + avatar_r + (CHAT_BW_EINK ? CHAT_MARGIN : 4), bounds.size.h / 2);
+  int line1_y = CHAT_BW_EINK ? CHAT_PX(4) : PBL_IF_ROUND_ELSE(-1, 1);
+  int line2_y = line1_y + (CHAT_BW_EINK ? CHAT_PX(18) : 21);
+  int right = safe.origin.x + safe.size.w - (CHAT_BW_EINK ? CHAT_MARGIN : 5);
   int right2 = right;
   if (ROUND_UI) {
     // Avatars ride a wide arc (radius CHAT_AVATAR_ARC) that touches the screen's
@@ -2562,40 +2618,41 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
     round_span(line2_y + 10, line2_y + 10, 6, &left, &right2);
   }
   draw_avatar(ctx, avatar_c, avatar_r, chat->id, chat->title, s_appearance.photos ? chat->avatar_bitmap : NULL, row_bg);
-  if (selected && BW_UI) {
+  if (selected && BW_UI && !CHAT_BW_EINK) {
     graphics_context_set_stroke_color(ctx, on_selected);
     graphics_draw_circle(ctx, avatar_c, avatar_r);
   }
 
-  int text_x = avatar_c.x + avatar_r + 7;
+  int text_x = avatar_c.x + avatar_r + CHAT_PX(7);
 
   // Line 1: title, then receipt ticks + time on the right.
   int time_w = chat->time[0] ? text_width(chat->time, font_14()) : 0;
-  int meta_w = time_w + (chat->receipt ? ticks_width(chat->receipt) + 3 : 0);
+  int meta_w = time_w + (chat->receipt ? ticks_width(chat->receipt) + CHAT_PX(3) : 0);
   if (time_w) {
     graphics_context_set_text_color(ctx, sub_color);
-    graphics_draw_text(ctx, chat->time, font_14(), GRect(right - time_w - 1, line1_y + 3, time_w + 2, 16),
+    graphics_draw_text(ctx, chat->time, font_14(),
+                       GRect(right - time_w - 1, line1_y + CHAT_PX(3), time_w + 2, CHAT_PX(16)),
                        GTextOverflowModeFill, GTextAlignmentRight, NULL);
   }
   if (chat->receipt) {
-    draw_ticks(ctx, right - meta_w, line1_y + 8, chat->receipt,
+    draw_ticks(ctx, right - meta_w, line1_y + CHAT_PX(8), chat->receipt,
                selected ? on_selected : TG_OUT_ACCENT);
   }
   if (chat->network == CHAT_NETWORK_IMESSAGE) {
-    const int icon_w = 12;
-    meta_w += icon_w + 4;
+    const int icon_w = CHAT_PX(12);
+    meta_w += icon_w + CHAT_PX(4);
     GColor color = selected ? on_selected : PBL_IF_COLOR_ELSE(GColorBlueMoon, TG_TEXT);
-    draw_imessage_icon(ctx, right - meta_w, line1_y + 6, color);
+    draw_imessage_icon(ctx, right - meta_w, line1_y + CHAT_PX(6), color);
   } else if (chat->network == CHAT_NETWORK_BEEPER && multiple_networks_enabled()) {
-    const int icon_w = 11;
-    meta_w += icon_w + 4;
+    const int icon_w = CHAT_PX(11);
+    meta_w += icon_w + CHAT_PX(4);
     GColor color = selected ? on_selected : PBL_IF_COLOR_ELSE(GColorVividViolet, TG_TEXT);
-    draw_beeper_badge(ctx, right - meta_w, line1_y + 5, color, row_bg);
+    draw_beeper_badge(ctx, right - meta_w, line1_y + CHAT_PX(5), color, row_bg);
   } else {
     const char *badge = chat->network < CHAT_NETWORKS ? s_network_look[chat->network].badge : NULL;
     if (badge) {
       int badge_text_w = text_width(badge, font_14());
-      meta_w += badge_text_w + 4;
+      meta_w += badge_text_w + CHAT_PX(4);
       GColor badge_color = TG_LINK;
 #if PBL_COLOR
       if (s_network_look[chat->network].out_bubble) {
@@ -2603,13 +2660,16 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
       }
 #endif
       graphics_context_set_text_color(ctx, selected ? on_selected : badge_color);
-      graphics_draw_text(ctx, badge, font_14(), GRect(right - meta_w - 1, line1_y + 3, badge_text_w + 2, 16),
-                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+      graphics_draw_text(
+          ctx, badge, font_14(),
+          GRect(right - meta_w - 1, line1_y + CHAT_PX(3), badge_text_w + 2, CHAT_PX(16)),
+          GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     }
   }
-  int title_w = PG_MAX(0, right - text_x - (meta_w ? meta_w + 4 : 0));
+  int title_w = PG_MAX(0, right - text_x - (meta_w ? meta_w + CHAT_PX(4) : 0));
   graphics_context_set_text_color(ctx, title_color);
-  graphics_draw_text(ctx, chat->title, font_bold18(), GRect(text_x, line1_y - 2, title_w, 22),
+  graphics_draw_text(ctx, chat->title, font_bold18(),
+                     GRect(text_x, line1_y - CHAT_PX(2), title_w, CHAT_PX(22)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   // Line 2: preview (group sender in the link colour), unread badge on the right.
@@ -2618,8 +2678,14 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
     bool muted = chat->flags & CHAT_FLAG_MUTED;
     GColor fill = selected ? on_selected : (muted ? TG_BADGE_MUTED : TG_BADGE);
     GColor text = selected ? TG_LIST_SELECTED : TG_ON_BADGE;
-    badge_w = draw_badge(ctx, right2, line2_y + 11, chat->unread_count, fill, text) + 5;
+#ifdef CONFIG_READER_GREY
+    text = contrast_on(fill);
+#endif
+    badge_w =
+        draw_badge(ctx, right2, line2_y + CHAT_PX(11), chat->unread_count, fill, text) + CHAT_PX(5);
   }
+  GFont preview_font = CHAT_BW_EINK ? font_14() : font_18();
+  int preview_y = line2_y + (CHAT_BW_EINK ? CHAT_PX(1) : -2);
   int preview_x = text_x;
   int preview_w = PG_MAX(0, right2 - text_x - badge_w);
   const char *preview = chat->preview;
@@ -2635,44 +2701,26 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
     size_t len = (size_t)(colon - preview) + 1;
     memcpy(sender, preview, len);
     sender[len] = '\0';
-    int sender_w = PG_MIN(preview_w / 2, text_width(sender, font_18()));
+    int sender_w = PG_MIN(preview_w / 2, text_width(sender, preview_font));
     graphics_context_set_text_color(ctx, selected ? on_selected : TG_LINK);
-    graphics_draw_text(ctx, sender, font_18(), GRect(preview_x, line2_y - 2, sender_w + 2, 22),
+    graphics_draw_text(ctx, sender, preview_font,
+                       GRect(preview_x, preview_y, sender_w + 2, CHAT_PX(22)),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    preview_x += sender_w + 4;
-    preview_w -= sender_w + 4;
+    preview_x += sender_w + CHAT_PX(4);
+    preview_w -= sender_w + CHAT_PX(4);
     preview = colon + 2;
   }
   graphics_context_set_text_color(ctx, sub_color);
-  graphics_draw_text(ctx, preview, font_18(), GRect(preview_x, line2_y - 2, preview_w, 22),
+  graphics_draw_text(ctx, preview, preview_font,
+                     GRect(preview_x, preview_y, preview_w, CHAT_PX(22)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  if (!ROUND_UI) {
-    int divider_x = text_x;
-    GColor divider_color = TG_SEPARATOR;
-#if CHAT_BW_EINK
-    if (selected) {
-      return;
-    }
-    MenuIndex next = *cell_index;
-    next.row++;
-    if (!fav_focused() && next.row < s_chat_count &&
-        menu_layer_is_index_selected(s_chat_menu, &next)) {
-      divider_x = 0;
-      divider_color = TG_LIST_SELECTED;
-    }
-#endif
+  if (!ROUND_UI && !CHAT_BW_EINK) {
     const int divider_y = bounds.size.h - 1;
-    graphics_context_set_stroke_color(ctx, divider_color);
-    graphics_draw_line(ctx, GPoint(divider_x, divider_y), GPoint(bounds.size.w, divider_y));
+    graphics_context_set_stroke_color(ctx, TG_SEPARATOR);
+    graphics_draw_line(ctx, GPoint(text_x, divider_y), GPoint(bounds.size.w, divider_y));
   }
 }
-
-#if defined(CONFIG_PLATFORM_XTEINKX4PRO)
-#define CHAT_ROW_H 48
-#else
-#define CHAT_ROW_H PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 44, 44, 44, 44, 48, 44, 46)
-#endif
 
 static int16_t chat_menu_get_cell_height_callback(struct MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
   if (s_chat_count == 0) {
@@ -3153,34 +3201,34 @@ static bool message_shows_status(int index) {
 // string storage, which is reallocated whenever the text changes) and the
 // per-frame layout only does cheap arithmetic.
 
-#define BUBBLE_R 12
-#define BUBBLE_PAD_X 7
+#define BUBBLE_R          CHAT_PX(12)
+#define BUBBLE_PAD_X      CHAT_PX(7)
 #define BUBBLE_INSET 4  // round: gap kept between a bubble and the bezel
-#define BUBBLE_PAD_TOP 3
-#define BUBBLE_PAD_BOTTOM 4
-#define BUBBLE_NAME_H 16
-#define BUBBLE_CTX_H 34
-#define BUBBLE_META_H 15
-#define BUBBLE_GAP_SAME 4
-#define BUBBLE_GAP_OTHER 6
-#define DAY_LABEL_H 20  // "Today", "Friday", "Sat, Oct 31" above a day's first message
-#define STATUS_LINE_H 16  // "Sent", "Seen at 10:52" under my last message
+#define BUBBLE_PAD_TOP    CHAT_PX(3)
+#define BUBBLE_PAD_BOTTOM CHAT_PX(4)
+#define BUBBLE_NAME_H     CHAT_PX(16)
+#define BUBBLE_CTX_H      CHAT_PX(34)
+#define BUBBLE_META_H     CHAT_PX(15)
+#define BUBBLE_GAP_SAME   CHAT_PX(4)
+#define BUBBLE_GAP_OTHER  CHAT_PX(6)
+#define DAY_LABEL_H      CHAT_PX(20) // "Today", "Friday", "Sat, Oct 31" above a day's first message
+#define STATUS_LINE_H    CHAT_PX(16) // "Sent", "Seen at 10:52" under my last message
 #define DAY_PILL_MS 1500
-#define PILL_H 22
-#define PILL_GAP 4
-#define GROUP_AVATAR_R 11
-#define GROUP_AVATAR_COL 24
-#define COMPOSE_BAR_H 32
+#define PILL_H           CHAT_PX(22)
+#define PILL_GAP         CHAT_PX(4)
+#define GROUP_AVATAR_R   CHAT_PX(11)
+#define GROUP_AVATAR_COL (CHAT_BW_EINK ? CHAT_PX(27) : 24)
+#define COMPOSE_BAR_H    CHAT_PX(32)
 #define COMPOSE_DRAFT_LINES 4  // of a draft from Index, then "…"
-#define COMPOSE_DRAFT_PAD 6
+#define COMPOSE_DRAFT_PAD   CHAT_PX(6)
 static char s_bar_draft[MAX_TEXT];
 static GFont bubble_text_font(uint8_t size);
 static int bubble_text_trim(uint8_t size);
 
 // Where a draft's text goes in a bar's field of this width and height
 static GRect compose_draft_text_rect(int field_w, int h) {
-  return GRect(12, COMPOSE_DRAFT_PAD - bubble_text_trim(s_appearance.text_size), field_w - 20,
-               h - COMPOSE_DRAFT_PAD);
+  return GRect(CHAT_PX(12), COMPOSE_DRAFT_PAD - bubble_text_trim(s_appearance.text_size),
+               field_w - CHAT_PX(20), h - COMPOSE_DRAFT_PAD);
 }
 
 // A draft is in the chat's own text size, and the bar grows to show its first lines
@@ -3191,7 +3239,7 @@ static int compose_bar_h(void) {
   }
   GFont font = bubble_text_font(s_appearance.text_size);
   int max_h = COMPOSE_DRAFT_LINES * fonts_get_font_height(font);
-  int field_w = (ROUND_UI ? 170 : PBL_DISPLAY_WIDTH - 12) - COMPOSE_BAR_H - 4;
+  int field_w = (ROUND_UI ? 170 : PBL_DISPLAY_WIDTH - 2 * CHAT_MARGIN) - COMPOSE_BAR_H - CHAT_PX(4);
   GRect box = compose_draft_text_rect(field_w, max_h);
   int text_h = graphics_text_layout_get_content_size(s_bar_draft, font, GRect(0, 0, box.size.w, max_h),
                                                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft).h;
@@ -3289,7 +3337,7 @@ static bool group_avatars_enabled(void) {
 
 static int message_side_inset(GRect bounds) {
   // Round: nearly the full width; chat_warp squeezes rows near the bezel into the circle
-  return ROUND_UI ? CHAT_WARP_SIDE_INSET : 6;
+  return ROUND_UI ? CHAT_WARP_SIDE_INSET : CHAT_MARGIN;
 }
 
 // Widest a bubble may be (images are sized against this too).
@@ -3299,7 +3347,7 @@ static int message_bubble_width(GRect bounds) {
   }
   int max_w = bounds.size.w <= 160 ? bounds.size.w - 18 : (bounds.size.w * 84) / 100;
   if (group_avatars_enabled()) {
-    max_w = PG_MIN(max_w, bounds.size.w - GROUP_AVATAR_COL - 16);
+    max_w = PG_MIN(max_w, bounds.size.w - GROUP_AVATAR_COL - PG_MAX(16, 2 * CHAT_MARGIN));
   }
   return max_w;
 }
@@ -3338,7 +3386,7 @@ static GFont bubble_text_font(uint8_t size) {
 
 // Bigger fonts start their glyphs lower in the text box, so draw them higher.
 static int bubble_text_trim(uint8_t size) {
-  return 2 + size;
+  return CHAT_PX(2 + size);
 }
 
 // Emoji-only messages use the biggest system font: PebbleOS draws its emoji at
@@ -3456,7 +3504,7 @@ static void message_meta_time(const char *meta, char *dest, size_t dest_size);
 static uint8_t message_meta_receipts(const char *meta);
 
 static int meta_width(const char *meta) {
-  char time_text[8];
+  char time_text[CHAT_CLOCK_SIZE];
   // Beeper's bubbles carry no time: days are labelled between messages, and my last message
   // has its status under it. The meta drawing below stays for a theme that wants times back.
   if (true || !meta || !meta[0]) {
@@ -3494,9 +3542,11 @@ static void layout_pills(GContext *ctx, const char *reactions, int max_w, GPoint
     trim_incomplete_utf8(token);
     p = end;
     // Word-wrap measuring: the ellipsis mode text_width() uses gives an emoji next to no width
-    int token_w = graphics_text_layout_get_content_size(token, pill_font(), GRect(0, 0, 200, 40),
-                                                        GTextOverflowModeWordWrap, GTextAlignmentLeft).w;
-    int w = PG_MIN(max_w, PG_MAX(token_w, 14) + 14);
+    int token_w = graphics_text_layout_get_content_size(
+                      token, pill_font(), GRect(0, 0, CHAT_PX(200), CHAT_PX(40)),
+                      GTextOverflowModeWordWrap, GTextAlignmentLeft)
+                      .w;
+    int w = PG_MIN(max_w, PG_MAX(token_w, CHAT_PX(14)) + CHAT_PX(14));
     if (any && x + PILL_GAP + w > max_w) {
       x = 0;
       y += PILL_H + PILL_GAP;
@@ -3526,7 +3576,7 @@ static void layout_pills(GContext *ctx, const char *reactions, int max_w, GPoint
         }
         graphics_context_set_text_color(ctx, TG_ON_IN);
         graphics_draw_text(ctx, token, pill_font(),
-                           GRect(pill.origin.x, pill.origin.y - 1, pill.size.w, PILL_H),
+                           GRect(pill.origin.x, pill.origin.y - CHAT_PX(1), pill.size.w, PILL_H),
                            GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
       }
     }
@@ -3585,13 +3635,13 @@ static void measure_message(Message *m, int max_w) {
     GSize full = graphics_text_layout_get_content_size(display_text, font, GRect(0, 0, inner, 2000),
                                                        GTextOverflowModeWordWrap, GTextAlignmentLeft);
     m->text_w = full.w;
-    m->text_h = PG_MIN(full.h, MAX_TEXT * 2);
+    m->text_h = PG_MIN(full.h, MAX_TEXT * CHAT_PX(2));
     int narrow = inner - m->meta_w - 6;
     if (m->meta_w && narrow > 20 && !m->emoji_only) {
       GSize tight = graphics_text_layout_get_content_size(display_text, font, GRect(0, 0, narrow, 2000),
                                                           GTextOverflowModeWordWrap, GTextAlignmentLeft);
       m->text_nw = tight.w;
-      m->text_nh = PG_MIN(tight.h, MAX_TEXT * 2);
+      m->text_nh = PG_MIN(tight.h, MAX_TEXT * CHAT_PX(2));
     }
   }
   m->name_w = m->sender[0] ? PG_MIN(inner, text_width(m->sender, font_bold14())) : 0;
@@ -3600,8 +3650,9 @@ static void measure_message(Message *m, int max_w) {
     char title[MAX_SENDER + 10];
     char body[MAX_CONTEXT_TEXT];
     message_context_strings(m, title, sizeof(title), body, sizeof(body));
-    m->ctx_w = PG_MIN(inner, PG_MAX(40, PG_MAX(text_width(title, font_bold14()),
-                                               text_width(body, font_14())) + 8));
+    m->ctx_w = PG_MIN(
+        inner, PG_MAX(40, PG_MAX(text_width(title, font_bold14()), text_width(body, font_14())) +
+                              CHAT_PX(8)));
   }
   layout_pills(NULL, m->reactions, inner, GPointZero, m->outgoing, &m->pills_w, &m->pills_h,
                &m->pills_last_w);
@@ -3653,7 +3704,7 @@ static int layout_message(int index, GRect bounds, int max_w) {
     if (message_has_context(m)) {
       box->ctx_y = h + 1;
       content_w = PG_MAX(content_w, m->ctx_w);
-      h += BUBBLE_CTX_H + 2;
+      h += BUBBLE_CTX_H + CHAT_PX(2);
     }
     if (m->image_placeholder) {
       GSize plan = message_image_plan(m, message_image_frame_width(max_w));
@@ -3690,7 +3741,7 @@ static int layout_message(int index, GRect bounds, int max_w) {
     }
     if (m->pills_h) {
       // Reactions aren't in the bubble: they overlap its bottom corner (see reactions_overhang)
-      content_w = PG_MAX(content_w, m->pills_w - (BUBBLE_PAD_X * 2) + 12);
+      content_w = PG_MAX(content_w, m->pills_w - (BUBBLE_PAD_X * 2) + CHAT_PX(12));
     }
     if (box->flags & BOX_META_ON_PHOTO) {
       meta_placed = true;
@@ -3702,7 +3753,7 @@ static int layout_message(int index, GRect bounds, int max_w) {
     }
     h += BUBBLE_PAD_BOTTOM;
     box->pills_y = h - REACTION_OVERLAP;
-    box->w = PG_MIN(max_w, PG_MAX(40, content_w + (BUBBLE_PAD_X * 2)));
+    box->w = PG_MIN(max_w, PG_MAX(CHAT_PX(40), content_w + (BUBBLE_PAD_X * 2)));
   }
 
   int inset = message_side_inset(bounds);
@@ -3730,7 +3781,7 @@ static void recalc_message_layout(void) {
   int visible_h = bounds.size.h;
 #endif
   int max_w = message_bubble_width(bounds);
-  int y = ROUND_UI ? 8 : 5;
+  int y = ROUND_UI ? 8 : CHAT_PX(5);
   if (!s_at_oldest && s_message_count > 0) {
     y += OLDER_LOADER_H;  // where "Loading..." shows when scrolling up to the top
   }
@@ -3756,7 +3807,7 @@ static void recalc_message_layout(void) {
       y += STATUS_LINE_H;
     }
   }
-  int bottom_pad = ROUND_UI ? 28 : 5;  // round: keeps the input bar inside the circle
+  int bottom_pad = ROUND_UI ? 28 : CHAT_PX(5); // round: keeps the input bar inside the circle
   int compose_min_y = visible_h - compose_bar_h() - (ROUND_UI ? 28 : 5);
   bool reserve_compose_bubble = s_at_newest && !s_touch_keyboard_open;
 #if CHAT_BW_EINK
@@ -5029,10 +5080,14 @@ static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const 
   kb_update_auto_shift();
   kb_refresh_strip();
 #endif
-  show_status(mode == KeyboardModeEdit ? "Edit message" : mode == KeyboardModeReply ? "Reply" :
-                                                                                       "Type message");
+  // The native keyboard shows the mode itself. Settle the thread before fast typing frames.
+  if (!CHAT_X4_NATIVE_KB) {
+    show_status(mode == KeyboardModeEdit    ? "Edit message"
+                : mode == KeyboardModeReply ? "Reply"
+                                            : "Type message");
+  }
   recalc_message_layout();
-  set_chat_scroll_offset(s_chat_content_height, true);
+  set_chat_scroll_offset(s_chat_content_height, !CHAT_X4_NATIVE_KB);
   mark_messages_dirty();
 }
 
@@ -5692,7 +5747,7 @@ static void touch_keyboard_draft_received(DictionaryIterator *iter) {
 #endif
 
 static void draw_message_meta_at(GContext *ctx, const Message *m, int right, int y, GColor color) {
-  char time_text[8];
+  char time_text[CHAT_CLOCK_SIZE];
   uint8_t receipts = message_meta_receipts(m->meta);
   int tick_w = receipts ? ticks_width(receipts) : 0;
   message_meta_time(m->meta, time_text, sizeof(time_text));
@@ -5750,7 +5805,7 @@ static void draw_bubble(GContext *ctx, GRect r, bool outgoing, bool tail, bool s
   }
   draw_bubble_shape(ctx, r, outgoing, tail, outgoing ? out : TG_IN_BUBBLE);
 #else
-  draw_bubble_shape(ctx, r, outgoing, false, TG_IN_BUBBLE);
+  draw_bubble_shape(ctx, r, outgoing, false, outgoing ? TG_OUT_BUBBLE : TG_IN_BUBBLE);
   graphics_context_set_stroke_color(ctx, TG_TEXT);
   graphics_draw_round_rect(ctx, r, BUBBLE_R);
   if (selected) {
@@ -5833,13 +5888,17 @@ static void draw_message_context(GContext *ctx, Message *m, GRect rect) {
   graphics_fill_rect(ctx, rect, 4, GCornersAll);
 #endif
   graphics_context_set_fill_color(ctx, accent);
-  graphics_fill_rect(ctx, GRect(rect.origin.x, rect.origin.y, 3, rect.size.h), 1, GCornersLeft);
+  graphics_fill_rect(ctx, GRect(rect.origin.x, rect.origin.y, CHAT_PX(3), rect.size.h), 1,
+                     GCornersLeft);
   graphics_context_set_text_color(ctx, accent);
-  graphics_draw_text(ctx, strncmp(title, "Fwd from ", 9) == 0 ? title + 9 : title, font_bold14(),
-                     GRect(rect.origin.x + 7, rect.origin.y - 1, rect.size.w - 9, 16),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(
+      ctx, strncmp(title, "Fwd from ", 9) == 0 ? title + 9 : title, font_bold14(),
+      GRect(rect.origin.x + CHAT_PX(7), rect.origin.y - 1, rect.size.w - CHAT_PX(9), CHAT_PX(16)),
+      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, m->outgoing ? TG_TEXT : TG_ON_IN);
-  graphics_draw_text(ctx, body, font_14(), GRect(rect.origin.x + 7, rect.origin.y + 14, rect.size.w - 9, 18),
+  graphics_draw_text(ctx, body, font_14(),
+                     GRect(rect.origin.x + CHAT_PX(7), rect.origin.y + CHAT_PX(14),
+                           rect.size.w - CHAT_PX(9), CHAT_PX(18)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
@@ -5963,36 +6022,41 @@ static void draw_message_image(GContext *ctx, Message *message, GRect image_rect
   graphics_context_set_stroke_color(ctx, TG_TEXT);
   graphics_draw_round_rect(ctx, image_rect, 6);
 #endif
-  int label_h = message->image_failed ? PG_MIN(image_rect.size.h - 4, 46) : 22;
-  int label_y = image_rect.origin.y + PG_MAX(2, (image_rect.size.h - label_h - (message->image_requested ? 16 : 0)) / 2);
+  int label_h = message->image_failed ? PG_MIN(image_rect.size.h - 4, CHAT_PX(46)) : CHAT_PX(22);
+  int label_y =
+      image_rect.origin.y +
+      PG_MAX(2, (image_rect.size.h - label_h - (message->image_requested ? CHAT_PX(16) : 0)) / 2);
   graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorWhite, TG_TEXT));
   graphics_draw_text(ctx, label, font_bold18(), GRect(image_rect.origin.x + 4, label_y, image_rect.size.w - 8, label_h),
                      message->image_failed ? GTextOverflowModeWordWrap : GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, NULL);
-  if (message->image_requested && image_rect.size.h >= 48) {
-    int bar_w = PG_MIN(image_rect.size.w - 24, 100);
-    GRect track = GRect(image_rect.origin.x + (image_rect.size.w - bar_w) / 2, label_y + 26, bar_w, 4);
+  if (message->image_requested && image_rect.size.h >= CHAT_PX(48)) {
+    int bar_w = PG_MIN(image_rect.size.w - CHAT_PX(24), CHAT_PX(100));
+    GRect track = GRect(image_rect.origin.x + (image_rect.size.w - bar_w) / 2,
+                        label_y + CHAT_PX(26), bar_w, 4);
     graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(GColorWhite, GColorWhite));
     graphics_fill_rect(ctx, track, 2, GCornersAll);
     int fill_w = (bar_w * PG_MAX(0, PG_MIN(100, message->image_progress))) / 100;
     graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(GColorBlueMoon, TG_TEXT));
     graphics_fill_rect(ctx, GRect(track.origin.x, track.origin.y, PG_MAX(4, fill_w), 4), 2, GCornersAll);
-    if (loading_detail[0] && image_rect.size.h >= 64) {
+    if (loading_detail[0] && image_rect.size.h >= CHAT_PX(64)) {
       graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorWhite, TG_TEXT));
       graphics_draw_text(ctx, loading_detail, font_14(),
-                         GRect(image_rect.origin.x + 4, track.origin.y + 6, image_rect.size.w - 8, 18),
+                         GRect(image_rect.origin.x + 4, track.origin.y + CHAT_PX(6),
+                               image_rect.size.w - 8, CHAT_PX(18)),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     }
   }
 }
 
 static void draw_service_pill(GContext *ctx, GRect bounds, int y, const char *text) {
-  int w = PG_MIN(bounds.size.w - 20, text_width(text, font_bold14()) + 20);
-  GRect pill = GRect((bounds.size.w - w) / 2, y, w, 22);
+  int w = PG_MIN(bounds.size.w - CHAT_PX(20), text_width(text, font_bold14()) + CHAT_PX(20));
+  GRect pill = GRect((bounds.size.w - w) / 2, y, w, CHAT_PX(22));
   graphics_context_set_fill_color(ctx, TG_SERVICE_PILL);
-  graphics_fill_rect(ctx, pill, 11, GCornersAll);
+  graphics_fill_rect(ctx, pill, CHAT_PX(11), GCornersAll);
   graphics_context_set_text_color(ctx, TG_ON_SERVICE);
-  graphics_draw_text(ctx, text, font_bold14(), GRect(pill.origin.x, pill.origin.y + 2, w, 18),
+  graphics_draw_text(ctx, text, font_bold14(),
+                     GRect(pill.origin.x, pill.origin.y + 2, w, CHAT_PX(18)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
@@ -6019,19 +6083,29 @@ static void draw_spinner(GContext *ctx, GPoint c) {
 // Round mic button used on the input bar.
 static void draw_mic_icon(GContext *ctx, GPoint c, GColor color) {
   graphics_context_set_fill_color(ctx, color);
-  graphics_fill_rect(ctx, GRect(c.x - 3, c.y - 8, 7, 11), 3, GCornersAll);
+  graphics_fill_rect(ctx, GRect(c.x - CHAT_PX(3), c.y - CHAT_PX(8), CHAT_PX(7), CHAT_PX(11)),
+                     CHAT_PX(3), GCornersAll);
   graphics_context_set_stroke_color(ctx, color);
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_line(ctx, GPoint(c.x - 6, c.y - 1), GPoint(c.x - 6, c.y + 1));
-  graphics_draw_line(ctx, GPoint(c.x + 6, c.y - 1), GPoint(c.x + 6, c.y + 1));
-  graphics_draw_line(ctx, GPoint(c.x - 5, c.y + 3), GPoint(c.x - 2, c.y + 6));
-  graphics_draw_line(ctx, GPoint(c.x + 5, c.y + 3), GPoint(c.x + 2, c.y + 6));
-  graphics_draw_line(ctx, GPoint(c.x, c.y + 6), GPoint(c.x, c.y + 9));
+  graphics_context_set_stroke_width(ctx, CHAT_PX(2));
+  graphics_draw_line(ctx, GPoint(c.x - CHAT_PX(6), c.y - CHAT_PX(1)),
+                     GPoint(c.x - CHAT_PX(6), c.y + CHAT_PX(1)));
+  graphics_draw_line(ctx, GPoint(c.x + CHAT_PX(6), c.y - CHAT_PX(1)),
+                     GPoint(c.x + CHAT_PX(6), c.y + CHAT_PX(1)));
+  graphics_draw_line(ctx, GPoint(c.x - CHAT_PX(5), c.y + CHAT_PX(3)),
+                     GPoint(c.x - CHAT_PX(2), c.y + CHAT_PX(6)));
+  graphics_draw_line(ctx, GPoint(c.x + CHAT_PX(5), c.y + CHAT_PX(3)),
+                     GPoint(c.x + CHAT_PX(2), c.y + CHAT_PX(6)));
+  graphics_draw_line(ctx, GPoint(c.x, c.y + CHAT_PX(6)), GPoint(c.x, c.y + CHAT_PX(9)));
   graphics_context_set_stroke_width(ctx, 1);
 }
 
 static void draw_send_icon(GContext *ctx, GPoint c, GColor color) {
-  GPoint points[] = {{c.x - 6, c.y - 7}, {c.x + 8, c.y}, {c.x - 6, c.y + 7}, {c.x - 3, c.y}};
+  GPoint points[] = {
+    {c.x - CHAT_PX(6), c.y - CHAT_PX(7)},
+    {c.x + CHAT_PX(8), c.y},
+    {c.x - CHAT_PX(6), c.y + CHAT_PX(7)},
+    {c.x - CHAT_PX(3), c.y}
+  };
   GPathInfo info = {.num_points = 4, .points = points};
   GPath path;
   gpath_init(&path, &info);
@@ -6046,7 +6120,8 @@ static GRect compose_mic_rect(GRect compose) {
 
 static void draw_compose_bar(GContext *ctx, GRect compose, bool selected) {
   GRect mic = compose_mic_rect(compose);
-  GRect field = GRect(compose.origin.x, compose.origin.y, compose.size.w - mic.size.w - 4, compose.size.h);
+  GRect field = GRect(compose.origin.x, compose.origin.y, compose.size.w - mic.size.w - CHAT_PX(4),
+                      compose.size.h);
   int r = COMPOSE_BAR_H / 2;
 #if PBL_COLOR
   graphics_context_set_fill_color(ctx, TG_BUBBLE_SHADOW);
@@ -6069,10 +6144,11 @@ static void draw_compose_bar(GContext *ctx, GRect compose, bool selected) {
     graphics_draw_text(ctx, s_bar_draft, bubble_text_font(s_appearance.text_size), text,
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   } else {
-    graphics_draw_text(ctx, draft ? "Continue draft" : "Message", font_18(),
-                       GRect(field.origin.x + 12, field.origin.y + (compose.size.h - 24) / 2,
-                             field.size.w - 16, 22),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_draw_text(
+        ctx, draft ? "Continue draft" : "Message", font_18(),
+        GRect(field.origin.x + CHAT_PX(12), field.origin.y + (compose.size.h - CHAT_PX(24)) / 2,
+              field.size.w - CHAT_PX(16), CHAT_PX(22)),
+        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
   GPoint mc = GPoint(mic.origin.x + mic.size.w / 2, mic.origin.y + mic.size.h / 2);
 #if PBL_COLOR
@@ -6090,8 +6166,9 @@ static void draw_compose_bar(GContext *ctx, GRect compose, bool selected) {
 
 static GRect compose_rect_for_bounds(GRect bounds) {
 #if CHAT_BW_EINK
-  return GRect(6, visible_message_height(bounds) + 5,
-               bounds.size.w - 12, PG_MIN(compose_bar_h(), PG_MAX(0, bounds.size.h - 11)));
+  return GRect(CHAT_MARGIN, visible_message_height(bounds) + CHAT_PX(5),
+               bounds.size.w - 2 * CHAT_MARGIN,
+               PG_MIN(compose_bar_h(), PG_MAX(0, bounds.size.h - CHAT_PX(11))));
 #else
   int compose_y = s_compose_bubble_y - s_chat_scroll_offset;
   if (s_compose_floating) {
@@ -6195,9 +6272,10 @@ static void draw_messages(GContext *ctx, GRect bounds, int visible_h) {
   // A message is drawn while any of it shows: its reaction pill and status hang below the
   // bubble, its day label above
   int first = 0;
-  while (first < s_message_count - 1 &&
-         s_message_y[first] + s_message_h[first] + reactions_overhang(&s_messages[first]) + 16 <
-             s_chat_scroll_offset) {
+  while (first < s_message_count - 1 && s_message_y[first] + s_message_h[first] +
+                                                reactions_overhang(&s_messages[first]) +
+                                                STATUS_LINE_H <
+                                            s_chat_scroll_offset) {
     first++;
   }
 
@@ -6215,21 +6293,24 @@ static void draw_messages(GContext *ctx, GRect bounds, int visible_h) {
       char day[20];
       day_label_text(message_time(m), day, sizeof(day));
       graphics_context_set_text_color(ctx, TG_SUBTEXT);
-      graphics_draw_text(ctx, day, font_bold14(), GRect(0, y - DAY_LABEL_H, bounds.size.w, 16),
+      graphics_draw_text(ctx, day, font_bold14(),
+                         GRect(0, y - DAY_LABEL_H, bounds.size.w, STATUS_LINE_H),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     }
     if (message_shows_status(i)) {
       int right = box->x + box->w - 4;
       graphics_context_set_text_color(ctx, TG_SUBTEXT);
       graphics_draw_text(ctx, message_status(m), font_14(),
-                         GRect(right - 160, y + h - 1 + reactions_overhang(m), 160, 16),
+                         GRect(right - CHAT_PX(160), y + h - 1 + reactions_overhang(m),
+                               CHAT_PX(160), STATUS_LINE_H),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
     }
 
 
     if (box->flags & BOX_AVATAR) {
-      draw_avatar(ctx, GPoint(message_side_inset(bounds) + GROUP_AVATAR_R - 2, y + h - GROUP_AVATAR_R),
-                  GROUP_AVATAR_R, m->sender, m->sender, NULL, TG_CHAT_BG);
+      const int avatar_x = message_side_inset(bounds) + GROUP_AVATAR_R - (CHAT_BW_EINK ? 0 : 2);
+      draw_avatar(ctx, GPoint(avatar_x, y + h - GROUP_AVATAR_R), GROUP_AVATAR_R, m->sender,
+                  m->sender, NULL, TG_CHAT_BG);
     }
 
     char display_text[MESSAGE_PREVIEW_TEXT + 8];
@@ -6270,7 +6351,7 @@ static void draw_messages(GContext *ctx, GRect bounds, int visible_h) {
     }
 
     if (box->flags & BOX_NAME) {
-      GRect name = GRect(left, y + BUBBLE_PAD_TOP - 2, inner_w, 16);
+      GRect name = GRect(left, y + BUBBLE_PAD_TOP - CHAT_PX(2), inner_w, BUBBLE_NAME_H);
       graphics_context_set_text_color(ctx, TG_ON_IN);  // one colour for every name: bold already sets it apart
       graphics_draw_text(ctx, m->sender, font_bold14(), ROUND_UI ? round_clamp(name, BUBBLE_INSET + BUBBLE_PAD_X) : name,
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -6289,7 +6370,7 @@ static void draw_messages(GContext *ctx, GRect bounds, int visible_h) {
     }
     if (m->pills_h) {
       // On the bubble's own side: right for mine, left for theirs
-      int pills_x = m->outgoing ? box->x + box->w - 6 - m->pills_w : box->x + 6;
+      int pills_x = m->outgoing ? box->x + box->w - CHAT_PX(6) - m->pills_w : box->x + CHAT_PX(6);
       layout_pills(ctx, m->reactions, m->pills_w, GPoint(pills_x, y + box->pills_y),
                    m->outgoing, NULL, NULL, NULL);
     }
@@ -7266,7 +7347,7 @@ static uint8_t system_text_size(void) {
   }
   switch (size) {
 #if defined(CONFIG_PLATFORM_XTEINKX4PRO)
-    // X4 Pro renders Atkinson Next at 2x scale: 14->28px, 18->32px (default), 24->40px, 28->52px
+    // On 480x800 readers, Medium uses the same font as the chat list titles.
     case PreferredContentSizeSmall:
       return 0;
     case PreferredContentSizeMedium:
@@ -8483,9 +8564,9 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
   const char *meta = NULL;
   bool outgoing = false;
   GFont full_font = bubble_text_font(s_appearance.text_size);
-  int pad = ROUND_UI ? 30 : 10;
+  int pad = ROUND_UI ? CHAT_PX(30) : CHAT_PX(10);
   int text_w = bounds.size.w - (pad * 2);
-  int header_h = ROUND_UI ? 50 : 30;
+  int header_h = ROUND_UI ? CHAT_PX(50) : CHAT_PX(30);
   // A message (not a quote or forward) also says when it was sent, on a second header line
   char when[40];
   when[0] = '\0';
@@ -8508,7 +8589,7 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
     }
     heading = title;
     if (!s_full_text_title[0]) {
-      char clock[8];
+      char clock[CHAT_CLOCK_SIZE];
       message_meta_time(meta, clock, sizeof(clock));
       time_t sent = message_time(m);
       if (sent) {
@@ -8521,12 +8602,12 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
     }
   }
   if (when[0]) {
-    header_h += 16;
+    header_h += CHAT_PX(16);
   }
 
   GSize text_size = graphics_text_layout_get_content_size(
     text, full_font, GRect(0, 0, text_w, 4000), GTextOverflowModeWordWrap, GTextAlignmentLeft);
-  s_full_text_height = header_h + text_size.h + 24 + (ROUND_UI ? 30 : 0);
+  s_full_text_height = header_h + text_size.h + CHAT_PX(24) + (ROUND_UI ? CHAT_PX(30) : 0);
   int max_scroll = PG_MAX(0, s_full_text_height - bounds.size.h + 8);
   s_full_text_scroll_offset = PG_MIN(s_full_text_scroll_offset, max_scroll);
   int top = -s_full_text_scroll_offset;
@@ -8539,24 +8620,25 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, TG_HEADER);
   graphics_fill_rect(ctx, GRect(0, top, bounds.size.w, header_h), 0, GCornerNone);
   if (heading && heading[0]) {
-    int avatar_r = 10;
+    int avatar_r = CHAT_PX(10);
     if (!ROUND_UI) {
       draw_avatar(ctx, GPoint(pad + avatar_r, top + header_h / 2), avatar_r, heading, heading, NULL, TG_HEADER);
     }
-    int name_y = top + (ROUND_UI ? 22 : 3);
-    int name_x = pad + (ROUND_UI ? 0 : avatar_r * 2 + 6);
+    int name_y = top + (ROUND_UI ? CHAT_PX(22) : 3);
+    int name_x = pad + (ROUND_UI ? 0 : avatar_r * 2 + CHAT_PX(6));
     graphics_context_set_text_color(ctx, TG_ON_HEADER);
     graphics_draw_text(ctx, heading, font_bold18(),
-                       GRect(name_x, name_y, bounds.size.w - name_x - pad, 22),
+                       GRect(name_x, name_y, bounds.size.w - name_x - pad, CHAT_PX(22)),
                        GTextOverflowModeTrailingEllipsis,
                        ROUND_UI ? GTextAlignmentCenter : GTextAlignmentLeft, NULL);
     if (when[0]) {
       graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(gcolor_equal(TG_ON_HEADER, GColorWhite) ? GColorCeleste : GColorDarkGray,
                                                              TG_ON_HEADER));
-      graphics_draw_text(ctx, when, font_14(),
-                         GRect(name_x, name_y + 20, bounds.size.w - name_x - pad, 16),
-                         GTextOverflowModeTrailingEllipsis,
-                         ROUND_UI ? GTextAlignmentCenter : GTextAlignmentLeft, NULL);
+      graphics_draw_text(
+          ctx, when, font_14(),
+          GRect(name_x, name_y + CHAT_PX(20), bounds.size.w - name_x - pad, CHAT_PX(16)),
+          GTextOverflowModeTrailingEllipsis, ROUND_UI ? GTextAlignmentCenter : GTextAlignmentLeft,
+          NULL);
     }
   }
   (void)outgoing;
@@ -8564,7 +8646,7 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
   // Slim scroll indicator.
   if (max_scroll > 0 && !ROUND_UI) {
     int track_h = bounds.size.h - 8;
-    int thumb_h = PG_MAX(16, (track_h * bounds.size.h) / s_full_text_height);
+    int thumb_h = PG_MAX(CHAT_PX(16), (track_h * bounds.size.h) / s_full_text_height);
     int thumb_y = 4 + ((track_h - thumb_h) * s_full_text_scroll_offset) / max_scroll;
     graphics_context_set_fill_color(ctx, TG_SEPARATOR);
     graphics_fill_rect(ctx, GRect(bounds.size.w - 4, thumb_y, 3, thumb_h), 1, GCornersAll);
@@ -8813,14 +8895,14 @@ static void action_menu_show_time(ActionMenu *menu) {
     return;
   }
   char day[20];
-  char clock[8];
+  char clock[CHAT_CLOCK_SIZE];
   day_label_text(t, day, sizeof(day));
   message_meta_time(m->meta, clock, sizeof(clock));
   snprintf(s_action_time_text, sizeof(s_action_time_text), "%s, %s", day, clock);
   // The menu is a window of its own; the line sits above its centred items
   Layer *root = window_get_root_layer((Window *)menu);
   GRect b = layer_get_bounds(root);
-  s_action_time_layer = text_layer_create(GRect(0, ROUND_UI ? 30 : 2, b.size.w, 18));
+  s_action_time_layer = text_layer_create(GRect(0, ROUND_UI ? 30 : 2, b.size.w, CHAT_PX(18)));
   if (!s_action_time_layer) {
     return;
   }
@@ -9618,9 +9700,9 @@ static void main_back_click_handler(ClickRecognizerRef recognizer, void *context
 // ---------------------------------------------------------------------------
 
 #define GRID_COLS 3
-#define GRID_CELL_H PBL_IF_COLOR_ELSE(60, 46)
-#define GRID_RAIL_W PBL_IF_ROUND_ELSE(0, 14)
-#define GRID_PAD_TOP PBL_IF_ROUND_ELSE(40, 6)
+#define GRID_CELL_H  CHAT_PX(PBL_IF_COLOR_ELSE(60, 46))
+#define GRID_RAIL_W  CHAT_PX(PBL_IF_ROUND_ELSE(0, 14))
+#define GRID_PAD_TOP CHAT_PX(PBL_IF_ROUND_ELSE(40, 6))
 
 static Window *s_grid_window;
 static Layer *s_grid_layer;
@@ -9900,9 +9982,9 @@ static void emoji_grid_touch_cancel(void) {
 // Buttons keep working exactly as before.
 // ---------------------------------------------------------------------------
 
-#define TOUCH_SLOP 8
+#define TOUCH_SLOP           CHAT_PX(8)
 #define TOUCH_LONG_PRESS_MS 500
-#define TOUCH_SWIPE_BACK_MIN 50
+#define TOUCH_SWIPE_BACK_MIN CHAT_PX(50)
 
 typedef struct {
   bool down;
@@ -9968,7 +10050,8 @@ static void touch_chat_list_tap(GPoint point) {
     for (int i = 0; s_chat_menu && i < s_favorite_count && fav_strip_h() > 0; i++) {
       GPoint c = fav_center(i, width);
       int dy = point.y - offset.y - c.y;
-      if (touch_abs(point.x - c.x) <= CHAT_AVATAR_R + 8 && dy >= -CHAT_AVATAR_R - 4 && dy <= CHAT_AVATAR_R + 18) {
+      if (touch_abs(point.x - c.x) <= CHAT_AVATAR_R + CHAT_PX(8) &&
+          dy >= -CHAT_AVATAR_R - CHAT_PX(4) && dy <= CHAT_AVATAR_R + CHAT_PX(18)) {
         s_fav_focus = -1;
         open_favorite((void *)(intptr_t)i);
         return;
@@ -10091,7 +10174,7 @@ static int touch_message_at(GRect bounds, GPoint point) {
 }
 
 // Taps this close to the message bar or its button still hit them
-#define COMPOSE_TOUCH_SLOP 8
+#define COMPOSE_TOUCH_SLOP CHAT_PX(8)
 
 static bool touch_on_compose(GRect bounds, GPoint point) {
 #if !CHAT_BW_EINK
@@ -10530,11 +10613,17 @@ static void touch_handler(const TouchEvent *event, void *context) {
         return;
       }
       if (!ROUND_UI && s_view_state == ViewStateChat && gesture.start.y < HEADER_H &&
-          gesture.start.x < HEADER_H + 24) {
+          gesture.start.x < HEADER_H + CHAT_PX(24)) {
         main_back_click_handler(NULL, NULL);  // Header back arrow.
         return;
       }
       if (s_view_state == ViewStateChatList && gesture.start.y < HEADER_H) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+        if (gesture.start.x < CHAT_PX(38)) {
+          main_back_click_handler(NULL, NULL);
+          return;
+        }
+#endif
         show_list_menu();  // Tap the "Chat" title.
         return;
       }

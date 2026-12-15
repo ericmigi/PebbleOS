@@ -12,6 +12,7 @@
 #include <applib/graphics/gpath.h>
 #include <applib/graphics/text.h>
 #include <applib/ui/kino/kino_reel_pdci.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <resource/resource_ids.auto.h>
 
 static bool prv_tint_icon_command(GDrawCommand *command, uint32_t index, void *context) {
@@ -32,6 +33,10 @@ KinoReel *workout_create_activity_icon(ActivitySessionType type) {
     return nullptr;
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GSize icon_size = gdraw_command_image_get_bounds_size(image);
+  gdraw_command_image_scale(image, GSize(icon_size.w * 3, icon_size.h * 3));
+#endif
   GColor color = workout_activity_color(type);
   gdraw_command_list_iterate(gdraw_command_image_get_command_list(image), prv_tint_icon_command,
                              &color);
@@ -64,6 +69,9 @@ void workout_draw_select_indicator(GContext *ctx, GSize size) {
 }
 
 void workout_draw_picker_heading(GContext *ctx, int w, int y, const char *text) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_back(ctx, nullptr, GPoint(0, y - WORKOUT_PICKER_HEADER_Y), GColorWhite);
+#endif
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                      GRect(0, y, w, WORKOUT_PICKER_HEADER_H), GTextOverflowModeTrailingEllipsis,
@@ -75,7 +83,7 @@ void workout_draw_picker_heading(GContext *ctx, int w, int y, const char *text) 
 
 void workout_draw_picker_name(GContext *ctx, int w, int y, const char *name) {
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, name, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                     GRect(0, y + 1, w, 34), GTextOverflowModeTrailingEllipsis,
-                     GTextAlignmentCenter, nullptr);
+  const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+  graphics_draw_text(ctx, name, font, GRect(0, y + 1, w, fonts_get_font_height(font) + 6),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
 }

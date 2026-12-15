@@ -95,6 +95,15 @@ static void prv_update_proc(Layer *layer, GContext *ctx);
 static GTextNode *prv_create_pin_view_node(TimelineLayout *layout);
 
 static const TimelineLayoutStyle *prv_get_style(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  static const TimelineLayoutStyle reader_style = {
+    .fat_time_margin_h = 6,
+    .thin_time_margin_h = 6,
+    .primary_list_margin_h = 6,
+    .thin_can_have_secondary = true,
+  };
+  return &reader_style;
+#endif
   return s_styles[PBL_IF_ROUND_ELSE(PreferredContentSizeDefault, system_theme_get_content_size())];
 }
 
@@ -485,21 +494,35 @@ static GTextNode *prv_create_hour_text_node(const TimelineLayout *layout) {
     .update = prv_time_number_update,
     .buffer_size = TIME_STRING_REQUIRED_LENGTH,
     .text.style = LayoutContentSize_Auto,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .text.font_key = FONT_KEY_GOTHIC_18,
+#else
     .text.style_font = TextStyleFont_TimeHeaderNumbers,
+#endif
     .text.fixed_lines = 1,
     .text.alignment = LayoutTextAlignment_Left,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .text.extent.margin.w = 6,
+#else
     .text.extent.offset.y = -6,
     .text.extent.margin.w = TIME_NUMBERS_MARGIN_W,
+#endif
   };
   static const LayoutNodeTextDynamicConfig s_word_config = {
     .text.extent.node.type = LayoutNodeType_TextDynamic,
     .update = prv_time_word_update,
     .buffer_size = TIME_STRING_REQUIRED_LENGTH,
     .text.style = LayoutContentSize_Auto,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .text.font_key = FONT_KEY_GOTHIC_18,
+#else
     .text.style_font = TextStyleFont_TimeHeaderWords,
+#endif
     .text.fixed_lines = 1,
     .text.alignment = LayoutTextAlignment_Left,
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     .text.extent.offset.y = TIME_WORDS_OFFSET_Y,
+#endif
   };
   static const LayoutNodeConfig *const s_horizontal_config_nodes[] = {
     &s_number_config.text.extent.node,
@@ -614,6 +637,11 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout) {
     }
     primary_node->line_spacing_delta = style->primary_line_spacing_delta;
     int num_primary_lines = is_fat ? 2 : 1;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    if (!is_peek) {
+      num_primary_lines = 2;
+    }
+#endif
     if (is_peek) {
       if (!has_secondary) {
         num_primary_lines = 2;
@@ -651,6 +679,9 @@ static GTextNode *prv_create_pin_view_node(TimelineLayout *layout) {
       secondary_node->max_size.w = peek_text_width;
     } else {
       secondary_node->text = secondary_text;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      secondary_node->max_size.h = 2 * fonts_get_font_height(secondary_node->font);
+#endif
     }
     if (!is_peek) {
       secondary_node->alignment = prv_get_pin_text_alignment();

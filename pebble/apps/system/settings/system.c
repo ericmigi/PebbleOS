@@ -176,6 +176,9 @@ static const char *s_item_titles[SystemMenuItem_Count] = {
 static void prv_init_status_bar(StatusBarLayer *status_layer, Window *window, const char *text) {
   status_bar_layer_init(status_layer);
   status_bar_layer_set_title(status_layer, text, false, false);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  status_bar_layer_set_mode(status_layer, StatusBarLayerModeMenuTitle);
+#endif
   status_bar_layer_set_separator_mode(status_layer, OPTION_MENU_STATUS_SEPARATOR_MODE);
   status_bar_layer_set_colors_follow_theme(status_layer, false /* transparent_background */);
   layer_add_child(&window->layer, status_bar_layer_get_layer(status_layer));
@@ -237,6 +240,9 @@ static void prv_information_draw_row_callback(GContext *ctx, const Layer *cell_l
   SettingsSystemData *data = (SettingsSystemData *)context;
   SystemInformationData *info = &data->information_data;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#endif
   const char *title = pbl_i18n_get(s_information_titles[cell_index->row], data);
   menu_cell_basic_draw(ctx, cell_layer, title, info->subtitle_text[cell_index->row], nullptr);
 }
@@ -263,7 +269,7 @@ static void prv_information_window_load(Window *window) {
   MenuLayer *menu_layer = &data->menu_layer;
   GRect bounds = data->window.layer.bounds;
   const GEdgeInsets menu_layer_insets = (GEdgeInsets){
-    .top = STATUS_BAR_LAYER_HEIGHT,
+    .top = MENU_STATUS_BAR_HEIGHT,
     .bottom = PBL_IF_RECT_ELSE(0, STATUS_BAR_LAYER_HEIGHT)
   };
   bounds = grect_inset(bounds, menu_layer_insets);
@@ -547,6 +553,9 @@ static void prv_debugging_draw_row_callback(GContext *ctx, const Layer *cell_lay
     light_allow(true);
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#endif
   const char *title = pbl_i18n_get(s_debugging_titles[cell_index->row], data);
   const char *subtitle_text = nullptr;
   if (cell_index->row == DebuggingItemCoreDumpShortcut) {
@@ -646,7 +655,7 @@ static void prv_debugging_window_load(Window *window) {
   MenuLayer *menu_layer = &data->menu_layer;
   GRect bounds = data->window.layer.bounds;
   const GEdgeInsets menu_layer_insets = (GEdgeInsets){
-    .top = STATUS_BAR_LAYER_HEIGHT,
+    .top = MENU_STATUS_BAR_HEIGHT,
     .bottom = PBL_IF_RECT_ELSE(0, STATUS_BAR_LAYER_HEIGHT)
   };
   bounds = grect_inset(bounds, menu_layer_insets);
@@ -1163,7 +1172,7 @@ static void prv_certification_window_load(Window *window) {
   MenuLayer *menu_layer = &data->menu_layer;
   GRect bounds = data->window.layer.bounds;
   const GEdgeInsets menu_layer_insets = (GEdgeInsets){
-    .top = STATUS_BAR_LAYER_HEIGHT,
+    .top = MENU_STATUS_BAR_HEIGHT,
     .bottom = PBL_IF_RECT_ELSE(0, STATUS_BAR_LAYER_HEIGHT)
   };
   bounds = grect_inset(bounds, menu_layer_insets);

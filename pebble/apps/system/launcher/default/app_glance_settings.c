@@ -219,6 +219,11 @@ static GTextNode *prv_create_subtitle_node(LauncherAppGlanceStructured *structur
       launcher_app_glance_structured_get_data(structured_glance);
   PBL_ASSERTN(settings_glance);
 
+#if defined(CONFIG_BOARD_BOOX_PICCO) && defined(CONFIG_CHARGER_SIM)
+  // Do not present simulated charge or external power as a real reading.
+  return nullptr;
+#endif
+
   // Battery text (if not plugged in), battery icon, and (if plugged in) a lightning bolt icon
   const size_t max_horizontal_nodes = 3;
   GTextNodeHorizontal *horizontal_container_node =

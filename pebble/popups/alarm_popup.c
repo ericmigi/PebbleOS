@@ -380,7 +380,12 @@ void alarm_popup_push_window(PebbleAlarmClockEvent *event) {
     actionable_dialog_set_text_font(s_alarm_popup_data->alarm_popup,
                                     fonts_get_system_font(FONT_KEY_GOTHIC_36_BOLD));
   }
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep the ringing alarm still between button presses.
+  dialog_set_icon(dialog, RESOURCE_ID_ALARM_CLOCK_LARGE_STATIC);
+#else
   dialog_set_icon(dialog, RESOURCE_ID_ALARM_CLOCK_LARGE);
+#endif
   dialog_set_background_color(dialog, GColorJaegerGreen);
   DialogCallbacks callback = {
     .unload = prv_cleanup_alarm_popup,

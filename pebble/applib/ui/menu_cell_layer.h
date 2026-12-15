@@ -125,6 +125,20 @@ void menu_cell_basic_header_draw(GContext *ctx, const Layer *cell_layer, const c
 //! @return true if the given cell layer is highlighted in the menu.
 bool menu_cell_layer_is_highlighted(const Layer *cell_layer);
 
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && !PUBLIC_SDK
+enum {
+  READER_MENU_HEADER_HEIGHT = 84,
+  READER_BACK_WIDTH = 76,
+  READER_MENU_INSET = 20
+};
+//! Pass a null layer for a screen with its own raw touch handler.
+void menu_cell_draw_reader_back(GContext *ctx, Layer *layer, GPoint origin, GColor color);
+void menu_cell_draw_reader_header(GContext *ctx, Layer *layer, int16_t width, const char *title);
+
+//! Draw an inset selection behind a reader menu row.
+void menu_cell_draw_reader_selection(GContext *ctx, const Layer *cell_layer);
+#endif
+
 //! Default cell height in pixels.
 int16_t menu_cell_basic_cell_height(void);
 

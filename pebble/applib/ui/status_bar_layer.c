@@ -16,6 +16,7 @@
 #include <applib/graphics/graphics_line.h>
 #include <applib/graphics/text.h>
 #include <applib/graphics/utf8.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/window_stack.h>
 #include <kernel/ui/kernel_ui.h>
 #include <process_state/app_state/app_state.h>
@@ -73,7 +74,12 @@ prv_get_text_format(const StatusBarLayerConfig *config) {
 }
 
 static int prv_height(const StatusBarLayerConfig *config) {
-  const PlatformType platform = process_manager_current_platform();
+  [[maybe_unused]] const PlatformType platform = process_manager_current_platform();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (config && config->mode == StatusBarLayerModeMenuTitle) {
+    return READER_MENU_HEADER_HEIGHT;
+  }
+#endif
   if (config && prv_mode_is_large_bold(config->mode)) {
     return _STATUS_BAR_LAYER_LARGE_BOLD_HEIGHT(platform);
   }
@@ -553,6 +559,9 @@ static void prv_status_bar_layer_render_text(GContext *ctx, const StatusBarLayer
     // Default: bottom-aligned with separator-area padding.
     y = min_y + max_y - (2 * STATUS_BAR_LAYER_SEPARATOR_Y_OFFSET) - font_height;
   }
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  y = min_y + (max_y - min_y - font_height) / 2 - fonts_get_font_cap_offset(font);
+#endif
   if (is_title && prv_render_round_title(ctx, &text_format, status_bar_layer, min_x, max_x, y,
                                          font_height, data)) {
     return;
@@ -598,6 +607,15 @@ static void prv_render(GContext *ctx, const GRect *bounds, StatusBarLayerConfig 
     graphics_fill_rect(ctx, bounds);
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (config->mode == StatusBarLayerModeMenuTitle) {
+    graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+    graphics_fill_rect(ctx, bounds);
+    menu_cell_draw_reader_header(ctx, status_bar_layer ? &status_bar_layer->layer : nullptr,
+                                 bounds->size.w, config->title_text_buffer);
+    return;
+  }
+#endif
   // Set context text color and compositing mode
   graphics_context_set_text_color(ctx, config->foreground_color);
   graphics_context_set_compositing_mode(ctx, GCompOpSet);

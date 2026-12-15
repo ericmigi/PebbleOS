@@ -11,6 +11,7 @@
 #include <applib/ui/kino/kino_reel.h>
 #include <applib/ui/kino/kino_reel/transform.h>
 #include <applib/ui/kino/kino_reel/unfold.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/ui.h>
 #ifdef CONFIG_TOUCH
 #include <applib/touch_service.h>
@@ -65,7 +66,11 @@ static void prv_render_activity_type(GContext *ctx, Layer *layer, const char *na
   };
   for (int i = 0; i < 3; i++) {
     const GColor color = workout_activity_color(types[i]);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    const GPoint center = GPoint(w / 2 + (i - 1) * 30, footer_y + 94);
+#else
     const GPoint center = GPoint(w / 2 - 16 + i * 16, footer_y + 46);
+#endif
     graphics_context_set_fill_color(ctx, activity_type == types[i] ? color : GColorBlack);
     graphics_fill_circle(ctx, center, 4);
     graphics_context_set_stroke_color(ctx, color);
@@ -251,6 +256,13 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
   } else if (PBL_ABS(dx) > 20 && PBL_ABS(dx) > PBL_ABS(dy)) {
     prv_cycle_activity(summary_window, dx < 0 ? 1 : -1);
   } else if (PBL_ABS(dx) <= 20 && PBL_ABS(dy) <= 20) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    if (summary_window->touch_start.x < READER_BACK_WIDTH &&
+        summary_window->touch_start.y < READER_MENU_HEADER_HEIGHT) {
+      app_window_stack_pop(true);
+      return;
+    }
+#endif
     prv_select_click_handler(nullptr, summary_window);
   }
 }

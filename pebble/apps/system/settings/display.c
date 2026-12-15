@@ -12,6 +12,9 @@
 #include <string.h>
 
 #include <pbl/drivers/als.h>
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
+#include <pbl/drivers/display/ssd1677.h>
+#endif
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/fatal.h>
 #include <pbl/services/language_pack.h>
@@ -119,6 +122,11 @@ static void prv_text_size_menu_push(SettingsDisplayData *data) {
 // Intensity Settings
 /////////////////////////////
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static const uint32_t s_intensity_values[] = {1, 5, 10, 25, 50, 75, 100};
+static const char *s_intensity_labels[] = {"1%", "5%", "10%", "25%", "50%", "75%", "100%"};
+#define BACKLIGHT_SCALE_GRANULARITY 1
+#else
 static const uint32_t s_intensity_values[] = {10, 25, 50, 100};
 
 static const char *s_intensity_labels[] = {
@@ -126,6 +134,7 @@ static const char *s_intensity_labels[] = {
 };
 
 #define BACKLIGHT_SCALE_GRANULARITY 5
+#endif
 // Normalize the result from light get brightness as it sometimes
 // will round down/up by a %
 static uint8_t prv_get_scaled_brightness(void) {
@@ -146,15 +155,27 @@ static int prv_intensity_get_selection_index() {
 
 static void prv_intensity_menu_select(OptionMenu *option_menu, int selection, void *context) {
   backlight_set_intensity(s_intensity_values[selection]);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (!backlight_is_enabled()) {
+    light_toggle_enabled();
+  } else {
+    light_apply_frontlight_settings();
+  }
+  settings_menu_mark_dirty(SettingsMenuItemDisplay);
+#endif
   app_window_stack_remove(&option_menu->window, true /*animated*/);
 }
 
-static void prv_intensity_menu_push(SettingsBacklightData *data) {
+static void prv_intensity_menu_push(void *data) {
   const int index = prv_intensity_get_selection_index();
   const OptionMenuCallbacks callbacks = {
     .select = prv_intensity_menu_select,
   };
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const char *title = pbl_i18n_noop("Brightness");
+#else
   const char *title = PBL_IF_RECT_ELSE(pbl_i18n_noop("INTENSITY"), pbl_i18n_noop("Intensity"));
+#endif
   settings_option_menu_push(title, OptionMenuContentType_SingleLine, index, &callbacks,
                             PBL_ARRAY_SIZE(s_intensity_labels), true /* icons_enabled */,
                             s_intensity_labels, data);
@@ -582,6 +603,13 @@ static void prv_backlight_submenu_push(void) {
 //////////////////////////////////////////////////////////////////////////////
 
 enum SettingsDisplayItem {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  SettingsDisplayFrontlight,
+  SettingsDisplayBrightness,
+#endif
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
+  SettingsDisplayRefresh,
+#endif
   SettingsDisplayBacklight,
   SettingsDisplayBacklightSettings,
 #ifdef CONFIG_TOUCH
@@ -600,6 +628,11 @@ enum SettingsDisplayItem {
 };
 
 static bool prv_display_item_is_visible(uint16_t item) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (item == SettingsDisplayBacklight || item == SettingsDisplayBacklightSettings) {
+    return false;
+  }
+#endif
   // The full backlight submenu only shows for the Advanced backlight mode;
   // the presets cover everything it contains.
   if (item == SettingsDisplayBacklightSettings) {
@@ -631,6 +664,19 @@ static uint16_t prv_display_item_from_row(uint16_t row) {
 
 static void prv_display_select_click_cb(SettingsCallbacks *context, uint16_t row) {
   switch (prv_display_item_from_row(row)) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    case SettingsDisplayFrontlight:
+      light_toggle_enabled();
+      break;
+    case SettingsDisplayBrightness:
+      prv_intensity_menu_push(context);
+      break;
+#endif
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
+    case SettingsDisplayRefresh:
+      ssd1677_fast_request_clean();
+      return;
+#endif
     case SettingsDisplayBacklight:
       prv_preset_menu_push((SettingsDisplayData *)context);
       break;
@@ -676,6 +722,22 @@ static void prv_display_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
   const char *title = nullptr;
   const char *subtitle = nullptr;
   switch (prv_display_item_from_row(row)) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    case SettingsDisplayFrontlight:
+      title = pbl_i18n_noop("Frontlight");
+      subtitle = backlight_is_enabled() ? pbl_i18n_noop("On") : pbl_i18n_noop("Off");
+      break;
+    case SettingsDisplayBrightness:
+      title = pbl_i18n_noop("Brightness");
+      subtitle = s_intensity_labels[prv_intensity_get_selection_index()];
+      break;
+#endif
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
+    case SettingsDisplayRefresh:
+      title = pbl_i18n_noop("Refresh Screen");
+      subtitle = pbl_i18n_noop("Clear ghosting");
+      break;
+#endif
     case SettingsDisplayBacklight:
       title = pbl_i18n_noop("Backlight");
       subtitle = backlight_is_enabled() ? s_backlight_preset_labels[backlight_get_preset()]

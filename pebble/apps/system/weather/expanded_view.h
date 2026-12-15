@@ -6,18 +6,32 @@
 #include "globe_view.h"
 #include "weather_types.h"
 
+// Reader layouts use a 240 x 400 grid. Native panels draw all geometry and type at 2x.
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && PBL_DISPLAY_WIDTH == 480
+#define WEATHER_SCALE 2
+#else
+#define WEATHER_SCALE 1
+#endif
+#define WX_PX(n) ((n) * WEATHER_SCALE)
+
 // 144x168 displays run the same layout at a smaller scale.
 #define EV_SMALL_RECT (!PBL_ROUND && PBL_DISPLAY_HEIGHT < 200)
 // The weather icon's box in the top card's right column, also forecast_list.c's fly_dest
-#define EV_ICON_SIZE (EV_SMALL_RECT ? 40 : 64)
+#define EV_ICON_SIZE (EV_SMALL_RECT ? 40 : WX_PX(64))
 // The cards' side margin and inner padding. On round the margin is the gap between the display's
 // edge and the cards' outer arc.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define EV_CARD_X   WX_PX(10)
+#define EV_CARD_PAD WX_PX(10)
+#define EV_ICON_Y   WX_PX(80)
+#else
 #define EV_CARD_X   (EV_SMALL_RECT ? 2 : 4)
 #define EV_CARD_PAD (EV_SMALL_RECT ? 5 : 8)
 // On round the icon column's right edge is EV_CARD_PAD inside the cards' inner arc at the icon's
 // top row. EV_ICON_HALF_CHORD is that arc's half-chord there, which expanded_view.c checks
 // against the display size.
 #define EV_ICON_Y          PBL_IF_ROUND_ELSE(44, (EV_SMALL_RECT ? 20 : 30))
+#endif
 #define EV_ICON_HALF_CHORD 89
 #define EV_ICON_X(W)                                                             \
   PBL_IF_ROUND_ELSE(((W) / 2 + EV_ICON_HALF_CHORD - EV_CARD_PAD - EV_ICON_SIZE), \
@@ -97,6 +111,11 @@ typedef struct {
 void expanded_view_format_glance(const WeatherLocationForecast *today, int16_t lat_e2,
                                  int16_t lon_e2, int16_t utc_off_min, ExpandedViewGlance *out,
                                  const void *owner);
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+void expanded_view_draw_reader_header(GContext *ctx, int width, GPoint offset, const char *city,
+                                      const char *time_str);
+#endif
 
 // Draw the card body without the icon, shifted right by `tdx`. Shared by the card and the
 // forecast's hero icon-fly. `status` is the status bar's text, the time or "Last updated ...".

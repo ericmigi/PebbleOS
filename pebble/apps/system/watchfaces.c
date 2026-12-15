@@ -112,6 +112,9 @@ static void draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIndex 
 #else
   const GFont title_font = nullptr;
 #endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#endif
   menu_cell_basic_draw_custom(ctx, cell_layer, title_font, node->name, nullptr, nullptr, nullptr,
                               subtitle, bitmap, false, GTextOverflowModeTrailingEllipsis);
 }
@@ -134,12 +137,25 @@ static void prv_reload_menu_data(void *data) {
   menu_layer_reload_data(data);
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_draw_header(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  menu_cell_draw_reader_header(
+      ctx, layer, layer->bounds.size.w,
+      pbl_i18n_get("Watchfaces", window_get_user_data(layer_get_window(layer))));
+}
+#endif
+
 static void prv_window_load(Window *window) {
   SettingsWatchfacesData *data = window_get_user_data(window);
 
   MenuLayer *menu_layer = &data->menu_layer;
-  const GRect menu_layer_frame = PBL_IF_RECT_ELSE(
+  GRect menu_layer_frame = PBL_IF_RECT_ELSE(
       window->layer.bounds, grect_inset_internal(window->layer.bounds, 0, STATUS_BAR_LAYER_HEIGHT));
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&window->layer, prv_draw_header);
+  menu_layer_frame = grect_inset(menu_layer_frame, GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0));
+#endif
   menu_layer_init(menu_layer, &menu_layer_frame);
   app_menu_data_source_init(&data->data_source,
                             &(AppMenuDataSourceCallbacks){

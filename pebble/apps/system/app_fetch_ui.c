@@ -23,6 +23,7 @@
 #include <process_management/worker_manager.h>
 #include <process_state/app_state/app_state.h>
 #include <shell/normal/watchface.h>
+#include <shell/system_theme.h>
 
 #define FAIL_PAUSE_MS         1000
 #define SCROLL_OUT_MS         250
@@ -246,6 +247,25 @@ static void config_provider(void *context) {
   window_single_click_subscribe(BUTTON_ID_BACK, prv_click_handler);
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_reader_fetch_draw(Layer *layer, GContext *ctx) {
+  AppFetchUIData *data = app_state_get_user_data();
+  window_do_layer_update_proc(layer, ctx);
+  if (data->window.state == ProgressWindowState_Result) {
+    return;
+  }
+  const GRect bar = data->window.progress_layer.layer.frame;
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  graphics_draw_text(ctx, data->install_entry.name, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+                     GRect(20, bar.origin.y - 98, layer->bounds.size.w - 40, 76),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  graphics_draw_text(ctx, pbl_i18n_get("Installing…", data),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                     GRect(20, bar.origin.y + 34, layer->bounds.size.w - 40, 80),
+                     GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
+}
+#endif
+
 static void handle_init(void) {
   AppFetchUIData *data = app_zalloc_check(sizeof(AppFetchUIData));
   app_state_set_user_data(data);
@@ -257,6 +277,13 @@ static void handle_init(void) {
 
   // Create and set up window
   progress_window_init(&data->window);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  Layer *root = window_get_root_layer(&data->window.window);
+  layer_set_update_proc(root, prv_reader_fetch_draw);
+  layer_set_frame(&data->window.progress_layer.layer,
+                  &GRect(60, root->bounds.size.h / 2 - 8, root->bounds.size.w - 120, 16));
+  progress_layer_set_corner_radius(&data->window.progress_layer, 5);
+#endif
   progress_window_set_callbacks(&data->window,
                                 (ProgressWindowCallbacks){
                                   .finished = prv_progress_window_finished,

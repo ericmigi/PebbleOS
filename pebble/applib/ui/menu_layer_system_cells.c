@@ -8,6 +8,7 @@
 #include <applib/ui/kino/kino_reel.h>
 #include <applib/ui/kino/kino_reel_gbitmap_private.h>
 #include <applib/ui/menu_text_scroll.h>
+#include <applib/ui/window.h>
 #include <kernel/pebble_tasks.h>
 #include <process_management/app_install_types.h>
 #include <process_management/process_manager.h>
@@ -82,6 +83,69 @@ static PBL_ALWAYS_INLINE void prv_draw_cell_text(GContext *ctx, const char *text
   } else {
     menu_text_scroll_draw_text(ctx, text, font, box, overflow_mode, overflow, offset);
   }
+}
+#endif
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+void menu_cell_draw_reader_back(GContext *ctx, Layer *layer, GPoint origin, GColor color) {
+  const GPoint center =
+      GPoint(origin.x + READER_BACK_WIDTH / 2, origin.y + READER_MENU_HEADER_HEIGHT / 2);
+  graphics_context_set_stroke_color(ctx, color);
+  graphics_context_set_stroke_width(ctx, 6);
+  graphics_draw_line(ctx, GPoint(center.x + 7, center.y - 15), GPoint(center.x - 8, center.y));
+  graphics_draw_line(ctx, GPoint(center.x - 8, center.y), GPoint(center.x + 7, center.y + 15));
+  graphics_context_set_stroke_width(ctx, 1);
+
+  Window *window = layer ? layer_get_window(layer) : nullptr;
+  RecognizerManager *manager = window ? window_get_recognizer_manager(window) : nullptr;
+  if (manager && manager->window == window) {
+    const GPoint offset = ctx->draw_state.drawing_box.origin;
+    manager->reader_back = GRect(offset.x + origin.x, offset.y + origin.y, READER_BACK_WIDTH,
+                                 READER_MENU_HEADER_HEIGHT);
+  }
+}
+
+void menu_cell_draw_reader_header(GContext *ctx, Layer *layer, int16_t width, const char *title) {
+#ifdef CONFIG_RECOVERY_FW
+  const GFont font = system_theme_get_font(TextStyleFont_Header);
+#else
+  const GFont font = system_theme_get_font(TextStyleFont_Title);
+#endif
+  const int height = fonts_get_font_height(font);
+  const int top = (READER_MENU_HEADER_HEIGHT - height) / 2 - fonts_get_font_cap_offset(font);
+  const int left = layer ? READER_BACK_WIDTH : READER_MENU_INSET;
+  if (layer) {
+    menu_cell_draw_reader_back(ctx, layer, GPointZero, system_theme_get_fg_color());
+  }
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  graphics_draw_text(ctx, title, font,
+                     GRect(left, top, width - left - READER_MENU_INSET, height + 4),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
+  graphics_fill_rect(ctx, &GRect(0, READER_MENU_HEADER_HEIGHT - 3, width, 3));
+}
+
+void menu_cell_draw_reader_selection(GContext *ctx, const Layer *cell_layer) {
+  if (!menu_cell_layer_is_highlighted(cell_layer)) {
+    return;
+  }
+  graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+  graphics_fill_rect(ctx, &cell_layer->bounds);
+  GRect selection = grect_inset(cell_layer->bounds, GEdgeInsets(4, READER_MENU_INSET));
+  graphics_context_set_fill_color(ctx,
+                                  system_theme_is_dark_mode() ? GColorDarkGray : GColorLightGray);
+  // A narrow outline avoids leaving a full row of grey behind on the first swipe.
+  const int x = selection.origin.x, y = selection.origin.y;
+  const int w = selection.size.w, h = selection.size.h;
+  graphics_fill_rect(ctx, &GRect(x, y, w, 2));
+  graphics_fill_rect(ctx, &GRect(x, y + h - 2, w, 2));
+  graphics_fill_rect(ctx, &GRect(x + w - 2, y, 2, h));
+  // Keep the selection legible on the binary pass.
+  graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
+  graphics_fill_rect(ctx, &GRect(x, y, 5, h));
+  graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  ctx->draw_state.tint_color = system_theme_get_fg_color();
 }
 #endif
 
@@ -208,6 +272,11 @@ static void prv_menu_cell_basic_draw_custom_rect(GContext *ctx, const Layer *cel
   box.origin.x += left_margin;
   box.size.w -= left_margin;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (!prv_use_platform_default_size() && !config->value) {
+    box.size.w = PBL_MAX(0, box.size.w - horizontal_margin);
+  }
+#endif
   GRect value_box = box;
   if (config->overflow_mode != GTextOverflowModeWordWrap) {
     box.origin.y += vertical_margin;
@@ -261,6 +330,13 @@ static void prv_menu_cell_basic_draw_custom_rect(GContext *ctx, const Layer *cel
   }
 
   if (config->subtitle) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    if (!prv_use_platform_default_size() && !cell_layer->is_highlighted &&
+        gcolor_equal(ctx->draw_state.text_color, system_theme_get_fg_color())) {
+      graphics_context_set_text_color(
+          ctx, system_theme_is_dark_mode() ? GColorLightGray : GColorDarkGray);
+    }
+#endif
     box.origin.y += title_height;
     box.size.h = subtitle_height + 4;
     prv_draw_cell_text(ctx, config->subtitle, subtitle_font, &box, config->overflow_mode,

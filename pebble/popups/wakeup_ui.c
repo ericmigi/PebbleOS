@@ -17,7 +17,7 @@
 typedef void (*EachCb)(AppInstallEntry *entry, void *data);
 
 void prv_find_len_helper(AppInstallEntry *entry, void *context) {
-  uint32_t *len = context;
+  size_t *len = context;
   *len += strlen(entry->name) + 1;
 }
 
@@ -49,16 +49,21 @@ typedef struct {
 static void prv_show_dialog(void *context) {
   WakeupUICbData *data = context;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const char *missed_text_raw =
+      pbl_i18n_noop("These apps had scheduled alerts while your device was off.\n\n");
+#else
   const char *missed_text_raw =
       pbl_i18n_noop("While your Pebble was off wakeup events occurred for:\n");
+#endif
   const char *missed_text = pbl_i18n_get(missed_text_raw, data);
 
   // Find the size of all of the missed_apps names (no max length defined)
-  int16_t missed_app_titles_len = 0;
+  size_t missed_app_titles_len = 0;
 
   prv_each_app_ids(data->count, data->app_ids, prv_find_len_helper, &missed_app_titles_len);
 
-  int16_t missed_message_len = strlen(missed_text) + missed_app_titles_len;
+  const size_t missed_message_len = strlen(missed_text) + missed_app_titles_len;
   char *missed_message = pbl_zalloc(missed_message_len + 1);
 
   strncpy(missed_message, missed_text, strlen(missed_text));
@@ -74,7 +79,12 @@ static void prv_show_dialog(void *context) {
   ExpandableDialog *ex_dialog = expandable_dialog_create(nullptr);
   Dialog *dialog = expandable_dialog_get_dialog(ex_dialog);
   dialog_set_text_buffer(dialog, missed_message, true);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  expandable_dialog_set_header(ex_dialog, pbl_i18n_get("Missed alerts", dialog));
+  dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_LARGE);
+#else
   dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_TINY);
+#endif
   dialog_show_status_bar_layer(dialog, true);
   expandable_dialog_push(ex_dialog, modal_manager_get_window_stack(ModalPriorityGeneric));
 }

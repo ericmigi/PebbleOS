@@ -21,7 +21,9 @@
 #include <shell/system_theme.h>
 
 // Use display height to determine icon margins: larger displays use more margin
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define LAUNCHER_APP_GLANCE_STRUCTURED_ICON_HORIZONTAL_MARGIN (10)
+#elif PBL_DISPLAY_HEIGHT >= 200
 #define LAUNCHER_APP_GLANCE_STRUCTURED_ICON_HORIZONTAL_MARGIN (9)
 #else
 #define LAUNCHER_APP_GLANCE_STRUCTURED_ICON_HORIZONTAL_MARGIN (5)
@@ -86,17 +88,23 @@ static void prv_structured_glance_icon_bitmap_processor_post_func(
 
 GColor launcher_app_glance_structured_get_highlight_color(
     LauncherAppGlanceStructured *structured_glance) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return system_theme_get_fg_color();
+#else
   return structured_glance->glance.is_highlighted
              ? gcolor_legible_over(shell_prefs_get_theme_highlight_color())
              : system_theme_get_fg_color();
+#endif
 }
 
 static GColor prv_get_icon_tint_color(LauncherAppGlanceStructured *structured_glance) {
   // Highlighted icons match the highlighted title, which only depends on the accent color
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   if (structured_glance->glance.is_highlighted) {
     return PBL_IF_COLOR_ELSE(gcolor_legible_over(shell_prefs_get_theme_highlight_color()),
                              system_theme_get_bg_color());
   }
+#endif
   return system_theme_get_fg_color();
 }
 
@@ -161,7 +169,11 @@ static void prv_structured_glance_icon_node_draw_cb(
   }
 
   if (size_out) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    *size_out = GSize(32, 32);
+#else
     *size_out = structured_glance->icon_max_size;
+#endif
   }
 }
 

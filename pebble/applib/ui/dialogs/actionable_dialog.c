@@ -32,8 +32,13 @@ static void prv_actionable_dialog_load(Window *window) {
   const GFont dialog_text_font = actionable_dialog->text_font
                                      ? actionable_dialog->text_font
                                      : fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int max_text_line_height_px = 6 * fonts_get_font_height(dialog_text_font) + 8;
+  const uint16_t icon_text_spacing_px = 18;
+#else
   const int max_text_line_height_px = 2 * fonts_get_font_height(dialog_text_font) + 8;
   const uint16_t icon_text_spacing_px = 4;
+#endif
 
 #if PBL_RECT
   uint16_t x = content_x_start;
@@ -57,8 +62,12 @@ static void prv_actionable_dialog_load(Window *window) {
   x = content_bounds.origin.x;
   w = content_bounds.size.w;
 #else
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const uint16_t left_margin_px = 24;
+#else
   const uint16_t left_margin_px = 5;
-  const uint16_t content_and_action_bar_horizontal_spacing = 5;
+#endif
+  const uint16_t content_and_action_bar_horizontal_spacing = left_margin_px;
   const uint16_t right_margin_px = ACTION_BAR_WIDTH + content_and_action_bar_horizontal_spacing;
   x = content_x_start +
       (action_bar_layer_is_on_right() ? left_margin_px : content_and_action_bar_horizontal_spacing);

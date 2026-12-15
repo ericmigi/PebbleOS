@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <time.h>
 
+#include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/logging/logging.h>
 #include <pbl/services/clock.h>
@@ -29,6 +30,7 @@
 #include <applib/ui/action_bar_layer.h>
 #include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/kino/kino_layer.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/property_animation.h>
 #include <applib/ui/window.h>
 #include <kernel/ui/kernel_ui.h>
@@ -114,16 +116,39 @@ static const TimelineLayerStyle *const s_styles[NumPreferredContentSizes] = {
   [PreferredContentSizeExtraLarge] = &s_style_large,
 };
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static const TimelineLayerStyle s_reader_style = {
+  .sidebar_arrow_size = {16, 32},
+  .sidebar_width = 62,
+  .past_top_margin = READER_MENU_HEADER_HEIGHT + 24,
+  .future_top_margin = READER_MENU_HEADER_HEIGHT + 24,
+  .left_margin = 20,
+  .right_margin = 20,
+  .icon_offset_y = 5,
+  .icon_right_margin = 19,
+  .fat_pin_height = 324,
+  .thin_pin_height = 248,
+  .day_sep_dot_diameter = 14,
+  .day_sep_offset.y = -22,
+};
+#endif
+
 static const int s_visible_items[] = {1, 2};
 static const int s_nonvisible_items[] = {0, TIMELINE_NUM_ITEMS_IN_TIMELINE_LAYER - 1};
 
 static const TimelineLayerStyle *prv_get_style(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return &s_reader_style;
+#endif
   // Round pin heights and icon positions depend on the display, not the font size.
   return s_styles[PBL_IF_ROUND_ELSE(PreferredContentSizeDefault, system_theme_get_content_size())];
 }
 
 // The end-of-timeline and day separator sit relative to the display, not the font size.
 static const TimelineLayerStyle *prv_get_display_style(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return &s_reader_style;
+#endif
   return s_styles[PreferredContentSizeDefault];
 }
 
@@ -736,7 +761,22 @@ static void prv_update_proc(struct Layer *layer, GContext *ctx) {
 #endif
   const TimelineLayerStyle *style = prv_get_style();
   const GSize arrow_size = style->sidebar_arrow_size;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (sidebar_width == style->sidebar_width) {
+    const char *heading = timeline_layer->scroll_direction == TimelineScrollDirectionUp
+                              ? pbl_i18n_noop("Timeline Past")
+                              : pbl_i18n_noop("Timeline");
+    GPoint *origin = &ctx->draw_state.drawing_box.origin;
+    const int offset = sidebar_on_right ? 0 : sidebar_width;
+    origin->x += offset;
+    menu_cell_draw_reader_header(ctx, layer, bounds->size.w - sidebar_width,
+                                 pbl_i18n_get(heading, layer));
+    origin->x -= offset;
+  }
+  const int16_t arrow_base_center_y = style->future_top_margin + 22;
+#else
   const int16_t arrow_base_center_y = PBL_IF_RECT_ELSE(16, bounds->size.h / 2);
+#endif
   const int16_t toward_content = sidebar_on_right ? -1 : 1;
   const int16_t arrow_point_x_offset =
       PBL_IF_RECT_ELSE(toward_content, -toward_content) * arrow_size.w;
@@ -1038,6 +1078,9 @@ void timeline_layer_init(TimelineLayer *layer, const GRect *frame_ref,
 }
 
 void timeline_layer_deinit(TimelineLayer *layer) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_i18n_free_all(&layer->layer);
+#endif
   animation_unschedule_all();
   for (int i = 0; i < TIMELINE_NUM_ITEMS_IN_TIMELINE_LAYER; i++) {
     if (layer->layouts[i]) {

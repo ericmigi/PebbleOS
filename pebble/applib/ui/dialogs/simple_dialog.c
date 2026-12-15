@@ -36,8 +36,13 @@
 #else
 #define TEXT_ROUND_MARGIN_PX (0)
 #endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define TEXT_LEFT_MARGIN_PX  24
+#define TEXT_RIGHT_MARGIN_PX 24
+#else
 #define TEXT_LEFT_MARGIN_PX  (PBL_IF_RECT_ELSE(6, TEXT_ROUND_MARGIN_PX))
 #define TEXT_RIGHT_MARGIN_PX (PBL_IF_RECT_ELSE(6, TEXT_ROUND_MARGIN_PX))
+#endif
 #define TEXT_FLOW_INSET_PX   (PBL_IF_RECT_ELSE(0, 8))
 #define TEXT_LINE_HEIGHT_PX  (fonts_get_font_height(TEXT_FONT))
 #define TEXT_MAX_HEIGHT_PX   ((2 * TEXT_LINE_HEIGHT_PX) + 8) // 2 line + some space for descenders
@@ -114,6 +119,14 @@ static void prv_simple_dialog_load(Window *window) {
 
   const uint16_t text_height = prv_get_rendered_text_height(dialog->buffer, &text_box);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int status_offset = dialog->show_status_layer ? STATUS_BAR_LAYER_HEIGHT : 0;
+  const int content_height = text_height + (icon_size.h ? icon_size.h + 16 : 0);
+  icon_top_margin_px =
+      status_offset + PBL_MAX(0, (frame.size.h - status_offset - content_height) / 2);
+  text_box.origin.y = icon_top_margin_px + content_height - text_height;
+  text_box.size.h = frame.size.h - text_box.origin.y;
+#else
   if (text_height <= TEXT_LINE_HEIGHT_PX) {
     const int additional_icon_top_offset_for_single_line_text_px = 13;
     // Move the icon down by increasing the margin to vertically center things
@@ -123,6 +136,7 @@ static void prv_simple_dialog_load(Window *window) {
     text_box.origin.y += additional_icon_top_offset_for_single_line_text_px - 1;
   }
 
+#endif
   TextLayer *text_layer = &dialog->text_layer;
   text_layer_init_with_parameters(text_layer, &text_box, dialog->buffer, TEXT_FONT,
                                   dialog->text_color, GColorClear, TEXT_ALIGNMENT, TEXT_OVERFLOW);

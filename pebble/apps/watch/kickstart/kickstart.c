@@ -187,7 +187,11 @@ static void prv_draw_outer_ring(GContext *ctx, int32_t current, int32_t total,
   graphics_context_set_stroke_color(ctx, color);
   gpath_draw_outline(ctx, &path);
 #else
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  graphics_context_set_stroke_color(ctx, GColorBlack);
+#else
   graphics_context_set_stroke_color(ctx, GColorWhite);
+#endif
   GRect inner_bounds = grect_inset(outer_bounds, GEdgeInsets(fill_thickness));
   graphics_draw_rect(ctx, &inner_bounds);
   inner_bounds = grect_inset(inner_bounds, GEdgeInsets(-1));
@@ -381,6 +385,74 @@ static void prv_draw_bpm(GContext *ctx, int32_t current_bpm, GFont font, GBitmap
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Update Proc
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Full-size segmented clock in the style of the original LECO digits.
+static void prv_reader_digit(GContext *ctx, int x, int y, unsigned digit) {
+  // Clockwise from the top, then the middle bar.
+  static const uint8_t masks[] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
+  const GRect bars[] = {GRect(x, y, 78, 16),           GRect(x + 62, y, 16, 73),
+                        GRect(x + 62, y + 57, 16, 73), GRect(x, y + 114, 78, 16),
+                        GRect(x, y + 57, 16, 73),      GRect(x, y, 16, 73),
+                        GRect(x, y + 57, 78, 16)};
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(bars); ++i) {
+    if (masks[digit] & (1 << i)) {
+      graphics_fill_round_rect_by_value(ctx, bars[i], 6, GCornersAll);
+    }
+  }
+}
+
+static void prv_reader_face(GContext *ctx, KickstartData *data, GRect bounds) {
+  const time_t now = pbl_realtime();
+  const struct pbl_tm *tm = pbl_override_localtime(&now);
+  const bool use_24h = clock_is_24h_style();
+  const int hour = use_24h ? tm->tm_hour : (tm->tm_hour + 11) % 12 + 1;
+  const int y = bounds.size.h / 2 - 108;
+  const int x = bounds.size.w / 2 - ((!use_24h && hour < 10) ? 47 : 0);
+
+  char date[48];
+  pbl_strftime_r(date, sizeof(date), use_24h ? "%a, %b %e" : "%a, %b %e    %p", tm);
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, date, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                     GRect(24, y - 98, bounds.size.w - 48, 64), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentCenter, nullptr);
+
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  if (use_24h || hour >= 10) {
+    prv_reader_digit(ctx, x - 198, y, hour / 10);
+  }
+  prv_reader_digit(ctx, x - 104, y, hour % 10);
+  graphics_fill_circle(ctx, GPoint(x, y + 40), 9);
+  graphics_fill_circle(ctx, GPoint(x, y + 90), 9);
+  prv_reader_digit(ctx, x + 26, y, tm->tm_min / 10);
+  prv_reader_digit(ctx, x + 120, y, tm->tm_min % 10);
+
+  const int left = 42;
+  const int width = bounds.size.w - 2 * left;
+  graphics_fill_rect(ctx, &GRect(left, y + 192, width, 3));
+  graphics_context_set_tint_color(ctx, GColorBlack);
+  graphics_context_set_compositing_mode(ctx, GCompOpTint);
+  GRect row = GRect(left, y + 217, width, 80);
+  const GSize shoe = gbitmap_get_bounds(&data->shoe).size;
+  const GRect icon = GRect(left, row.origin.y + 37 - shoe.h / 2, shoe.w, shoe.h);
+  graphics_draw_bitmap_in_rect(ctx, &data->shoe, &icon);
+  graphics_draw_text(ctx, pbl_i18n_get("Steps", data), fonts_get_system_font(FONT_KEY_GOTHIC_24),
+                     GRect(left + shoe.w + 16, row.origin.y + 8, width / 2, 68),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  graphics_draw_text(ctx, data->steps_buffer, data->steps_font, row, GTextOverflowModeFill,
+                     GTextAlignmentRight, nullptr);
+  if (data->current_bpm > 0) {
+    row.origin.y += 82;
+    const GSize heart = gbitmap_get_bounds(&data->heart_icon).size;
+    const GRect heart_bounds = GRect(left, row.origin.y + 37 - heart.h / 2, heart.w, heart.h);
+    graphics_draw_bitmap_in_rect(ctx, &data->heart_icon, &heart_bounds);
+    char bpm[16];
+    snprintf(bpm, sizeof(bpm), pbl_i18n_get("%d BPM", data), data->current_bpm);
+    graphics_draw_text(ctx, bpm, data->steps_font, row, GTextOverflowModeFill, GTextAlignmentRight,
+                       nullptr);
+  }
+}
+#endif
+
 static void prv_base_layer_update_proc(Layer *layer, GContext *ctx) {
   KickstartData *data = window_get_user_data(layer_get_window(layer));
   GRect bounds = layer->bounds;
@@ -433,6 +505,13 @@ static void prv_base_layer_update_proc(Layer *layer, GContext *ctx) {
 
   const int goal_line_length = PBL_IF_COLOR_ELSE(fill_thickness + 3, 12);
   const int goal_line_width = 4;
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  prv_draw_goal_line(ctx, data->typical_steps, PBL_MAX(data->daily_steps_avg, data->typical_steps),
+                     fill_thickness + 6, goal_line_width, bounds, GColorBlack);
+  prv_reader_face(ctx, data, bounds);
+  return;
+#endif
 
   // draw yellow goal line
   prv_draw_goal_line(ctx, data->typical_steps, PBL_MAX(data->daily_steps_avg, data->typical_steps),
@@ -557,8 +636,12 @@ PBL_T_STATIC void prv_window_load_handler(Window *window) {
 #if PBL_BW
   gbitmap_init_with_resource(&data->shoe, RESOURCE_ID_STRIDE_SHOE);
   gbitmap_init_with_resource(&data->heart_icon, RESOURCE_ID_WORKOUT_APP_HEART);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  data->steps_font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+#else
   data->steps_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   data->time_font = fonts_get_system_font(FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM);
+#endif
 #else
   gbitmap_init_with_resource(&data->shoe_blue, RESOURCE_ID_STRIDE_SHOE_BLUE);
   gbitmap_init_with_resource(&data->shoe_green, RESOURCE_ID_STRIDE_SHOE_GREEN);
@@ -583,7 +666,11 @@ PBL_T_STATIC void prv_window_load_handler(Window *window) {
   Layer *window_layer = window_get_root_layer(window);
 
   // set window background
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  window_set_background_color(window, GColorWhite);
+#else
   window_set_background_color(window, GColorBlack);
+#endif
 
   // set up the base layer
   layer_init(&data->base_layer, &window_layer->bounds);
@@ -654,6 +741,9 @@ const PebbleProcessMd *kickstart_get_app_info() {
           .uuid =
               {0x3a, 0xf8, 0x58, 0xc3, 0x16, 0xcb, 0x45, 0x61, 0x91, 0xe7, 0xf1, 0xad, 0x2d, 0xf8,
                0x72, 0x5f},
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+          .whole_display = true,
+#endif
           .main_func = prv_main,
           .process_type = ProcessTypeWatchface,
         },

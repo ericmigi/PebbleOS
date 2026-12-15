@@ -12,6 +12,9 @@
 #include <applib/ui/action_bar_layer.h>
 #include <applib/ui/dialogs/confirmation_dialog.h>
 #include <process_management/app_install_manager.h>
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#include <resource/resource_ids.auto.h>
+#endif
 #include <process_management/process_manager.h>
 #include <process_management/worker_manager.h>
 
@@ -98,8 +101,13 @@ void switch_worker_confirm(AppInstallId new_worker_id, bool set_as_default,
 
   confirmation_dialog_set_click_config_provider(confirmation_dialog, prv_click_config_provider);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  dialog_set_colors_follow_theme(dialog, false);
+  dialog_set_icon(dialog, RESOURCE_ID_GENERIC_QUESTION_LARGE);
+#else
   dialog_set_background_color(dialog, GColorCobaltBlue);
   dialog_set_text_color(dialog, GColorWhite);
+#endif
   dialog_set_text(dialog, msg_buffer);
 
   applib_free(msg_buffer);

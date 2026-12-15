@@ -299,6 +299,13 @@ static void prv_adjust_background_frame_for_state(BTPairingUIData *data) {
       pbl_panic();
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const bool confirming = data->ui_state == BTPairingUIStateAwaitingUserConfirmation;
+  width = confirming ? window_width - width_of_sidebar : window_width;
+  x_offset = confirming ? action_bar_layer_get_content_origin_x() : 0;
+  y_offset = confirming ? 252 : 344;
+  alignment = GAlignTop;
+#endif
   GRect kino_area;
   kino_area = GRect(x_offset, y_offset, width, data->window.layer.bounds.size.h);
   kino_layer_set_alignment(&data->kino_layer, alignment);
@@ -375,7 +382,11 @@ static void prv_window_load(Window *window) {
   // On large round displays center the text layers on the full window width
   const int32_t x_offset = PBL_IF_RECT_ELSE(action_bar_layer_get_content_origin_x(),
                                             (window->layer.bounds.size.w - width) / 2);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int32_t info_text_y_offset = 136;
+#else
   const int32_t info_text_y_offset = 36;
+#endif
 #else
   const int32_t x_offset = PBL_IF_RECT_ELSE(action_bar_layer_get_content_origin_x(), 22);
   const int32_t info_text_y_offset = PBL_IF_RECT_ELSE(10, 12);
@@ -385,13 +396,18 @@ static void prv_window_load(Window *window) {
   kino_layer_init(kino_layer, &window->layer.bounds);
   layer_add_child(&window->layer, &kino_layer->layer);
 
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  GRect pair_text_area = GRect(0, 0, width, 72);
+#elif PBL_DISPLAY_HEIGHT >= 200
   GRect pair_text_area = GRect(0, -2, width, 44);
 #else
   GRect pair_text_area = GRect(0, -2, width, 30);
 #endif
 
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_frame(&data->info_text_mask_layer,
+                  &GRect(x_offset, info_text_y_offset, width, pair_text_area.size.h));
+#elif PBL_DISPLAY_HEIGHT >= 200
   layer_set_frame(&data->info_text_mask_layer, &GRect(x_offset, info_text_y_offset, width, 30));
 #else
   layer_set_frame(&data->info_text_mask_layer, &GRect(x_offset, info_text_y_offset, width, 26));
@@ -423,10 +439,23 @@ static void prv_window_load(Window *window) {
 
   prv_add_prf_layers(pair_text_area, data);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int16_t name_y = 392;
+  const int16_t code_y = 480;
+  const int16_t name_height = 68;
+  const int16_t code_height = 88;
+  const char *code_font = FONT_KEY_GOTHIC_36_BOLD;
+#else
 #if PBL_DISPLAY_HEIGHT >= 200
   const int16_t y_offset = 55;
 #else
   const int16_t y_offset = PBL_IF_RECT_ELSE(0, 2);
+#endif
+  const int16_t name_y = 122 + y_offset;
+  const int16_t code_y = 148 + y_offset;
+  const int16_t name_height = 30;
+  const int16_t code_height = 30;
+  const char *code_font = FONT_KEY_GOTHIC_14;
 #endif
   // Device name:
   if (prv_has_device_name(data)) {
@@ -437,7 +466,7 @@ static void prv_window_load(Window *window) {
 #endif
     TextLayer *device_name_layer = &data->device_name_text_layer;
     text_layer_init_with_parameters(
-        device_name_layer, &GRect(x_offset, 122 + y_offset, device_name_width, 30),
+        device_name_layer, &GRect(x_offset, name_y, device_name_width, name_height),
         data->device_name_layer_buffer, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), GColorBlack,
         GColorClear, GTextAlignmentCenter, GTextOverflowModeTrailingEllipsis);
     layer_add_child(&window->layer, &device_name_layer->layer);
@@ -445,10 +474,10 @@ static void prv_window_load(Window *window) {
   // Confirmation token:
   if (prv_has_confirmation_token(data)) {
     TextLayer *code_text_layer = &data->code_text_layer;
-    text_layer_init_with_parameters(
-        code_text_layer, &GRect(x_offset, 148 + y_offset, width, 30), data->code_text_layer_buffer,
-        fonts_get_system_font(FONT_KEY_GOTHIC_14), GColorBlack, GColorClear, GTextAlignmentCenter,
-        GTextOverflowModeTrailingEllipsis);
+    text_layer_init_with_parameters(code_text_layer, &GRect(x_offset, code_y, width, code_height),
+                                    data->code_text_layer_buffer, fonts_get_system_font(code_font),
+                                    GColorBlack, GColorClear, GTextAlignmentCenter,
+                                    GTextOverflowModeTrailingEllipsis);
     layer_add_child(&window->layer, &code_text_layer->layer);
   }
 

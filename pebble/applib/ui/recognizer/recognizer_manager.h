@@ -17,6 +17,11 @@ typedef enum RecognizerManagerState {
 
 typedef struct RecognizerManager {
   struct Window *window;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  //! Set by the visible reader header. A zero-width rect disables its touch target.
+  GRect reader_back;
+  bool (*reader_header_tap)(struct Window *window, GPoint point);
+#endif
   Layer *active_layer;
   RecognizerManagerState state;
   Recognizer *triggered;

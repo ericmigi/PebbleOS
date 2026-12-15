@@ -1003,6 +1003,18 @@ static void prv_phone_ui_init(void) {
   s_phone_ui_data->hid_action_bar = false;
 
   s_phone_ui_data->style = s_phone_styles[system_theme_get_content_size()];
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  static const PhoneStyle reader_style = {
+    .icon_size = TimelineResourceSizeLarge,
+    .icon_pos = {ICON_POSITION_X, 232},
+    .caller_id_pos_y = 342,
+    .caller_id_height = 146,
+    .status_pos_y = 512,
+    .status_height = 66,
+    .large_caller_id = true,
+  };
+  s_phone_ui_data->style = &reader_style;
+#endif
 
   const PhoneStyle *style = s_phone_ui_data->style;
   s_phone_ui_data->name_font = system_theme_get_font(TextStyleFont_Title);
@@ -1011,6 +1023,10 @@ static void prv_phone_ui_init(void) {
   s_phone_ui_data->status_font = PBL_IF_RECT_ELSE(system_theme_get_font(TextStyleFont_Header),
                                                   fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD));
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  s_phone_ui_data->name_font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+  s_phone_ui_data->status_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+#endif
   Window *window = &s_phone_ui_data->window;
 
   window_init(window, WINDOW_NAME("Phone"));

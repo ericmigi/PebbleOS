@@ -27,6 +27,7 @@
 #include <applib/ui/animation_interpolate.h>
 #include <applib/ui/animation_timing.h>
 #include <applib/ui/app_window_stack.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/status_bar_layer.h> // status-bar height/offset constants (top time)
 
 // The redesigned animated 5-day forecast — today header (large animated condition icon +
@@ -36,23 +37,29 @@
 // draw branches on PBL_ROUND for the round-circle vs the emery-rectangle layout.
 
 #define MAX_ROWS                  7
-#define ROWS_VISIBLE              4
-#define ICON_SIZE                 25
-#define ICON_X                    8
+#if WEATHER_SCALE == 2 && !defined(CONFIG_TOUCH)
+#define READER_LIST  1
+#define prv_icon_res weather_type_icon_small_resource
+#else
+#define READER_LIST  0
+#define prv_icon_res weather_type_icon_tiny_resource
+#endif
+#define ROWS_VISIBLE              (READER_LIST ? MAX_ROWS : 4)
+#define ICON_SIZE                 (READER_LIST ? 50 : 25)
+#define ICON_X                    (READER_LIST ? 20 : 8)
 #define DAY_LABEL_X               50
 #define DAY_LABEL_W               PBL_IF_ROUND_ELSE(78, 34)
 #define DAY_CONDITION_DIVIDER_GAP 4
 #define CONDITION_TEXT_LEFT_GAP   11
 #define CONDITION_RIGHT_MARGIN    4
 #define ANIM_MS                   200
-#define LOCATION_BAR_H            18
+#define LOCATION_BAR_H            (READER_LIST ? 84 : 18)
 #define LOCATION_BAR_Y            PBL_IF_ROUND_ELSE(20, 0)
 #define LIST_TOP_Y                (LOCATION_BAR_Y + LOCATION_BAR_H)
 #define ROUND_SIDE_INSET          PBL_IF_ROUND_ELSE(28, 0)
 #define ROUND_BAR_INSET           PBL_IF_ROUND_ELSE(44, 0)
 
 #define prv_weather_bg_color weather_type_bg_color
-#define prv_icon_res         weather_type_icon_tiny_resource
 
 // ---- State ----
 
@@ -213,7 +220,7 @@ static void prv_fill_weekday_label(int day_index, const char *fallback, char *bu
 }
 
 #ifdef CONFIG_TOUCH
-#define R5_TODAY_ICON 40 // scaled size of the today-summary header icon
+#define R5_TODAY_ICON WX_PX(40) // scaled size of the today-summary header icon
 #endif
 
 #ifdef CONFIG_TOUCH
@@ -233,7 +240,7 @@ static void prv_load_icons(void) {
       s_list->pdc_icons[i] = nullptr;
     }
     GDrawCommandImage *raw = gdraw_command_image_create_with_resource(
-        weather_type_pdc_resource(s_list->days[i].current_weather_type, false));
+        weather_type_pdc_resource(s_list->days[i].current_weather_type, WEATHER_SCALE == 2));
     s_list->pdc_icons[i] = raw ? gdraw_command_image_clone(raw) : nullptr;
     if (raw)
       gdraw_command_image_destroy(raw);
@@ -387,28 +394,35 @@ static void *s_select_exit_ctx;
 // originals, and the column build interpolates between them on the section scroll so the
 // precipitation view's icon row lands PIXEL-IDENTICAL to its pre-spread layout (the spread applies
 // to the mainscreen only). On rect both pairs are equal -> the lerp is a no-op.
-#define R5_COL_STEP_ICON          PBL_IF_ROUND_ELSE(48, 38) // icon / day-name row at REST (was 42)
-#define R5_COL_STEP_HIGH          PBL_IF_ROUND_ELSE(50, 38) // high temps at REST (was 45)
-#define R5_COL_STEP_ICON_SCROLLED PBL_IF_ROUND_ELSE(42, 38) // precip view: original pitch
-#define R5_COL_STEP_HIGH_SCROLLED PBL_IF_ROUND_ELSE(45, 38)
-#define R5_COL_STEP_LOW           PBL_IF_ROUND_ELSE(40, 38) // low temps at rest, inside the circle
-#define R5_COL_STEP_LOW_SCROLLED  PBL_IF_ROUND_ELSE(42, 38) // precip view: under the discs
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define R5_READER    1
+#define R5_RECT_STEP ((PBL_DISPLAY_WIDTH - WX_PX(20)) / R5_MAX_COLS)
+#else
+#define R5_READER    0
+#define R5_RECT_STEP 38
+#endif
+#define R5_COL_STEP_ICON PBL_IF_ROUND_ELSE(48, R5_RECT_STEP) // icon / day-name row at REST (was 42)
+#define R5_COL_STEP_HIGH PBL_IF_ROUND_ELSE(50, R5_RECT_STEP) // high temps at REST (was 45)
+#define R5_COL_STEP_ICON_SCROLLED PBL_IF_ROUND_ELSE(42, R5_RECT_STEP) // precip view: original pitch
+#define R5_COL_STEP_HIGH_SCROLLED PBL_IF_ROUND_ELSE(45, R5_RECT_STEP)
+#define R5_COL_STEP_LOW PBL_IF_ROUND_ELSE(40, R5_RECT_STEP) // low temps at rest, inside the circle
+#define R5_COL_STEP_LOW_SCROLLED PBL_IF_ROUND_ELSE(42, R5_RECT_STEP) // precip view: under the discs
 #define R5_HEADER_Y               14 // header pinned at top; everything below is centred
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// At 2x scale the header is 84 panel pixels high. Keep five equal columns below it.
+#define R5_DAYNAME_Y  WX_PX(162)
+#define R5_ICON_CY    WX_PX(202)
+#define R5_GRAPH_TOP  WX_PX(266)
+#define R5_GRAPH_BOT  WX_PX(346)
+#define R5_HAIRLINE_Y WX_PX(144)
+#define R5_TODAY_X    WX_PX(10)
+#define R5_TODAY_Y    WX_PX(57)
+#define R5_DAYDATE_Y  WX_PX(108)
+#else
 #define R5_DAYNAME_Y              PBL_IF_ROUND_ELSE(94, 84)
-// Weekday label box offset from R5_DAYNAME_Y. Bold Gothic 18 capitals sit 7 to 17 rows down the
-// box, between the hairline and the discs.
-#define R5_DAYNAME_TEXT_DY (-5)
-// Rect keeps the weekday labels during the scroll and lowers them by this much at its end, so
-// their capitals end on rows 5 to 15, 4 rows above the discs.
-#define R5_DAYNAME_SCROLL_DY PBL_IF_ROUND_ELSE(0, 2)
 #define R5_ICON_CY           PBL_IF_ROUND_ELSE(130, 120) // icon row centre-y
-#define R5_ICON_SIZE         25
-#define R5_DISC_R            (R5_ICON_SIZE * 7 / 10) // 17 px
-#define R5_PRECIP_Y          150
 #define R5_GRAPH_TOP         PBL_IF_ROUND_ELSE(172, 166) // y of the warmest dot
 #define R5_GRAPH_BOT         PBL_IF_ROUND_ELSE(202, 202) // y of the coolest dot
-#define R5_DOT_R             5                           // outer coloured dot radius
-#define R5_DOT_INNER         2                           // hollow centre radius
 #define R5_HAIRLINE_Y        PBL_IF_ROUND_ELSE(88, 80)   // hairline rule under today header
 // The emery "today" banner blue. Used by BOTH the banner fill AND the icon crossfade's
 // erase-to-background — they MUST stay the same colour or the animated↔static icon fade
@@ -422,7 +436,19 @@ static void *s_select_exit_ctx;
 // Date and condition box top. Gothic 18 capitals start 7 rows down the box and descenders end
 // 20 rows down, 3 rows above the hairline.
 #define R5_DAYDATE_Y PBL_IF_ROUND_ELSE(64, 56)
+#endif
 
+// Weekday label box offset from R5_DAYNAME_Y. Bold Gothic 18 capitals sit 7 to 17 rows down the
+// box, between the hairline and the discs.
+#define R5_DAYNAME_TEXT_DY WX_PX(-5)
+// Rect keeps the weekday labels during the scroll and lowers them by this much at its end, so
+// their capitals end on rows 5 to 15, 4 rows above the discs.
+#define R5_DAYNAME_SCROLL_DY PBL_IF_ROUND_ELSE(0, 2)
+#define R5_ICON_SIZE         WX_PX(25)
+#define R5_DISC_R            (R5_ICON_SIZE * 7 / 10) // 17 px
+#define R5_PRECIP_Y          150
+#define R5_DOT_R             5 // outer coloured dot radius
+#define R5_DOT_INNER         2 // hollow centre radius
 // DOWN/UP header transition travel (emery / !PBL_ROUND). HEADER_TRAVEL slides the today
 // header (icon/temp/date/condition/hairline) fully off the top; SECTION_TRAVEL lifts the
 // 5-day fan+graph so its old top (day-names at R5_DAYNAME_Y) lands in the header's vacated
@@ -440,20 +466,29 @@ static void *s_select_exit_ctx;
 // circle's actual chord at its own top AND bottom edge. Lift 11px short of today's slot
 // puts day names at y37 (outer, bowed: 47) and discs at cy73 (outer 83) — the outer ink
 // clears the glass by 2px at its tightest point.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define R5_SCROLL_EXTRA_LIFT (R5_TODAY_Y - WX_PX(22))
+#else
 #define R5_SCROLL_EXTRA_LIFT PBL_IF_ROUND_ELSE(-8, 19)
+#endif
 #define R5_SECTION_TRAVEL    ((R5_DAYNAME_Y - R5_TODAY_Y) + R5_SCROLL_EXTRA_LIFT) // 82
 
 // Round stops its section lift 14px short (above), so the graph lands lower than on
 // emery and the stats band must follow it down or the two collide. Constant, not
 // scaled: the band only exists on the scrolled screen (at rest it is off the bottom).
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define R5_BAND_DY      (PBL_DISPLAY_HEIGHT - WX_PX(110) - 145)
+#define R5_BAND_ROW_GAP WX_PX(16)
+#else
 #define R5_BAND_DY PBL_IF_ROUND_ELSE(26, 0)
 // Emery packs the values 1px under the pill because it has no spare height. Round does —
 // open it to 8px so the percentages read as their own row, not a caption on the pill.
 #define R5_BAND_ROW_GAP PBL_IF_ROUND_ELSE(4, 0)
+#endif
 // Top of the percentages row on the scrolled screen. Bold Gothic 18 digits fill rows 7 to 17 of
 // it, so R5_STAT_ROW_INK_END is the first clear row below them.
-#define R5_STAT_ROW_Y       (164 + R5_BAND_DY + R5_BAND_ROW_GAP)
-#define R5_STAT_ROW_INK_END (R5_STAT_ROW_Y + 18)
+#define R5_STAT_ROW_Y       (145 + WX_PX(19) + R5_BAND_DY + R5_BAND_ROW_GAP)
+#define R5_STAT_ROW_INK_END (R5_STAT_ROW_Y + WX_PX(18))
 // Scrolled, round's graph must sit LOWER (the bowed outer discs drop into where the high
 // labels were — this is what made the temps overlap the icons) and SHORTER (the circle
 // closes in below). Both scale with the lift, so the mainscreen graph is untouched.
@@ -766,11 +801,12 @@ static void prv_start_header_transition(bool to_scrolled) {
 // masking it. Round uses a FULL SCREEN HEIGHT of lift, which is the robust statement of intent:
 // anything drawn inside the visible frame at scrolled rest is guaranteed off-top, whatever the
 // temperature spread does to the graph's height. Emery's 200 is untouched.
-#define R5_CLOCK_EXIT (R5_HEADER_TRAVEL + PBL_IF_ROUND_ELSE(PBL_DISPLAY_HEIGHT, 200))
+#define R5_CLOCK_EXIT \
+  (R5_HEADER_TRAVEL + (R5_READER ? PBL_DISPLAY_HEIGHT : PBL_IF_ROUND_ELSE(PBL_DISPLAY_HEIGHT, 200)))
 // Screen centre-y — the destination for the burst dot AND the whole report entry scene
 // (ball + unfolding paper). Was hardcoded to rect's 228/2, which put round's animation
 // 16px high and off the SELECT nub it is supposed to grow out of.
-#define R5_SCREEN_CY PBL_IF_ROUND_ELSE(130, 114)
+#define R5_SCREEN_CY (R5_READER ? PBL_DISPLAY_HEIGHT / 2 : PBL_IF_ROUND_ELSE(130, 114))
 // Dot centre on the scrolled screen, midway between the percentages and the bottom edge: 204 on
 // emery, 235 on round, where the display is still about 150px wide.
 #define R5_DOT_REST_Y ((R5_STAT_ROW_INK_END + PBL_DISPLAY_HEIGHT - 1) / 2)
@@ -1507,17 +1543,24 @@ static void prv_draw_flying_content(GContext *ctx) {
 // banner pill (the Health "TYPICAL" pill — rounded-rect, bold centred label — made thinner),
 // with the five per-day precip values aligned under their day columns beneath. The block
 // slides up from below into the gap on the same moook bounce.
-#define R5_STAT_PILL_H 18 // thinner than Health's ~35px pill
+#define R5_STAT_PILL_H WX_PX(18) // thinner than Health's ~35px pill
 static void prv_draw_stat_pill(GContext *ctx, const char *label, int y, int W, GColor fill) {
   // Pebble Health's pill geometry EXACTLY: a full-width rect inset on each side by
   // HEALTH_INSET = 18 + HEALTH_X_OFFSET/5, where HEALTH_X_OFFSET = (PBL_DISPLAY_WIDTH - 144)/2 —
   // i.e. 23px on emery's 200px width (health/ui.c). Corner radius 3, GCornersAll. `fill` is
   // per-metric (grey for wind, light blue for precip); black bold label.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  graphics_context_set_stroke_color(ctx, system_theme_get_fg_color());
+  graphics_draw_line(ctx, GPoint(WX_PX(10), y - WX_PX(9)), GPoint(W - WX_PX(10), y - WX_PX(9)));
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  const int inset = WX_PX(10);
+#else
   const int inset = 18 + (W - 144) / 2 / 5;
   const GRect pill = GRect(inset, y, W - 2 * inset, R5_STAT_PILL_H);
   graphics_context_set_fill_color(ctx, fill);
   graphics_fill_round_rect(ctx, &pill, 3, GCornersAll);
   graphics_context_set_text_color(ctx, GColorBlack);
+#endif
   // Vertically centre the label. graphics_draw_text top-aligns, and bold Gothic 18 carries 7px of
   // top padding inside its ascent, so
   // centring the line box reads low. Lift it by that asymmetry so the caps sit on the pill's
@@ -1542,7 +1585,7 @@ static void prv_draw_stat_row(GContext *ctx, const WeatherLocationForecast *fan,
       snprintf(buf, sizeof(buf), "--");
     else
       snprintf(buf, sizeof(buf), "%d%%", v);
-    graphics_draw_text(ctx, buf, vfont, GRect(col_x[i] - cw / 2, y, cw, 16),
+    graphics_draw_text(ctx, buf, vfont, GRect(col_x[i] - cw / 2, y, cw, R5_READER ? 40 : 16),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
   }
 }
@@ -1566,7 +1609,7 @@ static void prv_draw_bottom_stats(GContext *ctx, const WeatherLocationForecast *
     // Timeline's day-separator peek dot (the one that unwinds into "Tomorrow"/"Tuesday"): a 12px
     // circle, horizontally centred, resting in the gap under the percentages (R5_DOT_REST_Y).
     graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
-    graphics_fill_circle(ctx, GPoint(W / 2, R5_DOT_REST_Y + slide), 6);
+    graphics_fill_circle(ctx, GPoint(W / 2, R5_DOT_REST_Y + slide), WX_PX(6));
   }
 }
 
@@ -2039,17 +2082,17 @@ static void prv_draw_series_links(GContext *ctx, const int *colx, const int *y, 
 // Hollow ring dot: coloured ring, white centre (emery graph).
 static void prv_draw_ring_dot(GContext *ctx, GPoint p, GColor ring, GColor center) {
   graphics_context_set_fill_color(ctx, ring);
-  graphics_fill_circle(ctx, p, 4);
+  graphics_fill_circle(ctx, p, WX_PX(4));
   graphics_context_set_fill_color(ctx, center);
-  graphics_fill_circle(ctx, p, 2);
+  graphics_fill_circle(ctx, p, WX_PX(2));
 }
 
 // Centred bold temp numeral ("%d\xC2\xB0") in a 52px box.
 static void prv_draw_temp_centered(GContext *ctx, int temp, GFont font, int cx, int y) {
   char b[8];
   snprintf(b, sizeof(b), "%d\xC2\xB0", temp);
-  graphics_draw_text(ctx, b, font, GRect(cx - 26, y, 52, 22), GTextOverflowModeTrailingEllipsis,
-                     GTextAlignmentCenter, nullptr);
+  graphics_draw_text(ctx, b, font, GRect(cx - WX_PX(26), y, WX_PX(52), WX_PX(22)),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
 }
 
 // Fold min/max over the masked entries of v[0..n); *have tracks whether any seen yet.
@@ -2101,6 +2144,11 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
       clock_copy_time_string(s_time_str, sizeof(s_time_str));
       s_time_min = cur_min;
     }
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    char city[32];
+    prv_clock_loc_city(city, sizeof(city), s_list->days[0].location_name);
+    expanded_view_draw_reader_header(ctx, W, GPoint(0, -hs), city, s_time_str);
+#else
     GFont sb_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
     const int sb_fh = fonts_get_font_height(sb_font);
     const int sb_ty =
@@ -2126,6 +2174,7 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
       graphics_draw_text(ctx, s_time_str, sb_font, GRect(0, sb_ty, W, sb_fh),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
     }
+#endif
   }
 #endif
   // the strip STARTS AT TODAY — the header above shows conditions RIGHT NOW
@@ -2163,7 +2212,7 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
       col_low[i] = W / 2 - (n - 1) * step_low / 2 + i * step_low;
     }
   }
-  const int box_w = 52; // text box; centred short text never overlaps neighbours
+  const int box_w = WX_PX(52); // text box; centred short text never overlaps neighbours
   // Gothic 18 is the system Caption font at the large content size, the smallest it uses.
   // The weekday labels use its bold.
   GFont caption_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
@@ -2205,7 +2254,7 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
     s_list->today_icon_x = R5_TODAY_X;
 #if !PBL_ROUND
     const GSize dsz = graphics_text_layout_get_content_size(
-        daydate, caption_font, GRect(0, 0, W, 24), GTextOverflowModeTrailingEllipsis,
+        daydate, caption_font, GRect(0, 0, W, WX_PX(24)), GTextOverflowModeTrailingEllipsis,
         GTextAlignmentLeft);
     s_list->today_icon_x = R5_TODAY_X + (dsz.w - R5_TODAY_ICON) / 2;
     if (s_list->today_icon_x < R5_TODAY_X)
@@ -2305,10 +2354,12 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
   // Emery: FLAT BLACK LECO on the white page — the Timeline sloth-screen grammar: black
   // type directly on the field, white reserved for fills inside the black-inked artwork.
   // Right margin equals the icon's left margin (R5_TODAY_X).
-  graphics_draw_text(
-      ctx, tnow, fonts_get_system_font(FONT_KEY_LECO_36_BOLD_NUMBERS),
-      GRect(W - R5_TODAY_X - 120, R5_TODAY_Y - 2 - hs, 120, 44), // -2: LECO parks low
-      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+  graphics_draw_text(ctx, tnow,
+                     fonts_get_system_font(R5_READER ? FONT_KEY_LECO_60_NUMBERS_AM_PM
+                                                     : FONT_KEY_LECO_36_BOLD_NUMBERS),
+                     GRect(W - R5_TODAY_X - WX_PX(120), R5_TODAY_Y - 2 - hs, WX_PX(120),
+                           WX_PX(44)), // -2: LECO parks low
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
 #endif
   char cond[32];
   snprintf(cond, sizeof(cond), "%s",
@@ -2325,20 +2376,22 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
   // 77px and the box on emery is at least 82px. Longer phrases from the phone end in an ellipsis.
   const int cond_l = PBL_IF_ROUND_ELSE(110, s_list->today_cond_x);
   const int cond_r = PBL_IF_ROUND_ELSE(230, W - R5_TODAY_X);
-  graphics_draw_text(ctx, cond, caption_font, GRect(cond_l, R5_DAYDATE_Y - hs, cond_r - cond_l, 22),
+  graphics_draw_text(ctx, cond, caption_font,
+                     GRect(cond_l, R5_DAYDATE_Y - hs, cond_r - cond_l, WX_PX(22)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
   graphics_context_set_text_color(ctx, page_fg); // foreground on the page
   // Date: left box, left-aligned (the today icon above is centred over this string).
   graphics_draw_text(ctx, daydate, caption_font,
                      GRect(PBL_IF_ROUND_ELSE(30, R5_TODAY_X), R5_DAYDATE_Y - hs,
-                           PBL_IF_ROUND_ELSE(95, W / 2 - R5_TODAY_X), 22),
+                           PBL_IF_ROUND_ELSE(95, W / 2 - R5_TODAY_X), WX_PX(22)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
 
   // Hairline rule separating the today header from the 5-day fan (timeline-card idiom).
-  graphics_context_set_stroke_color(ctx, GColorLightGray);
+  const int rule_inset = R5_READER ? WX_PX(10) : PBL_IF_ROUND_ELSE(40, 8);
+  graphics_context_set_stroke_color(ctx, R5_READER ? page_fg : GColorLightGray);
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, GPoint(PBL_IF_ROUND_ELSE(40, 8), R5_HAIRLINE_Y - hs),
-                     GPoint(W - PBL_IF_ROUND_ELSE(40, 8), R5_HAIRLINE_Y - hs));
+  graphics_draw_line(ctx, GPoint(rule_inset, R5_HAIRLINE_Y - hs),
+                     GPoint(W - rule_inset, R5_HAIRLINE_Y - hs));
 
   // ---- Per-day fan column: weekday, disc + icon, precip % ----
   for (int i = 0; i < n; i++) {
@@ -2351,7 +2404,7 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
     if (!R5_DAYNAME_SCROLL_HIDE || ss * 4 < R5_SECTION_TRAVEL) {
       const int name_y = R5_DAYNAME_Y + R5_DAYNAME_TEXT_DY +
                          R5_DAYNAME_SCROLL_DY * ss / R5_SECTION_TRAVEL - ss + bow;
-      graphics_draw_text(ctx, weekday, day_font, GRect(cx - box_w / 2, name_y, box_w, 22),
+      graphics_draw_text(ctx, weekday, day_font, GRect(cx - box_w / 2, name_y, box_w, WX_PX(22)),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
     }
 
@@ -2476,7 +2529,7 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
     // stays a per-frame constant the whole fan scrolls by.
     const int H = layer_get_bounds(s_list->canvas).size.h;
     const int band_top_scr = R5_ICON_CY + R5_DISC_R - ss;
-    const int band_bot_scr = H - (H - 145) * ss / R5_SECTION_TRAVEL;
+    const int band_bot_scr = H - (H - (145 + R5_BAND_DY)) * ss / R5_SECTION_TRAVEL;
     const int avail_mid = (band_top_scr + band_bot_scr) / 2 + ss;
     const int gshift = avail_mid - dot_mid - 1;
     for (int i = 0; i < n; i++) {
@@ -2487,27 +2540,31 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
     // High (warm) and low (cold) links match in weight (2px) — the low one was previously a
     // thin recessive line that vanished on the real display. High link = muted Windsor Tan;
     // low link = blue.
-    graphics_context_set_stroke_width(ctx, 2);
-    prv_draw_series_links(ctx, col_low, yl, okl, n, GColorBlue);
-    prv_draw_series_links(ctx, col_high, yh, okh, n, GColorWindsorTan);
+    graphics_context_set_stroke_width(ctx, R5_READER ? 1 : 2);
+    const GColor low = R5_READER ? page_fg : GColorBlue;
+    const GColor high = R5_READER ? page_fg : GColorOrange;
+    prv_draw_series_links(ctx, col_low, yl, okl, n, low);
+    prv_draw_series_links(ctx, col_high, yh, okh, n, R5_READER ? page_fg : GColorWindsorTan);
     // Low dots match the high dots: hollow ring with a black/white centre — blue ring for the lows.
     const GColor dot_center = system_theme_get_bg_color(); // syscall: once
     for (int i = 0; i < n; i++) {
       if (okl[i])
-        prv_draw_ring_dot(ctx, GPoint(col_low[i], yl[i]), GColorBlue, dot_center);
+        prv_draw_ring_dot(ctx, GPoint(col_low[i], yl[i]), low, dot_center);
     }
     for (int i = 0; i < n; i++) {
       if (okh[i])
-        prv_draw_ring_dot(ctx, GPoint(col_high[i], yh[i]), GColorOrange, dot_center);
+        prv_draw_ring_dot(ctx, GPoint(col_high[i], yh[i]), high, R5_READER ? high : dot_center);
     }
     // High above its dot, low below it. Bold Gothic 18 digits run 7 to 17 rows down their box:
     // 2 rows clear above the high dot, 4 below the low.
     graphics_context_set_text_color(ctx, page_fg);
     for (int i = 0; i < n; i++) {
       if (okh[i])
-        prv_draw_temp_centered(ctx, th[i], day_font, col_high[i], yh[i] - 24);
+        prv_draw_temp_centered(ctx, th[i], day_font, col_high[i],
+                               yh[i] - (R5_READER ? WX_PX(31) : 24));
       if (okl[i])
-        prv_draw_temp_centered(ctx, tl[i], day_font, col_low[i], yl[i] + 2);
+        prv_draw_temp_centered(ctx, tl[i], R5_READER ? caption_font : day_font, col_low[i],
+                               yl[i] + (R5_READER ? WX_PX(8) : 2));
     }
   }
   // Bottom-gap banner stats (the PRECIPITATION pill with per-day values), slid up
@@ -2756,8 +2813,8 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
   int rh = s_list->row_height;
   const int side_inset = ROUND_SIDE_INSET;
   const int icon_x = ICON_X + side_inset;
-  const int day_label_x = DAY_LABEL_X + side_inset;
-  const int right_margin = CONDITION_RIGHT_MARGIN + side_inset;
+  const int day_label_x = READER_LIST ? 90 : DAY_LABEL_X + side_inset;
+  const int right_margin = READER_LIST ? 20 : CONDITION_RIGHT_MARGIN + side_inset;
   for (int i = 0; i < (int)s_list->num_days; i++) {
     int ry = LIST_TOP_Y + i * rh - off;
     if (ry + rh <= LIST_TOP_Y || ry >= H)
@@ -2786,6 +2843,27 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
                         false /* rows sit on the white field */);
     }
 
+#if READER_LIST
+    graphics_context_set_text_color(ctx, page_fg);
+    int text_w = W - day_label_x - 190;
+    graphics_draw_text(ctx, f->label ?: "", s_list->day_font,
+                       GRect(day_label_x, ry + 10, text_w, 38), GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentLeft, nullptr);
+    graphics_draw_text(ctx, s_list->condition_str[i], fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(day_label_x, ry + 49, text_w, 34), GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentLeft, nullptr);
+    for (int j = 0; j < 2; j++) {
+      int temp = j ? f->today_low : f->today_high;
+      char value[10] = "--";
+      if (temp != WEATHER_SERVICE_LOCATION_FORECAST_UNKNOWN_TEMP) {
+        snprintf(value, sizeof(value), "%d°", temp);
+      }
+      graphics_draw_text(ctx, value, j ? s_list->condition_font : s_list->day_font,
+                         GRect(W - right_margin - (2 - j) * 80, ry + 28, 80, 40),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+    }
+    continue;
+#endif
     // Vertical text baseline — subtract 3px to correct for GOTHIC_18 internal top padding
     // so glyphs are visually centred in the row rather than sitting low.
     int ty = ry + (rh - 18) / 2 - 3;
@@ -2821,6 +2899,13 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
   }
 
+#if READER_LIST
+  char reader_time_str[16];
+  clock_copy_time_string(reader_time_str, sizeof(reader_time_str));
+  expanded_view_draw_reader_header(ctx, W, GPoint(0, 0), s_list->days[0].location_name ?: "",
+                                   reader_time_str);
+  return;
+#endif
   // Scroll indicator
   int max_s = prv_max_scroll();
   if (max_s > 0) {
@@ -2897,7 +2982,8 @@ static bool prv_today_animated(void) {
 // Any interaction resets the 10s power-save countdown and, if the icon had already frozen
 // to its static state, wakes the colour animation back up.
 static void prv_note_icon_interaction(void) {
-  if (!prv_today_animated())
+  // On e-paper keep the native vector icon instead of cycling the watch animation.
+  if (R5_READER || !prv_today_animated())
     return;
   s_list->idle_ticks = 0;
   if (s_list->icon_fade < R5_FADE_MAX) {
@@ -3226,8 +3312,15 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
     int16_t dy = event->y - s_list->touch_start_y;
     int16_t adx = dx < 0 ? -dx : dx;
     int16_t ady = dy < 0 ? -dy : dy;
-    if (adx <= SWIPE_THRESHOLD && ady <= SWIPE_THRESHOLD)
-      return; // tap — no action here
+    if (adx <= SWIPE_THRESHOLD && ady <= SWIPE_THRESHOLD) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      if (s_list->header_shown && s_list->touch_start_x < READER_BACK_WIDTH &&
+          s_list->touch_start_y < READER_MENU_HEADER_HEIGHT) {
+        prv_click_back(nullptr, nullptr);
+      }
+#endif
+      return;
+    }
     if (ady >= adx) {
       // Vertical swipe follows the finger: UP pulls the deeper screens up (scrolled stats,
       // then the clock burst — the DOWN button); DOWN backs out (rest, then the card — UP).
@@ -3502,7 +3595,7 @@ static void prv_window_load(Window *window) {
 #ifdef CONFIG_TOUCH
   s_list->header_shown = true; // State A: today header visible (calloc zeroed header_scroll)
   s_list->header_scroll = 0;
-  if (s_list->num_days > 0 &&
+  if (!R5_READER && s_list->num_days > 0 &&
       (prv_header_type() == WeatherType_Sun || prv_header_type() == WeatherType_PartlyCloudy ||
        prv_header_type() == WeatherType_CloudyDay || prv_header_type() == WeatherType_LightRain ||
        prv_header_type() == WeatherType_HeavyRain || prv_header_type() == WeatherType_LightSnow ||
@@ -3541,8 +3634,8 @@ static void prv_window_appear(Window *window) {
   // First-entry clock-slot intro: show the active location for 2s, then swap to the
   // time (sunset-card swap). Latched once per app run.
 #if defined(CONFIG_TOUCH) && !PBL_ROUND
-  if (s_list && !s_list->clock_loc_done && s_list->num_days > 0 && s_list->days[0].location_name &&
-      s_list->days[0].location_name[0]) {
+  if (!R5_READER && s_list && !s_list->clock_loc_done && s_list->num_days > 0 &&
+      s_list->days[0].location_name && s_list->days[0].location_name[0]) {
     s_list->clock_loc_done = true;
     s_list->clock_loc_show = true;
     prv_clock_loc_hold();

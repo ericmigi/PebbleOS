@@ -50,6 +50,17 @@ static const DateSelectionSizeConfig *s_date_selection_configs[NumPreferredConte
 };
 
 static const DateSelectionSizeConfig *prv_config(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  static const DateSelectionSizeConfig reader = {
+    .year_cell_width = 176,
+    .month_cell_width = 112,
+    .day_cell_width = 112,
+    .cell_padding = 12,
+    .top_offset = 344,
+    .label_origin_y = 220,
+  };
+  return &reader;
+#endif
   const PreferredContentSize default_size =
       system_theme_get_default_content_size_for_runtime_platform();
   return s_date_selection_configs[default_size];

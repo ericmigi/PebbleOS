@@ -21,7 +21,7 @@ typedef struct {
   TextLayer text_time_layer;
   Layer line_layer;
   char time_text[6];
-  char date_text[13];
+  char date_text[32];
 } TicTocData;
 
 static void prv_line_layer_update_callback(Layer *me, GContext *ctx) {
@@ -30,6 +30,10 @@ static void prv_line_layer_update_callback(Layer *me, GContext *ctx) {
   GRect unobstructed_bounds;
   layer_get_unobstructed_bounds(me, &unobstructed_bounds);
 
+#ifdef CONFIG_READER_GREY
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, &GRect(96, unobstructed_bounds.size.h / 2 - 24, bounds.size.w - 192, 3));
+#else
   // Calculate how much we need to shift up
   int16_t obstruction = bounds.size.h - unobstructed_bounds.size.h;
   int16_t extra_shift = obstruction > 0 ? 10 : 0;
@@ -38,6 +42,7 @@ static void prv_line_layer_update_callback(Layer *me, GContext *ctx) {
   graphics_context_set_stroke_color(ctx, GColorWhite);
   graphics_draw_line(ctx, GPoint(8, line_y), GPoint(131, line_y));
   graphics_draw_line(ctx, GPoint(8, line_y + 1), GPoint(131, line_y + 1));
+#endif
 }
 
 static void prv_update_layer_positions(void) {
@@ -49,6 +54,11 @@ static void prv_update_layer_positions(void) {
   GRect unobstructed_bounds;
   layer_get_unobstructed_bounds(window_layer, &unobstructed_bounds);
 
+#ifdef CONFIG_READER_GREY
+  const int mid = unobstructed_bounds.size.h / 2;
+  layer_set_frame(&data->text_date_layer.layer, &GRect(16, mid - 100, bounds.size.w - 32, 60));
+  layer_set_frame(&data->text_time_layer.layer, &GRect(16, mid - 34, bounds.size.w - 32, 130));
+#else
   // Calculate how much we need to shift up (maintains spacing between elements)
   int16_t obstruction = bounds.size.h - unobstructed_bounds.size.h;
   // Add extra shift when obstructed to reduce bottom padding
@@ -63,6 +73,7 @@ static void prv_update_layer_positions(void) {
   layer_get_frame(&data->text_time_layer.layer, &time_frame);
   time_frame.origin.y = 92 - obstruction + extra_shift;
   layer_set_frame(&data->text_time_layer.layer, &time_frame);
+#endif
 
   layer_mark_dirty(&data->line_layer);
 }
@@ -118,6 +129,15 @@ static void prv_init(void) {
   text_layer_set_background_color(&data->text_time_layer, GColorClear);
   text_layer_set_font(&data->text_time_layer,
                       fonts_get_system_font(FONT_KEY_ROBOTO_BOLD_SUBSET_49));
+#ifdef CONFIG_READER_GREY
+  window_set_background_color(&data->window, GColorWhite);
+  text_layer_set_text_color(&data->text_date_layer, GColorBlack);
+  text_layer_set_text_color(&data->text_time_layer, GColorBlack);
+  text_layer_set_text_alignment(&data->text_date_layer, GTextAlignmentCenter);
+  text_layer_set_text_alignment(&data->text_time_layer, GTextAlignmentCenter);
+  text_layer_set_font(&data->text_date_layer, fonts_get_system_font(FONT_KEY_GOTHIC_28));
+  text_layer_set_font(&data->text_time_layer, fonts_get_system_font(FONT_KEY_READER_CLOCK_104));
+#endif
   layer_add_child(&data->window.layer, &data->text_time_layer.layer);
 
   layer_init(&data->line_layer, &data->window.layer.frame);

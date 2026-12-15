@@ -15,6 +15,9 @@ const PebbleProcessMd *tictoc_get_app_info(void) {
                0xdc, 0x59},
           .main_func = tictoc_main,
           .process_type = ProcessTypeWatchface,
+#ifdef CONFIG_READER_GREY
+          .whole_display = true,
+#endif
         },
     .icon_resource_id = RESOURCE_ID_MENU_ICON_TICTOC_WATCH,
     .name = "TicToc",

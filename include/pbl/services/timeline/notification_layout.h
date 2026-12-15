@@ -28,11 +28,17 @@
  * @brief Banner height of notification and reminder layouts on rectangular displays, excluding
  * the status bar; the top and bottom banners have the same size.
  */
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define LAYOUT_BANNER_HEIGHT_RECT  84
+#define NOTIFICATION_FOOTER_HEIGHT 72
+#define NOTIFICATION_ACTION_WIDTH  176
+#else
 #define LAYOUT_BANNER_HEIGHT_RECT                                                               \
   PREFERRED_CONTENT_SIZE_SWITCH(                                                                \
       PreferredContentSizeDefault,     /* This is the same as Medium until Small is designed */ \
       /* small */ 36, /* medium */ 36, /* large */                                              \
       29, /* This is the same as Large until ExtraLarge is designed */ /* extralarge */ 29)
+#endif
 /** @brief Height of the top banner on round displays, including the status bar. */
 #define LAYOUT_TOP_BANNER_HEIGHT_ROUND 60
 /** @brief Height of the bottom banner on round displays. */
@@ -153,10 +159,17 @@ typedef struct {
 static const TimelineResourceId NOTIF_FALLBACK_ICON = TIMELINE_RESOURCE_NOTIFICATION_GENERIC;
 /** @brief Icon of reminders without one. */
 static const TimelineResourceId REMINDER_FALLBACK_ICON = TIMELINE_RESOURCE_NOTIFICATION_REMINDER;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define NOTIFICATION_ICON_RESOURCE_SIZE TimelineResourceSizeSmall
+#define NOTIFICATION_ICON_HEIGHT        ATTRIBUTE_ICON_SMALL_SIZE_PX
+#define NOTIFICATION_ICON_SIZE          TIMELINE_SMALL_RESOURCE_SIZE
+#else
+#define NOTIFICATION_ICON_RESOURCE_SIZE TimelineResourceSizeTiny
 /** @brief Height of the tiny icon in the notification banner. */
-#define NOTIFICATION_TINY_RESOURCE_HEIGHT (ATTRIBUTE_ICON_TINY_SIZE_PX)
+#define NOTIFICATION_ICON_HEIGHT        (ATTRIBUTE_ICON_TINY_SIZE_PX)
 /** @brief Size of the tiny icon in the notification banner; some icons are 30 px wide. */
-#define NOTIFICATION_TINY_RESOURCE_SIZE (GSize(30, NOTIFICATION_TINY_RESOURCE_HEIGHT))
+#define NOTIFICATION_ICON_SIZE          (GSize(30, NOTIFICATION_ICON_HEIGHT))
+#endif
 /**
  * @brief Vertical adjustment of the banner icon.
  *
@@ -169,8 +182,8 @@ static const TimelineResourceId REMINDER_FALLBACK_ICON = TIMELINE_RESOURCE_NOTIF
       /* small */ -1, /* medium */ -1, /* large */                                              \
       -2, /* This is the same as Large until ExtraLarge is designed */ /* extralarge */ -2)
 /** @brief Vertical position of the banner icon within the layout. */
-#define CARD_ICON_UPPER_PADDING                                          \
-  ((LAYOUT_TOP_BANNER_HEIGHT - NOTIFICATION_TINY_RESOURCE_HEIGHT) / 2) + \
+#define CARD_ICON_UPPER_PADDING                                 \
+  ((LAYOUT_TOP_BANNER_HEIGHT - NOTIFICATION_ICON_HEIGHT) / 2) + \
       NOTIFICATION_TINY_RESOURCE_VERTICAL_OFFSET
 
 /**

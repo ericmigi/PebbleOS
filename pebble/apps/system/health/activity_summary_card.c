@@ -8,6 +8,8 @@
 #include "progress.h"
 #include "ui.h"
 
+#include <string.h>
+
 #include <pbl/i18n/i18n.h>
 #include <pbl/services/clock.h>
 #include <pbl/util/size.h>
@@ -32,6 +34,9 @@
 typedef struct HealthActivitySummaryCardData {
   HealthData *health_data;
   HealthProgressBar progress_bar;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  HealthProgressSegment segments[PBL_ARRAY_SIZE(s_activity_summary_progress_segments)];
+#endif
   KinoReel *icon;
   int32_t current_steps;
   int32_t typical_steps;
@@ -89,7 +94,11 @@ static void prv_render_progress_bar(GContext *ctx, Layer *base_layer) {
 static void prv_render_icon(GContext *ctx, Layer *base_layer) {
   HealthActivitySummaryCardData *data = layer_get_data(base_layer);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int y = 276;
+#else
   const int y = PBL_IF_RECT_ELSE(PBL_IF_BW_ELSE(43, 38), 43) + HEALTH_Y_OFFSET;
+#endif
   const int x_center_offset = PBL_IF_BW_ELSE(19, 18);
   kino_reel_draw(data->icon, ctx, GPoint(base_layer->bounds.size.w / 2 - x_center_offset, y));
 }
@@ -159,6 +168,10 @@ static void prv_base_layer_update_proc(Layer *base_layer, GContext *ctx) {
   data->typical_steps_bin_minute = health_data_steps_get_current_average_minute(data->health_data);
   data->daily_average_steps = health_data_steps_get_cur_wday_average(data->health_data);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_header(ctx, base_layer, base_layer->bounds.size.w,
+                               pbl_i18n_get("Steps", base_layer));
+#endif
   prv_render_icon(ctx, base_layer);
 
   prv_render_progress_bar(ctx, base_layer);
@@ -191,6 +204,19 @@ Layer *health_activity_summary_card_create(HealthData *health_data) {
     },
   };
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // The monochrome template uses absolute positions on a 144 × 168 watch.
+  HealthActivitySummaryCardData *data = health_activity_summary_card_data;
+  memcpy(data->segments, s_activity_summary_progress_segments, sizeof(data->segments));
+  data->progress_bar.segments = data->segments;
+  for (int i = 0; i < data->progress_bar.num_segments; ++i) {
+    for (int j = 0; j < 4; ++j) {
+      GPoint *point = &data->segments[i].points[j];
+      point->x = PBL_DISPLAY_WIDTH / 2 + (point->x - 72) * 3;
+      point->y = 294 + (point->y - 52) * 3;
+    }
+  }
+#endif
   return base_layer;
 }
 

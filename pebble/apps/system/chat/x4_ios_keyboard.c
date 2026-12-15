@@ -883,6 +883,10 @@ static int prv_hit_test_key(const kb_key_t *keys, unsigned nkeys, int x, int ly,
 }
 
 static void prv_resolve_native_xy(const TouchEvent *event, int16_t *out_x, int16_t *out_y) {
+#ifndef CONFIG_FRAMEBUFFER_SCALE2
+  *out_x = event->x;
+  *out_y = event->y;
+#else
   int16_t nx = (int16_t)(event->x * 2);
   int16_t ny = (int16_t)(event->y * 2);
 #ifdef CONFIG_TOUCH
@@ -897,6 +901,7 @@ static void prv_resolve_native_xy(const TouchEvent *event, int16_t *out_x, int16
 #endif
   *out_x = nx;
   *out_y = ny;
+#endif
 }
 
 static void prv_apply_quicktype_slot(int slot) {
@@ -987,7 +992,7 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
   if (!s_kb.open || !ctx)
     return;
 
-  GBitmap *cap = graphics_private_capture_frame_buffer(ctx);
+  GBitmap *cap = graphics_capture_frame_buffer(ctx);
   if (!cap)
     return;
   GBitmap stored = gbitmap_is_scaled2(cap) ? gbitmap_scaled2_get_stored(cap) : *cap;

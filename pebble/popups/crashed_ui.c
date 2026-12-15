@@ -72,7 +72,11 @@ static void prv_worker_crash_click_config_provider(void *context) {
 static void prv_configure_crash_dialog(Dialog *dialog, const char *crash_reason) {
   dialog_set_text(dialog, pbl_i18n_get(crash_reason, dialog));
   pbl_i18n_free(crash_reason, dialog);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_LARGE);
+#else
   dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_TINY);
+#endif
   dialog_set_vibe(dialog, true);
 }
 
@@ -153,6 +157,11 @@ static void prv_push_reset_dialog(void *context) {
   const char *crash_reason = context;
 
   ExpandableDialog *expandable_dialog = expandable_dialog_create("Reset");
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  expandable_dialog_set_header(
+      expandable_dialog,
+      pbl_i18n_get("Bug report", expandable_dialog_get_dialog(expandable_dialog)));
+#endif
   prv_configure_crash_dialog(expandable_dialog_get_dialog(expandable_dialog), crash_reason);
   expandable_dialog_show_action_bar(expandable_dialog, false);
   expandable_dialog_push(expandable_dialog, prv_get_window_stack());

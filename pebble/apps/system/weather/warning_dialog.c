@@ -3,7 +3,10 @@
 
 #include "warning_dialog.h"
 
+#include <pbl/i18n/i18n.h>
+
 #include <applib/app_malloc.h>
+#include <applib/fonts/fonts.h>
 #include <applib/ui/dialogs/dialog.h>
 #include <applib/ui/dialogs/expandable_dialog.h>
 
@@ -16,6 +19,9 @@ static void prv_warning_dialog_unload(void *context) {
   if (data->dismissed_cb) {
     data->dismissed_cb();
   }
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_i18n_free_all(data);
+#endif
   app_free(data);
 }
 
@@ -33,6 +39,12 @@ WeatherAppWarningDialog *weather_app_warning_dialog_push(
   dialog_set_destroy_on_pop(dialog, false);
   dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_TINY);
   dialog_set_text(dialog, localized_string);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  expandable_dialog_set_header(expandable_dialog, pbl_i18n_get("Weather", data));
+  expandable_dialog_set_header_font(expandable_dialog,
+                                    fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
+  expandable_dialog_set_body_font(expandable_dialog, fonts_get_system_font(FONT_KEY_GOTHIC_18));
+#endif
   const DialogCallbacks callbacks = {
     .unload = prv_warning_dialog_unload,
   };

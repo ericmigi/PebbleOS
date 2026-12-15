@@ -43,7 +43,12 @@ void scroll_layer_touch_handle_snap(ScrollLayer *scroll_layer, GPoint base, GPoi
 //! ends softly instead of stopping dead.
 #define TOUCH_FLING_MIN_VELOCITY_PX_S 250
 #define TOUCH_FLING_MAX_VELOCITY_PX_S 3600
-#define TOUCH_FLING_TAU_MS            240
+#ifdef CONFIG_READER_GREY
+// Allow enough coast frames for a flick to remain visible on the slower panel.
+#define TOUCH_FLING_TAU_MS 400
+#else
+#define TOUCH_FLING_TAU_MS 240
+#endif
 #define TOUCH_FLING_MIN_DURATION_MS   100
 #define TOUCH_FLING_MAX_DURATION_MS   (3 * TOUCH_FLING_TAU_MS)
 #define TOUCH_FLING_MIN_DISTANCE_PX   3

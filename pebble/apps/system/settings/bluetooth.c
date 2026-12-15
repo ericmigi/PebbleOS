@@ -301,6 +301,9 @@ static void draw_stored_remote_item(GContext *ctx, const Layer *cell_layer, uint
 #if PBL_RECT
 static int16_t prv_get_row_base_height(SettingsBluetoothData *data, uint16_t row) {
   int16_t height = menu_cell_basic_cell_height();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  height += 16;
+#endif
   return height;
 }
 
@@ -332,7 +335,7 @@ static int16_t prv_get_hint_height(SettingsBluetoothData *data, uint16_t row, GF
     return 0;
   }
   const int16_t max_height =
-      PBL_DISPLAY_HEIGHT - STATUS_BAR_LAYER_HEIGHT - prv_get_row_base_height(data, row);
+      PBL_DISPLAY_HEIGHT - MENU_STATUS_BAR_HEIGHT - prv_get_row_base_height(data, row);
   *font = system_theme_get_font(TextStyleFont_MenuCellSubtitle);
   int16_t height = prv_get_hint_height_for_font(data, *font);
   if (height > max_height) {

@@ -16,6 +16,9 @@
 
 #include <applib/applib_malloc.auto.h>
 #include <applib/graphics/graphics.h>
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+#include <applib/graphics/text_detail.h>
+#endif
 #include <applib/legacy2/ui/menu_layer_legacy2.h>
 #include <applib/ui/animation_timing.h>
 #include <applib/ui/click.h>
@@ -67,7 +70,11 @@ static bool prv_cancel_selection_animation(MenuLayer *menu_layer);
 // that needs to be drawn, until all visible rows have been drawn.
 
 //! How long the scrollbar overlay stays visible after the last touch scroll movement.
+#ifdef CONFIG_READER_GREY
+#define MENU_LAYER_SCROLLBAR_HIDE_TIMEOUT_MS 350
+#else
 #define MENU_LAYER_SCROLLBAR_HIDE_TIMEOUT_MS  1000
+#endif
 #define MENU_LAYER_SCROLLBAR_WIDTH            3
 #define MENU_LAYER_SCROLLBAR_MARGIN           1
 #define MENU_LAYER_SCROLLBAR_MIN_THUMB_HEIGHT 8
@@ -611,7 +618,21 @@ static void prv_prepare_and_draw_row(GContext *ctx, MenuLayer *menu_layer, Layer
   ctx->draw_state.drawing_box.origin.y += menu_layer->animation.cell_content_origin_offset_y;
 
   // Call the client, to ask to draw the row:
-  menu_layer->callbacks.draw_row(ctx, cell_layer, &cursor->index, menu_layer->callback_context);
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  const bool cache = !highlight && !menu_layer->center_focused &&
+                     !menu_layer->overscroll_stretched && !menu_layer->callbacks.draw_background &&
+                     !menu_layer->scrollbar_hidden;
+  const uint32_t index = ((uint32_t)cursor->index.section << 16) | cursor->index.row;
+  if (!cache || !menu_layer->scrollbar_visible || !menu_layer->scrollbar_hide_timer ||
+      !reader_menu_row(ctx, menu_layer, index, true)) {
+#endif
+    menu_layer->callbacks.draw_row(ctx, cell_layer, &cursor->index, menu_layer->callback_context);
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+    if (cache) {
+      reader_menu_row(ctx, menu_layer, index, false);
+    }
+  }
+#endif
 
   ctx->draw_state.drawing_box.origin.y = draw_box_origin_y;
   cell_layer->bounds = prev_bounds;

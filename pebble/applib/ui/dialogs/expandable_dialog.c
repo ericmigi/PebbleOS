@@ -118,7 +118,10 @@ static void prv_expandable_dialog_load(Window *window) {
   uint16_t action_bar_offset = show_action_bar * ACTION_BAR_WIDTH;
   const bool action_bar_on_right = action_bar_layer_is_on_right();
   uint16_t content_x_start = (show_action_bar && !action_bar_on_right) ? action_bar_offset : 0;
-  const uint16_t left_margin_px = show_action_bar ? SM_LEFT_MARGIN_PX : NM_LEFT_MARGIN_PX;
+  uint16_t left_margin_px = show_action_bar ? SM_LEFT_MARGIN_PX : NM_LEFT_MARGIN_PX;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  left_margin_px = 24;
+#endif
   const uint16_t right_margin_px = left_margin_px;
 
   uint16_t x = content_x_start;
@@ -141,6 +144,9 @@ static void prv_expandable_dialog_load(Window *window) {
   uint16_t icon_offset =
       icon ? PBL_MAX((int16_t)ICON_TOP_MARGIN_PX - (int16_t)status_layer_offset, 0) : 0;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  icon_offset = 32;
+#endif
   x = 0;
   y = status_layer_offset;
   w = frame.size.w;
@@ -166,11 +172,15 @@ static void prv_expandable_dialog_load(Window *window) {
   const uint16_t content_w = frame.size.w - right_margin_px - left_margin_px - action_bar_offset;
   const GTextAlignment alignment = GTextAlignmentLeft;
 #endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int text_origin = icon_offset + icon_size.h + (icon ? 16 : 0);
+#else
+  const int text_origin = icon ? icon_offset + icon_size.h : -6;
+#endif
   if (has_header) {
-    const uint16_t HEADER_OFFSET = 6;
     x = content_x;
     w = content_w;
-    y = icon ? icon_offset + icon_size.h : -HEADER_OFFSET;
+    y = text_origin;
 
     TextLayer *header_layer = &expandable_dialog->header_layer;
     text_layer_init_with_parameters(header_layer, &GRect(x, y, w, header_content_height),
@@ -188,15 +198,17 @@ static void prv_expandable_dialog_load(Window *window) {
     // by adjusting our height variable that is passed to the body layer
     GSize header_size = text_layer_get_content_size(ctx, header_layer);
     header_size.h += 4;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    header_size.h += 12;
+#endif
     header_size.w = w;
     header_content_height = header_size.h;
     text_layer_set_size(header_layer, header_size);
   }
 
   // Set up the text.
-  const uint16_t TEXT_OFFSET = 6;
   x = content_x;
-  y = (icon ? icon_offset + icon_size.h : -TEXT_OFFSET) + header_content_height;
+  y = text_origin + header_content_height;
   w = content_w;
   h = INT16_MAX; // height is clamped to content size
   GFont font = expandable_dialog->body_font;
@@ -221,6 +233,9 @@ static void prv_expandable_dialog_load(Window *window) {
   uint16_t scroll_height = icon_offset + icon_size.h + header_content_height + text_content_height +
                            (icon ? BOTTOM_MARGIN_PX : 0);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  scroll_height = y + text_content_height + 32;
+#endif
   scroll_layer_set_content_size(scroll_layer, GSize(frame.size.w, scroll_height));
   scroll_layer_set_shadow_hidden(scroll_layer, true);
   scroll_layer_set_callbacks(
@@ -344,7 +359,11 @@ void expandable_dialog_init(ExpandableDialog *expandable_dialog, const char *dia
   PBL_ASSERTN(expandable_dialog);
   *expandable_dialog = (ExpandableDialog){
     .header_font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .body_font = fonts_get_system_font(FONT_KEY_GOTHIC_18),
+#else
     .body_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+#endif
   };
 
   dialog_init(&expandable_dialog->dialog, dialog_name);

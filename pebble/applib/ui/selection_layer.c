@@ -59,6 +59,13 @@ static const SelectionSizeConfig *s_selection_configs[NumPreferredContentSizes] 
 };
 
 static const SelectionSizeConfig *prv_selection_config(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  static const SelectionSizeConfig reader = {
+    .font_key = FONT_KEY_GOTHIC_36_BOLD,
+    .default_cell_height = 112,
+  };
+  return &reader;
+#endif
   const PreferredContentSize runtime_platform_default_size =
       system_theme_get_default_content_size_for_runtime_platform();
   return s_selection_configs[runtime_platform_default_size];
@@ -92,6 +99,9 @@ static int prv_get_font_top_padding(GFont font) {
 }
 // Assumes numbers / capital letters
 static int prv_get_y_offset_which_vertically_centers_font(GFont font, int height) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return (height - fonts_get_font_height(font)) / 2 - fonts_get_font_cap_offset(font);
+#endif
   int font_height = 0;
   int font_top_padding = prv_get_font_top_padding(font);
   if (font == fonts_get_system_font(FONT_KEY_GOTHIC_36_BOLD)) {
@@ -300,6 +310,11 @@ static void prv_draw_text(SelectionLayer *selection_layer, GContext *ctx) {
           y_offset += delta;
         }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+        const bool active = selection_layer->is_active && selection_layer->selected_cell_idx == i;
+        graphics_context_set_text_color(
+            ctx, active ? system_theme_get_bg_color() : system_theme_get_fg_color());
+#endif
         GRect rect = GRect(current_x_offset, y_offset, selection_layer->cell_widths[i], height);
         graphics_draw_text(ctx, text, selection_layer->font, rect, GTextOverflowModeFill,
                            GTextAlignmentCenter, nullptr);
@@ -317,6 +332,10 @@ static void prv_draw_selection_layer(Layer *layer, GContext *ctx) {
     // Highlights invert the system theme on black and white displays
     selection_layer->active_background_color = system_theme_get_fg_color();
   }
+#endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  selection_layer->inactive_background_color =
+      system_theme_is_dark_mode() ? GColorDarkGray : GColorLightGray;
 #endif
   // The first thing that is drawn is the background for each cell
   prv_draw_cell_backgrounds(selection_layer, ctx);
@@ -512,7 +531,7 @@ static Animation *prv_create_slide_settle_animation(SelectionLayer *selection_la
   return animation;
 }
 
-static void prv_run_slide_animation(SelectionLayer *selection_layer) {
+[[maybe_unused]] static void prv_run_slide_animation(SelectionLayer *selection_layer) {
   Animation *over_animation = prv_create_slide_animation(selection_layer);
   Animation *settle_animation = prv_create_slide_settle_animation(selection_layer);
   selection_layer->next_cell_animation =
@@ -528,7 +547,11 @@ void prv_up_down_click_handler(ClickRecognizerRef recognizer, void *context) {
   bool is_up = (click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP);
 
   if (selection_layer->is_active) {
-    if (click_recognizer_is_repeating(recognizer)) {
+    bool animate = !click_recognizer_is_repeating(recognizer);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    animate = false;
+#endif
+    if (!animate) {
       // Don't animate if the button is being held down. Just update the text
       SelectionLayerIncrementCallback func =
           (is_up) ? selection_layer->callbacks.increment : selection_layer->callbacks.decrement;
@@ -552,7 +575,12 @@ void prv_select_click_handler(ClickRecognizerRef recognizer, void *context) {
       selection_layer->selected_cell_idx = 0;
       selection_layer->callbacks.complete(selection_layer->callback_context);
     } else {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      selection_layer->selected_cell_idx++;
+      layer_mark_dirty(&selection_layer->layer);
+#else
       prv_run_slide_animation(selection_layer);
+#endif
     }
   }
 }

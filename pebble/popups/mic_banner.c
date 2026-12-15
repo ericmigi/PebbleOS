@@ -30,7 +30,11 @@
 //! Black border on the top edge, and on the right edge once shrunk, as Timeline Peek's. Only in
 //! black and white, where the white bar needs it to stand out.
 #define BORDER            PBL_IF_COLOR_ELSE(0, 2)
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define MIC_BANNER_HEIGHT 68
+#else
 #define MIC_BANNER_HEIGHT (LARGE_DISPLAY ? 38 : 30)
+#endif
 #define ICON_MARGIN       (LARGE_DISPLAY ? 12 : 8)
 #define ICON_SIZE         (25)
 //! The corner square the bar shrinks into: as tall as the bar, including its top and right border
@@ -42,7 +46,11 @@
 #define BOUNCE_PX            (2)
 //! How long the full bar stays before shrinking into the corner
 #define COLLAPSE_DELAY_MS (3000)
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define FONT_KEY FONT_KEY_GOTHIC_18_BOLD
+#else
 #define FONT_KEY          (LARGE_DISPLAY ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_24_BOLD)
+#endif
 #endif
 
 //! Fill below the shape, so it still meets the bottom edge while the slide in overshoots upwards
@@ -108,7 +116,11 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
   // The text slides left with the bar's right edge and disappears behind the mic
   const int16_t gap = ICON_MARGIN / 2;
   const int16_t text_start = ICON_MARGIN + ICON_SIZE + gap;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int16_t line_h = fonts_get_font_height(fonts_get_system_font(FONT_KEY)) + 4;
+#else
   const int16_t line_h = LARGE_DISPLAY ? 34 : 28;
+#endif
   const int16_t text_top =
       BORDER + ((MIC_BANNER_HEIGHT - BORDER - line_h) / 2) - (LARGE_DISPLAY ? 4 : 3);
   const GRect text_box =

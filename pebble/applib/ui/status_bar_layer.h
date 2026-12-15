@@ -3,6 +3,9 @@
 
 #pragma once
 #include "layer.h"
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#include "menu_cell_layer.h"
+#endif
 
 #include <applib/app_timer.h>
 #include <applib/event_service_client.h>
@@ -19,19 +22,33 @@
 //!     @{
 
 //! The fixed height of the status bar, including separator height, for all platforms.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define _STATUS_BAR_LAYER_HEIGHT(plat) 32
+#else
 #define _STATUS_BAR_LAYER_HEIGHT(plat)                                                  \
   PBL_PLATFORM_SWITCH(plat, /*aplite*/ 16, /*basalt*/ 16, /*chalk*/ 24, /*diorite*/ 16, \
                       /*emery*/ 20, /*flint*/ 16, /*gabbro*/ 20)
+#endif
 
 //! The fixed height of the status bar, including separator height
 #define STATUS_BAR_LAYER_HEIGHT _STATUS_BAR_LAYER_HEIGHT(PBL_PLATFORM_TYPE_CURRENT)
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define MENU_STATUS_BAR_HEIGHT READER_MENU_HEADER_HEIGHT
+#else
+#define MENU_STATUS_BAR_HEIGHT STATUS_BAR_LAYER_HEIGHT
+#endif
+
 //! The height of the status bar when rendering the "Big & Bold" clock, including
 //! separator height, for all platforms.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define _STATUS_BAR_LAYER_LARGE_BOLD_HEIGHT(plat) 40
+#else
 #define _STATUS_BAR_LAYER_LARGE_BOLD_HEIGHT(plat)                                                  \
   PBL_PLATFORM_SWITCH(plat, /*aplite*/ 20, /*basalt*/ 20, /*chalk*/ 24,                            \
                       /* already tall enough; only the font grows */ /*diorite*/ 20, /*emery*/ 26, \
                       /*flint*/ 20, /*gabbro*/ 26)
+#endif
 
 //! The "Big & Bold" status bar height for the current platform.
 #define STATUS_BAR_LAYER_LARGE_BOLD_HEIGHT \
@@ -70,6 +87,9 @@ typedef enum {
   //! Same as StatusBarLayerModeClockLargeBold but draws a 1px black outline around the glyphs, for
   //! legibility over busy backgrounds such as album art.
   StatusBarLayerModeClockLargeBoldOutlined = 5,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  StatusBarLayerModeMenuTitle,
+#endif
 } StatusBarLayerMode;
 
 //! Values that are used to indicate the different status bar separator modes.

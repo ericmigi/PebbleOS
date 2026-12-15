@@ -215,6 +215,9 @@ static void prv_alarm_list_draw_row_callback(GContext *ctx, const Layer *cell_la
                                              MenuIndex *cell_index, void *callback_context) {
   AlarmsAppData *data = (AlarmsAppData *)callback_context;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#endif
   if (prv_is_add_alarm_cell(cell_index)) {
     GRect box;
     uint32_t new_bitmap_resource = RESOURCE_ID_PLUS_ICON_BLACK;
@@ -254,6 +257,11 @@ static void prv_alarm_list_draw_row_callback(GContext *ctx, const Layer *cell_la
       gbitmap_init_with_resource(&data->plus_icon, data->current_plus_icon_resource_id);
     }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get("New Alarm", data), nullptr,
+                         &data->plus_icon);
+    return;
+#endif
     box.origin = GPoint((cell_layer->bounds.size.w - data->plus_icon.bounds.size.w) / 2,
                         (cell_layer->bounds.size.h - data->plus_icon.bounds.size.h) / 2);
     box.size = data->plus_icon.bounds.size;
@@ -282,6 +290,10 @@ static void prv_alarm_list_draw_row_callback(GContext *ctx, const Layer *cell_la
                                        ? PBL_IF_COLOR_ELSE(GColorWhite, system_theme_get_bg_color())
                                        : system_theme_get_fg_color()));
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  graphics_context_set_tint_color(ctx,
+                                  node->info.is_smart ? system_theme_get_fg_color() : GColorClear);
+#endif
   char alarm_day_text[32] = {};
   MenuCellLayerConfig config = {
     .title = alarm_time_text,
@@ -371,6 +383,15 @@ static void prv_push_alarms_app_opened_dialog(AlarmsAppData *data) {
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 //! App boilerplate
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_draw_header(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  menu_cell_draw_reader_header(
+      ctx, layer, layer->bounds.size.w,
+      pbl_i18n_get("Alarms", window_get_user_data(layer_get_window(layer))));
+}
+#endif
+
 static void prv_handle_init(void) {
   AlarmsAppData *data = app_malloc_check(sizeof(*data));
   *data = (AlarmsAppData){{.user_data = nullptr}};
@@ -383,9 +404,15 @@ static void prv_handle_init(void) {
   // Alarm list must be updated before menu layer is initialized
   prv_update_alarm_list(data);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&window->layer, prv_draw_header);
+  const GRect bounds =
+      grect_inset(window->layer.bounds, GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0));
+#else
   const GRect bounds = grect_inset(
       data->window.layer.bounds,
       GEdgeInsets(STATUS_BAR_LAYER_HEIGHT, 0, PBL_IF_ROUND_ELSE(STATUS_BAR_LAYER_HEIGHT, 0), 0));
+#endif
   menu_layer_init(&data->menu_layer, &bounds);
   menu_layer_set_callbacks(&data->menu_layer, data,
                            &(MenuLayerCallbacks){
@@ -411,7 +438,9 @@ static void prv_handle_init(void) {
 
   status_bar_layer_init(&data->status_layer);
   status_bar_layer_set_separator_mode(&data->status_layer, StatusBarLayerSeparatorModeNone);
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   layer_add_child(&data->window.layer, status_bar_layer_get_layer(&data->status_layer));
+#endif
 
   gbitmap_init_with_resource(&data->smart_alarm_icon, RESOURCE_ID_SMART_ALARM_ICON_BLACK);
   gbitmap_init_with_resource(&data->plus_icon, RESOURCE_ID_PLUS_ICON_BLACK);

@@ -350,7 +350,14 @@ static int16_t prv_get_item_line_height(ActionMenuLayer *aml, int idx) {
   const int inset =
       PBL_IF_ROUND_ELSE(MENU_CELL_ROUND_FOCUSED_HORIZONTAL_INSET, prv_horizontal_inset(aml));
   // Tintin has a rounded rectangle highlight
-  box = grect_inset_internal(box, PBL_IF_COLOR_ELSE(inset, 2 * inset), 0);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (box.size.w == PBL_DISPLAY_WIDTH) {
+    box = grect_inset_internal(box, inset, 0);
+  } else
+#endif
+  {
+    box = grect_inset_internal(box, PBL_IF_COLOR_ELSE(inset, 2 * inset), 0);
+  }
 
   GContext *ctx = graphics_context_get_current_context();
   // On rectangular displays, if the indicator is present, the indicator also will be offset,
@@ -494,6 +501,23 @@ static void prv_cell_item_content_draw_rect(GContext *ctx, const Layer *cell_lay
   char *indicator = nullptr;
   const int16_t horizontal_padding = prv_horizontal_inset(aml);
   const GFont font = aml->layout_cache.font;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (cell_layer->bounds.size.w == PBL_DISPLAY_WIDTH) {
+    menu_cell_draw_reader_selection(ctx, cell_layer);
+    graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+    GRect box = grect_inset(*content_box, GEdgeInsets(0, horizontal_padding));
+    const int text_height = aml->layout_cache.item_heights[item - aml->items];
+    box.origin.y += PBL_MAX(0, (box.size.h - text_height) / 2) - fonts_get_font_cap_offset(font);
+    if (!item->is_leaf) {
+      graphics_draw_text(ctx, INDICATOR, font, box, GTextOverflowModeFill, GTextAlignmentRight,
+                         nullptr);
+      box.size.w -= 40;
+    }
+    graphics_draw_text(ctx, item->label, font, box, GTextOverflowModeWordWrap, GTextAlignmentLeft,
+                       nullptr);
+    return;
+  }
+#endif
   if (!item->is_leaf) {
     // If an item is not a leaf, then there would be an indicator when it is focused.  Either
     // we draw the indicator or we force the box to be smaller to force the text to render as
@@ -949,6 +973,11 @@ static int16_t prv_get_cell_height_cb(struct MenuLayer *menu_layer, MenuIndex *c
 #else
   const int16_t max_visible_height = line_height * MAX_NUM_VISIBLE_LINES;
   const int16_t actual_height = aml->layout_cache.item_heights[cell_index->row];
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (aml->layer.bounds.size.w == PBL_DISPLAY_WIDTH) {
+    return PBL_MAX(menu_cell_basic_cell_height(), 16 + PBL_MIN(max_visible_height, actual_height));
+  }
+#endif
   return (VERTICAL_PADDING * 2) + PBL_MIN(max_visible_height, actual_height);
 #endif
 }
@@ -987,6 +1016,15 @@ static void prv_draw_separator_cb(GContext *ctx, const Layer *cell_layer, MenuIn
                                   void *callback_context) {
   ActionMenuLayer *aml = callback_context;
   if (aml->separator_index && cell_index->row == aml->separator_index) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    if (cell_layer->bounds.size.w == PBL_DISPLAY_WIDTH) {
+      graphics_context_set_fill_color(
+          ctx, system_theme_is_dark_mode() ? GColorDarkGray : GColorLightGray);
+      graphics_fill_rect(ctx, &GRect(READER_MENU_INSET, cell_layer->bounds.size.h / 2,
+                                     cell_layer->bounds.size.w - 2 * READER_MENU_INSET, 2));
+      return;
+    }
+#endif
     const PreferredContentSize runtime_platform_default_size =
         system_theme_get_default_content_size_for_runtime_platform();
     const ActionMenuSeparatorConfig *config = &s_separator_configs[runtime_platform_default_size];
@@ -1018,6 +1056,11 @@ static void prv_draw_separator_cb(GContext *ctx, const Layer *cell_layer, MenuIn
 static int16_t prv_get_header_height_cb(struct MenuLayer *menu_layer, uint16_t second_index,
                                         void *callback_context) {
   ActionMenuLayer *aml = callback_context;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (aml->layer.bounds.size.w == PBL_DISPLAY_WIDTH) {
+    return 0;
+  }
+#endif
   if (!prv_should_center(aml) || prv_aml_is_short(aml) || aml->num_items == 0) {
     return 0;
   }
@@ -1142,6 +1185,15 @@ static void prv_update_aml_cache(ActionMenuLayer *aml, int selected_index) {
 #if PBL_ROUND
   const bool center_focused = !prv_aml_is_short(aml);
   menu_layer_set_center_focused(&aml->menu_layer, center_focused);
+#endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (aml->layer.bounds.size.w == PBL_DISPLAY_WIDTH) {
+    const bool grid = prv_aml_is_short(aml);
+    const GColor bg = grid ? GColorBlack : system_theme_get_bg_color();
+    const GColor fg = grid ? GColorWhite : system_theme_get_fg_color();
+    menu_layer_set_normal_colors(&aml->menu_layer, bg, fg);
+    menu_layer_set_highlight_colors(&aml->menu_layer, bg, fg);
+  }
 #endif
   // Short-item menus select before activation; the glyph grid resolves individual cells.
   menu_layer_set_tap_select_only(&aml->menu_layer, prv_aml_is_short(aml));

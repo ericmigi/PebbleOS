@@ -15,7 +15,14 @@
 
 ## Xteink X4 and X4 Pro
 
-Both readers have a 480 × 800 physical panel and a 240 × 400 native app canvas. The release includes a collection of 34 X4 Pro watchfaces.
+Both readers have a 480 × 800 physical panel. The original X4 uses a 240 × 400 app canvas. Normal X4 Pro and BOOX Picco builds draw the system UI at 480 × 800. Legacy watch apps retain their own geometry. The release includes a collection of 34 X4 Pro watchfaces.
+
+### Reader controls
+
+- Tap the sun on the Apps screen to switch the frontlight on or off. Choose a level under **Settings → Display → Brightness**. Choosing a level turns the light on. The reader remembers the switch and brightness separately.
+- Tap the upper-left chevron to go back from a menu. Physical buttons still work.
+- Choose **Settings → Display → Refresh Screen** to clear a lingering image with the panel's full waveform.
+- In development builds, the top-right number shows delivered frames per second. It returns to zero at rest. On a connected computer, compare two `epdfast` readings after the display has settled. A static screen should show no new scans, differential refreshes or cleans.
 
 ### Flash a release over USB
 
@@ -101,7 +108,7 @@ Can you keep those highlights visible during grayscale, shorten the time until t
 
 ### High-FPS e-paper engine (`epd_fast`)
 
-**Experimental.** Watchy v1/v3 (SSD1681), Xteink X4 Pro (UC8279/UC8179/SSD1677), Boox Picco (SSD1677), and T-Deck Pro (UC8253) share a unified per-pixel optical drive planner (`drivers/display/epd_fast_plan.c` and `drivers/display/epd_fast.c`, selected via `CONFIG_DISPLAY_EPD_FAST`). Changed pixels receive calibrated 1-2 frame explicit-mask drive pulses while static pixels stay at 0 V, keeping watchfaces, menus, and scrolling smooth without mid-scroll B/W flashes. After 750 ms of stillness, analog supplies power down cleanly; after heavy cumulative driving (`clean_scans`), an additional 2.5 s of stillness triggers one quiet full clean (cancelled immediately by any button press or animation). The no-PSRAM Xteink X4 (`xteink_x4`) keeps its 480 × 800 text path and uses the high-frequency `0x88` differential waveform (`~50 ms`) in `ssd1677.c`.
+**Experimental.** Watchy v1/v3 (SSD1681), Xteink X4 Pro (UC8279/UC8179/SSD1677), Boox Picco (SSD1677), and T-Deck Pro (UC8253) share a unified per-pixel optical drive planner (`drivers/display/epd_fast_plan.c` and `drivers/display/epd_fast.c`, selected via `CONFIG_DISPLAY_EPD_FAST`). On UC8279 X4 Pro readers, scrolling uses a single symmetric seven-frame pulse for each changed pixel. A stock differential refresh restores contrast when motion stops. Grayscale edges follow on a separate short pass. The controller writes the same span of the panel that the differential waveform scans. The fast path powers down the analog supply after 450 ms of inactivity on grayscale readers. On hardware, a cumulative budget of 240 custom scans on the UC8279 reader requests a full clean when motion stops or the display stays idle. An uninterrupted animation triggers a clean after 480 custom scans. The no-PSRAM Xteink X4 (`xteink_x4`) keeps its 480 × 800 text path and uses the high-frequency `0x88` differential waveform (`~50 ms`) in `ssd1677.c`.
 
 The short waveform is not one the panel maker characterised: it may cause image retention or wear the panel, and long-term life has not been validated. `epdfast off` returns to stock/full refreshes until the next boot.
 
@@ -112,22 +119,22 @@ Tune and measure from the USB console:
 | Command | What it does |
 | --- | --- |
 | `epdfast` | Live delivered FPS, peak FPS, frame/scan/pair/clean/error counts, average upload and BUSY timing, and pool/history stats |
-| `epdfast fps on\|off` | Toggle the top-right on-screen FPS meter (default `off`) |
+| `epdfast fps on\|off` | Toggle the top-right on-screen FPS meter (enabled in development builds) |
 | `epdfast fr CODE` | Override controller frame-rate selector (e.g. `2` or `7` on SSD1681, `0x88` on SSD1677, `0x0f` on UC8279) |
 | `epdfast period MS` | Minimum period between scan-pair starts in ms (default `30` ms = 33.3 FPS safety ceiling) |
 | `epdfast hold 0\|1` | Enable or disable PAIR HOLD follow-up scans |
 | `epdfast clean` | Trigger an immediate full clean clearing refresh |
-| `epdfast clean_scans N` | Quiet idle auto-clean threshold after `N` scans and 2.5 s stillness (`0` = off; default `36` mono / `30` gray) |
+| `epdfast clean_scans N` | Set the idle clean threshold to `N` scans. Zero disables that timer. |
 | `epdfast clean_s SECONDS` | Optional periodic full clean interval while continuously animating (`0` = off) |
 | `epdfast on`, `off`, `reset` | Enable, disable, or reset counters |
 
-On PSRAM-equipped ESP32-S3 boards (X4 Pro, Boox Picco), `ssd1677_fast` allocates full 4-shade per-pixel optical state plus 1-byte provenance history in PSRAM (`epdfast` reports `gray-full`). On Watchy v1/v3 (`ssd1681`), `CONFIG_DISPLAY_SSD1681_MONO_TILED` defaults on (`mono-tiled`): exact per-pixel active masks with static 4×4 Bayer dithering and packed 4-bit 8×4 tile timers fit in 10.6 KiB with zero tile spills (`CONFIG_DISPLAY_SSD1681_MONO_TILED=n` selects 4-shade `gray-pool` / `gray-full`). On T-Deck Pro (`uc8253`), bit-sliced 4-bit monochrome counters run in 38 KiB of SRAM (`mono-full`).
+On PSRAM-equipped ESP32-S3 boards (X4 Pro, Boox Picco), `ssd1677_fast` allocates full 4-shade per-pixel optical state in PSRAM (`epdfast` reports `gray-full`). On Watchy v1/v3 (`ssd1681`), `CONFIG_DISPLAY_SSD1681_MONO_TILED` defaults on (`mono-tiled`): exact per-pixel active masks with static 4×4 Bayer dithering and packed 4-bit 8×4 tile timers fit in 10.6 KiB with zero tile spills (`CONFIG_DISPLAY_SSD1681_MONO_TILED=n` selects 4-shade `gray-pool` / `gray-full`). On T-Deck Pro (`uc8253`), bit-sliced 4-bit monochrome counters run in 38 KiB of SRAM (`mono-full`).
 
 **PSRAM.** `CONFIG_SOC_ESP32S3_PSRAM` (on for the X4 Pro) finds the 8 MiB octal PSRAM at boot, runs it at 40 MHz, maps it at `0x3d000000` and tests it; `pbl_psram_alloc()` hands it out, and nothing is given back. It is not part of the kernel or app heaps. The board boots without the memory when the chip does not answer or fails the test, and the `psram` shell command reports the state and the chip's mode registers. `-DCONFIG_SOC_ESP32S3_PSRAM=n` leaves the memory bus as the ROM set it.
 
 ### Help improve fonts
 
-Claude Code added a high-resolution Atkinson Hyperlegible Next path for the system UI. The font generator stores a compact monochrome glyph plus **4-bit coverage** along its edges. On the Pro, the renderer uses that coverage at the physical **480 × 800** resolution while apps keep their 240 × 400 layout. The panel has four measured tones. The 16 coverage values let the renderer make finer decisions about where an edge falls.
+The X4 Pro and Picco use Ubuntu for the native UI. The renderer preserves edge coverage in PSRAM and combines it with the monochrome framebuffer for a four-level target. The original X4 retains its separate high-resolution text path.
 
 Font and graphics contributors are welcome. Small labels, thin strokes and white text on a dark selection are good places to start. Try different hinting, weights or coverage-to-tone mappings, and share close-ups of the same Settings screen alongside the resource-size and refresh-time changes. [Font generator](../../tools/font/fontgen.py) · [Text renderer](../../pebble/applib/graphics/text_grey.c) · [Pro grayscale driver](../../drivers/display/uc8279_x4_grey.c)
 
@@ -226,6 +233,28 @@ pbl build -b build-picco
 ```
 
 Picco is outside the prerelease build matrix and hardware testing is still open.
+
+Run `imu accel read` for a single QMI8658 sample in milli-g, in sensor
+coordinates. The normal firmware also supports `accel_service_peek()`.
+Each read enables only the accelerometer, waits for fresh data and powers down
+the sensor. There is no streaming, gesture detection or gyroscope sampling.
+The mounting orientation still needs hardware verification.
+
+Run `sgm41562` in the Picco shell to check external power and charge phase.
+It reads status register `0x08` at I²C address `0x03` once per command, following
+CrossPoint’s FreeInk BatteryMonitor. It never changes charger settings. A failed
+read means the state is unknown.
+
+Run `picco_mv` for an experimental battery voltage in millivolts. It reads
+GPIO1 on demand using the ESP32-S3 ADC1 12 dB calibration in eFuse and the
+board’s 2× divider. The shell prints three raw samples and reports the median
+calibrated voltage. It rejects missing calibration, conversion timeouts and
+values outside FreeInk’s 2500–4500 mV range.
+
+**Picco’s battery service and `battery status` still use simulated data.**
+The launcher hides the simulated percentage and charging icon.
+The diagnostic does not update battery percentage, low-battery warnings or
+shutdown decisions. The voltage needs verification against a meter.
 
 ## SQFMI Watchy v1.0
 

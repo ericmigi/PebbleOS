@@ -35,7 +35,11 @@ KinoReel *workout_create_activity_icon(ActivitySessionType type);
 void workout_fill_heart(GContext *ctx, GRect box, GColor color);
 
 static inline int workout_status_height(GSize size) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return 80;
+#else
   return PBL_IF_ROUND_ELSE(42, size.h >= 200 ? 30 : 18);
+#endif
 }
 
 // Accent rule under the status strip of the workout screens.
@@ -57,11 +61,20 @@ static inline void workout_cancel_animation(Animation **animation) {
 
 // Picker and countdown layout: a heading on top and the activity name at the bottom, with the
 // activity icon centered in between. Both screens must match for the icon hand-off.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define WORKOUT_PICKER_HEADER_Y 18
+#define WORKOUT_PICKER_HEADER_H 66
+#else
 #define WORKOUT_PICKER_HEADER_Y PBL_IF_ROUND_ELSE(18, -2)
 #define WORKOUT_PICKER_HEADER_H 26
+#endif
 
 static inline int workout_picker_footer_y(GSize size) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return size.h - 198;
+#else
   return size.h - PBL_IF_ROUND_ELSE(72, 57);
+#endif
 }
 
 static inline GRect workout_picker_icon_area(GSize size) {

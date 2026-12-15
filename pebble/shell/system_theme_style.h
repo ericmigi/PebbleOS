@@ -31,7 +31,11 @@ typedef struct SystemThemeOptionMenuStyle {
 
 //! Smallest launcher cell heights of any content size, bounding how many rows can be visible
 #if PBL_RECT
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define SYSTEM_THEME_LAUNCHER_MIN_CELL_HEIGHT (72)
+#else
 #define SYSTEM_THEME_LAUNCHER_MIN_CELL_HEIGHT (42)
+#endif
 #else
 #define SYSTEM_THEME_LAUNCHER_MIN_FOCUSED_CELL_HEIGHT   (52)
 #define SYSTEM_THEME_LAUNCHER_MIN_UNFOCUSED_CELL_HEIGHT (38)

@@ -38,6 +38,16 @@ static void prv_push_enable_in_mobile_dialog(void *context) {
   // Set the base dialog properties
   dialog_set_text(dialog, pbl_i18n_get(data->text, dialog));
   // pbl_i18n_free(data->text, dialog);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (data->res_id == RESOURCE_ID_GENERIC_WARNING_TINY) {
+    data->res_id = RESOURCE_ID_GENERIC_WARNING_LARGE;
+  } else if (data->res_id == RESOURCE_ID_HEART_TINY) {
+    data->res_id = RESOURCE_ID_HEART_LARGE;
+  } else if (data->res_id == RESOURCE_ID_ALARM_CLOCK_TINY) {
+    data->res_id = RESOURCE_ID_ALARM_CLOCK_LARGE_STATIC;
+  }
+  expandable_dialog_set_header(expandable_dialog, pbl_i18n_get("Pebble Health", dialog));
+#endif
   dialog_set_icon(dialog, data->res_id);
   dialog_set_vibe(dialog, false);
 

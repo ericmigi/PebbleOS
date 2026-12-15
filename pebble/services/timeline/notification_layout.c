@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <pbl/i18n/i18n.h>
 #include <pbl/services/blob_db/pin_db.h>
 #include <pbl/services/clock.h>
 #include <pbl/services/notifications/alerts_preferences_private.h>
@@ -32,10 +33,19 @@
 // Body -> Title
 // Footer -> Location
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define LAYOUT_MAX_HEIGHT 5000
+#define CARD_MARGIN       20
+#else
 #define LAYOUT_MAX_HEIGHT 2500
 #define CARD_MARGIN       PBL_IF_ROUND_ELSE(12, 10)
+#endif
 // All paddings relate to padding above the object unless othersize noted
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define CARD_BOTTOM_PADDING (NOTIFICATION_FOOTER_HEIGHT + 24)
+#else
 #define CARD_BOTTOM_PADDING         18
+#endif
 #define BOTTOM_BANNER_CIRCLE_RADIUS 8
 
 static void prv_card_render(NotificationLayout *layout, GContext *ctx, bool render);
@@ -54,6 +64,19 @@ static time_t prv_get_parent_timestamp(TimelineItem *reminder) {
 //  Card Mode
 //////////////////////////////////////////
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static const NotificationStyle s_reader_style = {
+  .header_padding = 8,
+  .title_padding = 16,
+  .title_line_delta = -6,
+  .body_line_delta = -8,
+  .subtitle_upper_padding = 6,
+  .location_margin = 12,
+  .location_offset = 12,
+  .body_padding = 12,
+  .timestamp_upper_padding = 20,
+};
+#else
 static const NotificationStyle s_notification_styles[NumPreferredContentSizes] = {
   [PreferredContentSizeSmall] =
       {
@@ -128,6 +151,7 @@ static const NotificationStyle s_notification_styles[NumPreferredContentSizes] =
     .timestamp_upper_padding = 6,
   },
 };
+#endif
 
 static bool prv_is_reminder(const NotificationLayout *layout) {
   return (layout->info.item->header.type == TimelineItemTypeReminder);
@@ -334,7 +358,11 @@ static PreferredContentSize prv_content_size(void) {
 static PBL_NOINLINE GTextNode *prv_create_view(NotificationLayout *layout, bool use_body_icon) {
   const PreferredContentSize content_size = prv_content_size();
   const LayoutContentSize text_size = ToLayoutContentSize(content_size);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const NotificationStyle *style = &s_reader_style;
+#else
   const NotificationStyle *style = &s_notification_styles[content_size];
+#endif
 
   const bool is_reminder = prv_is_reminder(layout);
   const LayoutNodeTextAttributeConfig header_config = {
@@ -365,7 +393,11 @@ static PBL_NOINLINE GTextNode *prv_create_view(NotificationLayout *layout, bool 
   const LayoutNodeTextAttributeConfig title_config = {
     .attr_id = is_reminder ? AttributeIdUnused : AttributeIdTitle,
     .text.style = text_size,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .text.style_font = TextStyleFont_Title,
+#else
     .text.style_font = TextStyleFont_Header,
+#endif
     .text.line_spacing_delta = style->title_line_delta,
     .text.alignment = use_body_icon ? LayoutTextAlignment_Center : LayoutTextAlignment_Auto,
     .text.extent.offset.y =
@@ -432,8 +464,14 @@ static PBL_NOINLINE GTextNode *prv_create_view(NotificationLayout *layout, bool 
   if (is_reminder) {
     reminder_timestamp_node_config = &reminder_timestamp_config.text.extent.node;
   } else {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    // The reader header includes both source and age beside the icon.
+    (void)notification_timestamp_config;
+    (void)header_config;
+#else
     notification_timestamp_node_config = &notification_timestamp_config.text.extent.node;
     header_node_config = &header_config.text.extent.node;
+#endif
   }
   // Only jumboji drops the timestamp: an enlarged emoji replaces it. Incoming (modal)
   // notifications keep it on round too, matching rect.
@@ -482,15 +520,19 @@ static void prv_card_init(NotificationLayout *layout, AttributeList *attributes,
     .app_id = app_id,
     .fallback_id = fallback_icon_id
   };
-  timeline_resources_get_id(&timeline_res, TimelineResourceSizeTiny, &layout->icon_res_info);
+  timeline_resources_get_id(&timeline_res, NOTIFICATION_ICON_RESOURCE_SIZE, &layout->icon_res_info);
 
   const GRect *frame = &layout->layout.layer.frame;
-  const GSize icon_size = NOTIFICATION_TINY_RESOURCE_SIZE;
+  const GSize icon_size = NOTIFICATION_ICON_SIZE;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int16_t origin_x = frame->origin.x + CARD_MARGIN;
+#else
   const int16_t origin_x = frame->origin.x + (frame->size.w / 2) - (icon_size.w / 2);
+#endif
   const int16_t origin_y = frame->origin.y + CARD_ICON_UPPER_PADDING;
   kino_layer_init(&layout->icon_layer, &GRect(origin_x, origin_y, icon_size.w, icon_size.h));
 #if PBL_BW
-  const bool use_alternative_design = alerts_preferences_get_notification_alternative_design();
+  const bool use_alternative_design = gcolor_equal(layout->colors.primary_color, GColorWhite);
   kino_layer_set_reel_with_resource_system(&layout->icon_layer, layout->icon_res_info.res_app_num,
                                            layout->icon_res_info.res_id, use_alternative_design);
 #else
@@ -580,6 +622,38 @@ static void prv_draw_banner_round(NotificationLayout *notification_layout, GCont
 }
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_draw_reader_header(NotificationLayout *layout, GContext *ctx) {
+  const bool inverted = gcolor_equal(layout->colors.primary_color, GColorWhite);
+  const GColor fg = inverted ? GColorWhite : GColorBlack;
+  const GColor bg = inverted ? GColorBlack : GColorWhite;
+  graphics_context_set_fill_color(ctx, bg);
+  graphics_fill_rect(ctx, &GRect(0, 0, PBL_DISPLAY_WIDTH, LAYOUT_BANNER_HEIGHT_RECT));
+  const int16_t x = CARD_MARGIN + NOTIFICATION_ICON_SIZE.w + 14;
+  const int16_t width = PBL_DISPLAY_WIDTH - CARD_MARGIN - x;
+  const char *source = attribute_get_string(layout->layout.attributes, AttributeIdAppName, "");
+  if (!*source) {
+    source = prv_is_reminder(layout) ? pbl_i18n_get("Reminder", layout)
+                                     : pbl_i18n_get("Notifications", layout);
+  }
+  const GFont title = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  const GFont caption = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  const bool age = !prv_is_reminder(layout) && !layout->detail_icon_layer;
+  graphics_context_set_text_color(ctx, fg);
+  graphics_draw_text(ctx, source, title, GRect(x, age ? 4 : 20, width, 42),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  if (age) {
+    char elapsed[TIME_STRING_REQUIRED_LENGTH];
+    clock_get_since_time(elapsed, sizeof(elapsed), layout->info.item->header.timestamp);
+    graphics_context_set_text_color(ctx, inverted ? GColorLightGray : GColorDarkGray);
+    graphics_draw_text(ctx, elapsed, caption, GRect(x, 40, width, 36),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  }
+  graphics_context_set_fill_color(ctx, fg);
+  graphics_fill_rect(ctx, &GRect(0, LAYOUT_BANNER_HEIGHT_RECT - 2, PBL_DISPLAY_WIDTH, 2));
+}
+#endif
+
 static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GContext *ctx,
                                                   bool render) {
 #if PBL_ROUND
@@ -597,6 +671,8 @@ static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GC
     prv_draw_banner_round(layout, ctx, notification_layout_frame, *colors);
     // work around the clip box and smaller layout_height for circular text paging
     ctx->draw_state.clip_box.size.h = PBL_MIN(ctx->draw_state.clip_box.size.h, LAYOUT_HEIGHT);
+#elif defined(CONFIG_PLATFORM_XTEINKX4PRO)
+    prv_draw_reader_header(layout, ctx);
 #else
     static const GRect banner_box = {.size = {PBL_DISPLAY_WIDTH, LAYOUT_BANNER_HEIGHT_RECT}};
     graphics_fill_rect(ctx, &banner_box);
@@ -691,7 +767,11 @@ static void prv_layout_init_colors(NotificationLayout *notification_layout) {
 
 #if PBL_BW
   const bool use_alternative_design = alerts_preferences_get_notification_alternative_design();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (use_alternative_design || system_theme_is_dark_mode()) {
+#else
   if (use_alternative_design) {
+#endif
     *colors = (LayoutColors){
       .primary_color = GColorWhite,
       .secondary_color = GColorBlack,
@@ -745,6 +825,9 @@ static GSize prv_layout_get_content_size(GContext *ctx, LayoutLayer *layout_ref)
 
 static void prv_layout_destroy(LayoutLayer *layout) {
   NotificationLayout *notification_layout = (NotificationLayout *)layout;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_i18n_free_all(notification_layout);
+#endif
   prv_destroy_view(notification_layout);
   kino_layer_deinit(&notification_layout->icon_layer);
   // Every other layout deinits its base layer before freeing (see timeline_layout_deinit);

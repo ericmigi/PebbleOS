@@ -32,7 +32,16 @@
 //! Empty rows between the chart and its heading below
 #define CHART_HEADING_GAP (2)
 
-#ifdef HEALTH_DETAIL_TALL_RECT
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define RECT_PADDING         18
+#define RECT_HEADING_HEIGHT  108
+#define RECT_SUBTITLE_HEIGHT 54
+#define RECT_ZONE_HEIGHT     61
+#define ZONE_BAR_DY          47
+#define ZONE_BAR_HEIGHT      14
+#define HEADING_LABEL_HEIGHT 36
+#define HEADING_VALUE_PAD    38
+#elif defined(HEALTH_DETAIL_TALL_RECT)
 // Larger fonts and roomier rows on tall rectangular displays (e.g. emery)
 #define RECT_PADDING         (10)
 #define RECT_HEADING_HEIGHT  (52)
@@ -86,6 +95,9 @@ static void prv_draw_heading(HealthDetailCard *detail_card, GContext *ctx,
 
   GRect value_rect = label_rect;
   value_rect.origin.y += value_rect_y_padding;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  value_rect.size.h = header_rect.size.h - value_rect_y_padding;
+#endif
 
   graphics_draw_text(ctx, heading->primary_value, detail_card->heading_value_font, value_rect,
                      GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
@@ -189,7 +201,11 @@ static void prv_draw_subtitles(HealthDetailCard *detail_card, GContext *ctx, con
     }
 
     // font offset
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    subtitle_rect.origin.y += 5;
+#else
     subtitle_rect.origin.y -= PBL_IF_RECT_ELSE(1, 3);
+#endif
 
     graphics_context_set_text_color(ctx, gcolor_legible_over(subtitle->fill_color));
     graphics_draw_text(ctx, subtitle->label, detail_card->subtitle_font, subtitle_rect,
@@ -623,7 +639,11 @@ HealthDetailCard *health_detail_card_create(const HealthDetailCardConfig *config
 #ifdef HEALTH_DETAIL_TALL_RECT
   detail_card->heading_label_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   detail_card->heading_value_font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  detail_card->subtitle_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+#else
   detail_card->subtitle_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+#endif
 #else
   detail_card->heading_label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   detail_card->heading_value_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);

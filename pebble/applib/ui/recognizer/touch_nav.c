@@ -242,6 +242,15 @@ static bool prv_widget_touch_filter(const Recognizer *recognizer, const TouchEve
   return prv_resolve_widget_target(state) != nullptr;
 }
 
+static GPoint prv_widget_pan_delta(Recognizer *pan) {
+#ifdef CONFIG_READER_GREY
+  // A fast swipe can travel a large part of a row before crossing the threshold.
+  return pan_recognizer_get_total_delta(pan);
+#else
+  return pan_recognizer_get_delta_since_start(pan);
+#endif
+}
+
 // Unified widget dispatch. Mirrors the per-widget recognizer callbacks this replaces, but drives
 // the latched target through its \ref TouchNavWidgetOps vtable instead of a concrete widget type.
 // The target is latched on Touchdown (in touch_nav_dispatch) and re-validated as a weak ref here on
@@ -277,21 +286,24 @@ static void prv_widget_recognizer_event(const Recognizer *recognizer, Recognizer
       break;
     case RecognizerEvent_Updated:
       if (!state->declined && recognizer == state->widget_pan) {
+#ifdef CONFIG_READER_GREY
+        // App draws are batched. Keep the newest offset in each batch.
+        ops->pan_update(w, state->gesture_base, prv_widget_pan_delta((Recognizer *)recognizer));
+#else
         const uint64_t now = sys_get_ticks();
         const uint64_t min_ticks =
             (uint64_t)TOUCH_NAV_WIDGET_PAN_UPDATE_MIN_INTERVAL_MS * PBL_TICK_HZ / 1000;
         if (now - state->last_update_ticks >= min_ticks) {
           state->last_update_ticks = now;
-          ops->pan_update(w, state->gesture_base,
-                          pan_recognizer_get_delta_since_start((Recognizer *)recognizer));
+          ops->pan_update(w, state->gesture_base, prv_widget_pan_delta((Recognizer *)recognizer));
         }
+#endif
       }
       break;
     case RecognizerEvent_Completed:
       if (!state->declined) {
         if (recognizer == state->widget_pan) {
-          ops->pan_snap(w, state->gesture_base,
-                        pan_recognizer_get_delta_since_start((Recognizer *)recognizer),
+          ops->pan_snap(w, state->gesture_base, prv_widget_pan_delta((Recognizer *)recognizer),
                         pan_recognizer_get_velocity((Recognizer *)recognizer));
         } else if (recognizer == state->widget_tap) {
           if (ops->tap) {
@@ -331,7 +343,24 @@ static void prv_end_press(TouchNavState *state) {
 // ---------------------------------------------------------------------------------------------
 // Routing
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static bool prv_in_header(const RecognizerManager *manager, GPoint point) {
+  return manager->window && manager->reader_back.size.w &&
+         point.y >= manager->reader_back.origin.y &&
+         point.y < manager->reader_back.origin.y + manager->reader_back.size.h;
+}
+#endif
+
 static TouchNavRoute prv_resolve_route(TouchNavState *state, const TouchEvent *touchdown) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Claim only a visible header, before the status-bar dead zone and any underlying widget.
+  if (prv_in_header(state->manager, GPoint(touchdown->x, touchdown->y))) {
+    if (state->ops->top_bridge_disabled && state->ops->top_bridge_disabled(state->ops->ctx)) {
+      return TouchNavRoute_None;
+    }
+    return TouchNavRoute_Tier2;
+  }
+#endif
   // Walk parents from the active layer; the first Tier-1 widget in the registry wins.
   for (struct Layer *layer = state->manager->active_layer; layer; layer = layer->parent) {
     if (prv_registry_contains_layer(state, layer)) {
@@ -464,6 +493,20 @@ static void prv_recognizer_event(const Recognizer *recognizer, RecognizerEvent e
           const bool require_icon_zone = state->ops->top_tap_requires_action_bar &&
                                          state->ops->top_tap_requires_action_bar(state->ops->ctx);
           const GPoint tap_point = tap_recognizer_get_tap_point((Recognizer *)recognizer);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+          RecognizerManager *manager = state->manager;
+          if (prv_in_header(manager, tap_point) &&
+              !(state->action_bar.present &&
+                grect_contains_point(&state->action_bar.frame, &tap_point))) {
+            if (grect_contains_point(&manager->reader_back, &tap_point)) {
+              prv_emit_click(state, BUTTON_ID_BACK);
+            } else if (manager->reader_header_tap &&
+                       !(state->ops->is_animating && state->ops->is_animating(state->ops->ctx))) {
+              manager->reader_header_tap(manager->window, tap_point);
+            }
+            break;
+          }
+#endif
           prv_emit_click(state, touch_nav_action_bar_zone_button(&state->action_bar, tap_point,
                                                                  require_icon_zone));
         }
@@ -541,7 +584,8 @@ void touch_nav_dispatch(const TouchEvent *touch_event, void *context) {
     // Latch the unified widget target for the whole gesture, mirroring the bridge route latch. Do
     // NOT read latched_target during this Touchdown dispatch: it is set AFTER the manager processed
     // the Touchdown and is only consumed by later events.
-    state->latched_target = prv_resolve_widget_target(state);
+    state->latched_target =
+        state->route == TouchNavRoute_Tier1 ? prv_resolve_widget_target(state) : nullptr;
     state->declined = false;
     if (state->latched_target) {
       // Catch-to-stop: let the widget react to the bare Touchdown (e.g. stop a coasting fling)

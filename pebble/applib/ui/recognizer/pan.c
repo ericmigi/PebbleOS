@@ -26,7 +26,11 @@
 #define PAN_AXIS_DOMINANCE (2)
 
 // Number of most-recent position samples retained for the velocity estimate.
+#ifdef CONFIG_READER_GREY
+#define PAN_VELOCITY_SAMPLE_COUNT (6)
+#else
 #define PAN_VELOCITY_SAMPLE_COUNT (3)
+#endif
 
 // Only samples no older than this (relative to the newest sample) contribute to
 // the velocity estimate. Value from the reference PT2 touch-nav gesture spec.
@@ -34,7 +38,7 @@
 
 typedef struct PanVelocitySample {
   GPoint point;
-  uint64_t ticks;
+  uint32_t ticks;
 } PanVelocitySample;
 
 struct PanRecognizerData {
@@ -67,8 +71,18 @@ static const RecognizerImpl s_pan_recognizer_impl = {
   .handle_touch_event = prv_handle_touch_event, .reset = prv_reset, .cancel = prv_cancel
 };
 
-static uint32_t prv_ticks_to_ms(uint64_t ticks) {
-  return (uint32_t)((ticks * PBL_MSEC_PER_SEC) / PBL_TICK_HZ);
+static uint32_t prv_ticks_to_ms(uint32_t ticks) {
+  return (uint32_t)(((uint64_t)ticks * PBL_MSEC_PER_SEC) / PBL_TICK_HZ);
+}
+
+static uint64_t prv_sample_ticks([[maybe_unused]] const TouchEvent *event) {
+  const uint64_t now = sys_get_ticks();
+#ifdef CONFIG_READER_GREY
+  // Several samples can arrive during one draw. Recover acquisition time across tick wrap.
+  return now - (uint16_t)(now - event->sample_ticks);
+#else
+  return now;
+#endif
 }
 
 static void prv_record_sample(PanRecognizerData *data, GPoint point, uint64_t ticks) {
@@ -112,7 +126,7 @@ static GPoint prv_compute_velocity(const PanRecognizerData *data) {
       ((int32_t)(newest->point.x - oldest->point.x) * PBL_MSEC_PER_SEC) / (int32_t)dt_ms;
   const int32_t vy =
       ((int32_t)(newest->point.y - oldest->point.y) * PBL_MSEC_PER_SEC) / (int32_t)dt_ms;
-  return GPoint((int16_t)vx, (int16_t)vy);
+  return GPoint(PBL_CLAMP(vx, INT16_MIN, INT16_MAX), PBL_CLAMP(vy, INT16_MIN, INT16_MAX));
 }
 
 // Determine whether the movement is unambiguously along one axis, and if so, whether that axis is
@@ -140,7 +154,7 @@ static void prv_handle_touch_event(Recognizer *recognizer, const TouchEvent *tou
   switch (touch_event->type) {
     case TouchEvent_Touchdown: {
       const GPoint point = GPoint(touch_event->x, touch_event->y);
-      const uint64_t now = sys_get_ticks();
+      const uint64_t now = prv_sample_ticks(touch_event);
       data->state.touch_down_point = point;
       data->state.start_point = point;
       data->state.prev_point = point;
@@ -153,7 +167,7 @@ static void prv_handle_touch_event(Recognizer *recognizer, const TouchEvent *tou
 
     case TouchEvent_PositionUpdate: {
       const GPoint point = GPoint(touch_event->x, touch_event->y);
-      const uint64_t now = sys_get_ticks();
+      const uint64_t now = prv_sample_ticks(touch_event);
       prv_record_sample(data, point, now);
       // prev_point lags one event behind last_point so delta_since_prev is the delta between the
       // two most-recent events.
@@ -197,6 +211,13 @@ static void prv_handle_touch_event(Recognizer *recognizer, const TouchEvent *tou
       // Liftoff coordinates are ignored (the driver reports finger-up at (0, 0)); the gesture end
       // is the last position update.
       if (recognizer_has_triggered(recognizer)) {
+#ifdef CONFIG_READER_GREY
+        // A stationary finger emits no updates. A hold before release should stop the list.
+        const uint32_t last = data->state.samples[data->state.sample_head].ticks;
+        if (prv_ticks_to_ms(prv_sample_ticks(touch_event) - last) > PAN_VELOCITY_WINDOW_MS) {
+          data->state.sample_count = 0;
+        }
+#endif
         recognizer_transition_state(recognizer, RecognizerState_Completed);
       } else {
         // Never crossed the threshold on the locked axis: not a pan.

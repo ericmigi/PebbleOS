@@ -9,6 +9,7 @@
 #include <applib/ui/animation_interpolate.h>
 #include <applib/ui/kino/kino_reel/transform.h>
 #include <applib/ui/kino/kino_reel/unfold.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/ui.h>
 #ifdef CONFIG_TOUCH
 #include <applib/touch_service.h>
@@ -212,6 +213,14 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
     window->touch_active = false;
     const int dx = event->x - window->touch_start.x;
     const int dy = event->y - window->touch_start.y;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    if (window->touch_start.x < READER_BACK_WIDTH &&
+        window->touch_start.y < READER_MENU_HEADER_HEIGHT && PBL_ABS(dx) <= 20 &&
+        PBL_ABS(dy) <= 20) {
+      window_stack_remove(&window->window, false);
+      return;
+    }
+#endif
     if (dx > 30 && dx > PBL_ABS(dy)) {
       window_stack_remove(&window->window, false);
     }

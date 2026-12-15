@@ -11,7 +11,8 @@
 
 #include <applib/graphics/gcontext.h>
 
-#if defined(CONFIG_FRAMEBUFFER_SCALE2) && defined(CONFIG_PLATFORM_TOUCH)
+#if defined(CONFIG_PLATFORM_TOUCH) && \
+    (defined(CONFIG_FRAMEBUFFER_SCALE2) || defined(CONFIG_PLATFORM_XTEINKX4PRO))
 #define CHAT_X4_NATIVE_KB 1
 #else
 #define CHAT_X4_NATIVE_KB 0
@@ -19,8 +20,12 @@
 
 #if CHAT_X4_NATIVE_KB
 
+#ifdef CONFIG_FRAMEBUFFER_SCALE2
 /* Logical height occupied by the native 480x400 bottom-half keyboard (400 / 2 = 200 logical px). */
 #define X4_IOS_KB_LOGICAL_H 200
+#else
+#define X4_IOS_KB_LOGICAL_H 400
+#endif
 
 typedef struct {
   void (*on_dirty)(void);

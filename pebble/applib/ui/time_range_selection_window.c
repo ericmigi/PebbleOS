@@ -46,6 +46,16 @@ static const TimeSelectionSizeConfig *s_time_selection_configs[NumPreferredConte
 };
 
 static const TimeSelectionSizeConfig *prv_selection_config(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  static const TimeSelectionSizeConfig reader = {
+    .cell_width = 126,
+    .cell_padding = 12,
+    .top_origin = 158,
+    .start_end_y_offset = 264,
+    .selection_y_offset = 76,
+  };
+  return &reader;
+#endif
   const PreferredContentSize runtime_platform_default_size =
       system_theme_get_default_content_size_for_runtime_platform();
   return s_time_selection_configs[runtime_platform_default_size];
@@ -177,6 +187,9 @@ void time_range_selection_window_init(TimeRangeSelectionWindowData *time_range_s
   // Label setup
   TextLayer *from_text_layer = &time_range_selection_window->from_text_layer;
   GRect text_rect = GRect(0, config->top_origin, window->layer.bounds.size.w, 30);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  text_rect.size.h = config->selection_y_offset;
+#endif
   prv_text_layer_init(window, from_text_layer, &text_rect, pbl_i18n_noop("Start"));
 
   TextLayer *to_text_layer = &time_range_selection_window->to_text_layer;

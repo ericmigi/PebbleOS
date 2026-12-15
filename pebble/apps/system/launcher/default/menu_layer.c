@@ -6,13 +6,19 @@
 #include "app_glance_service.h"
 #include "menu_layer_private.h"
 
+#include <stdio.h>
+
+#include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
+#include <pbl/services/light.h>
 #include <pbl/util/testing.h>
+#include <pbl/util/trig.h>
 
 #include <applib/graphics/gtypes.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/content_indicator.h>
+#include <applib/ui/recognizer/recognizer_manager.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
 #include <shell/system_theme.h>
@@ -35,6 +41,64 @@ static int prv_num_unfocused_rows_per_side(const LauncherMenuLayerStyle *style) 
 
 ////////////////////////////
 // Misc. callbacks/helpers
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static GRect prv_light_target(int width) {
+  // Keep the right edge free for the display counter.
+  return GRect(width - 200, 0, 136, READER_MENU_HEADER_HEIGHT - 3);
+}
+
+static bool prv_reader_header_tap(Window *window, GPoint point) {
+  Layer *root = window_get_root_layer(window);
+  const GRect target = prv_light_target(root->bounds.size.w);
+  if (!grect_contains_point(&target, &point)) {
+    return false;
+  }
+  light_toggle_enabled();
+  layer_mark_dirty(root);
+  return true;
+}
+
+static void prv_draw_apps_header(Layer *layer, GContext *ctx) {
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, pbl_i18n_get("Apps", layer));
+  Window *window = layer_get_window(layer);
+  RecognizerManager *manager = window_get_recognizer_manager(window);
+  if (manager && manager->window == window) {
+    manager->reader_header_tap = prv_reader_header_tap;
+  }
+  const GRect target = prv_light_target(layer->bounds.size.w);
+  const bool enabled = backlight_is_enabled();
+  const GColor ink = enabled ? GColorWhite : GColorBlack;
+  GRect button = grect_inset(target, GEdgeInsets(12, 3));
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_round_rect(ctx, &button, 14, GCornersAll);
+  if (!enabled) {
+    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_fill_round_rect_by_value(ctx, grect_inset(button, GEdgeInsets(2)), 12, GCornersAll);
+  }
+  const GPoint center = GPoint(button.origin.x + 30, button.origin.y + button.size.h / 2);
+  graphics_context_set_fill_color(ctx, ink);
+  graphics_fill_circle(ctx, center, 9);
+  graphics_context_set_stroke_color(ctx, ink);
+  graphics_context_set_stroke_width(ctx, 3);
+  for (int i = 0; i < 8; i++) {
+    const int angle = TRIG_MAX_ANGLE * i / 8;
+    const int dx = cos_lookup(angle), dy = sin_lookup(angle);
+    graphics_draw_line(
+        ctx, GPoint(center.x + 14 * dx / TRIG_MAX_RATIO, center.y + 14 * dy / TRIG_MAX_RATIO),
+        GPoint(center.x + 18 * dx / TRIG_MAX_RATIO, center.y + 18 * dy / TRIG_MAX_RATIO));
+  }
+  graphics_context_set_stroke_width(ctx, 1);
+  char value[8];
+  snprintf(value, sizeof(value), "%u%%", (unsigned)backlight_get_intensity());
+  graphics_context_set_text_color(ctx, ink);
+  graphics_draw_text(
+      ctx, enabled ? value : pbl_i18n_get("Off", layer),
+      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+      GRect(button.origin.x + 46, button.origin.y + 6, button.size.w - 50, button.size.h - 6),
+      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+}
+#endif
 
 static void prv_launch_app_cb(void *data) {
   const AppInstallId app_install_id_to_launch = (AppInstallId)(intptr_t)data;
@@ -110,6 +174,9 @@ static void prv_menu_layer_draw_row(GContext *ctx, const Layer *cell_layer, Menu
 
   AppMenuNode *node = app_menu_data_source_get_node_at_index(data_source, cell_index->row);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#endif
   const GRect *cell_layer_bounds = &cell_layer->bounds;
   const bool is_highlighted = menu_cell_layer_is_highlighted(cell_layer);
 
@@ -208,6 +275,10 @@ void launcher_menu_layer_init(LauncherMenuLayer *launcher_menu_layer,
   launcher_menu_layer->data_source = data_source;
 
   GRect menu_layer_frame = frame;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(container_layer, prv_draw_apps_header);
+  menu_layer_frame = grect_inset(frame, GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0));
+#endif
 #if PBL_ROUND
   const LauncherMenuLayerStyle *style =
       &system_theme_get_style_for_size(launcher_menu_layer->content_size)->launcher;
@@ -428,6 +499,9 @@ void launcher_menu_layer_deinit(LauncherMenuLayer *launcher_menu_layer) {
 #if PBL_ROUND
   layer_deinit(&launcher_menu_layer->up_arrow_layer);
   layer_deinit(&launcher_menu_layer->down_arrow_layer);
+#endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_i18n_free_all(&launcher_menu_layer->container_layer);
 #endif
   layer_deinit(&launcher_menu_layer->container_layer);
 }

@@ -242,6 +242,12 @@ void recognizer_manager_init(RecognizerManager *manager) {
 
 void recognizer_manager_set_window(RecognizerManager *manager, Window *window) {
   PBL_ASSERTN(manager);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (manager->window != window) {
+    manager->reader_back = GRectZero;
+    manager->reader_header_tap = nullptr;
+  }
+#endif
   manager->window = window;
 }
 

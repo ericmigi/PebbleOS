@@ -141,6 +141,14 @@ void window_render(Window *window, GContext *ctx) {
   DrawingStateOrigins saved_state;
   prv_adjust_drawing_state_for_legacy2_apps(&saved_state, ctx, window);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // The same window may show a full-screen detail in place of its header.
+  RecognizerManager *manager = window_get_recognizer_manager(window);
+  if (manager && manager->window == window) {
+    manager->reader_back = GRectZero;
+    manager->reader_header_tap = nullptr;
+  }
+#endif
   layer_render_tree(&window->layer, ctx);
 
   prv_restore_drawing_state(&saved_state, ctx);

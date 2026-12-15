@@ -194,7 +194,26 @@ static const MusicAppSizeConfig *const s_music_size_configs[NumPreferredContentS
 static bool prv_bar_on_right(void);
 static int16_t prv_content_origin_x(void);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static const MusicAppSizeConfig s_reader_music = {
+  .music_time_font_key = FONT_KEY_GOTHIC_18,
+  .no_music_font_key = FONT_KEY_GOTHIC_24_BOLD,
+  .horizontal_margin = 24,
+  .artist_field = {394, 48},
+  .title_field = {450, 144},
+  .time_field = {625, 48},
+  .track_field = {608, 8},
+  .track_corner_radius = 4,
+  .cassette_rect = {{0, -8}, {43, 28}},
+  .no_music_img_pos = {0, 268},
+  .no_music_text_field = {380, 180},
+};
+#endif
+
 static const MusicAppSizeConfig *prv_config(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return &s_reader_music;
+#endif
   return s_music_size_configs[PreferredContentSizeDefault];
 }
 
@@ -203,6 +222,9 @@ static int prv_content_width(void) {
 }
 
 static int prv_text_layer_width(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return prv_content_width();
+#endif
   return prv_content_width() + PBL_IF_RECT_ELSE(prv_config()->horizontal_margin / 2, 0);
 }
 
@@ -911,8 +933,12 @@ static MusicNoMusicWindow *prv_create_no_music_window(void) {
 
   gbitmap_init_with_resource(&window->bitmap, RESOURCE_ID_MUSIC_IMAGE_NO_MUSIC);
   const GSize NO_MUSIC_IMAGE_SIZE = window->bitmap.bounds.size;
-  const GRect NO_MUSIC_IMAGE_RECT = GRect(config->no_music_img_pos.x, config->no_music_img_pos.y,
-                                          NO_MUSIC_IMAGE_SIZE.w, NO_MUSIC_IMAGE_SIZE.h);
+  int16_t image_x = config->no_music_img_pos.x;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  image_x = (PBL_DISPLAY_WIDTH - NO_MUSIC_IMAGE_SIZE.w) / 2;
+#endif
+  const GRect NO_MUSIC_IMAGE_RECT =
+      GRect(image_x, config->no_music_img_pos.y, NO_MUSIC_IMAGE_SIZE.w, NO_MUSIC_IMAGE_SIZE.h);
   bitmap_layer_init(&window->bitmap_layer, &NO_MUSIC_IMAGE_RECT);
   bitmap_layer_set_bitmap(&window->bitmap_layer, &window->bitmap);
   bitmap_layer_set_compositing_mode(&window->bitmap_layer, GCompOpSet);
@@ -973,7 +999,12 @@ static void prv_update_now_playing(MusicAppData *data) {
     // The slide animation bounces the artist/title layers back to their stock positions, which
     // fights the media layout, so there just swap the text. Also skip it when there's nothing
     // to animate from.
-    if (prv_use_media_layout(data) || (data->artist_buffer[0] == 0 && data->title_buffer[0] == 0)) {
+    bool swap_text =
+        prv_use_media_layout(data) || (data->artist_buffer[0] == 0 && data->title_buffer[0] == 0);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    swap_text = true;
+#endif
+    if (swap_text) {
       strncpy(data->artist_buffer, artist_buffer, MUSIC_BUFFER_LENGTH);
       strncpy(data->title_buffer, title_buffer, MUSIC_BUFFER_LENGTH);
       // It is sufficient to mark one layer as dirty.
@@ -1591,6 +1622,42 @@ static void prv_apply_art_appearance(MusicAppData *data) {
   layer_mark_dirty(&data->window.layer);
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_draw_reader_player(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  MusicAppData *data = window_get_user_data(layer_get_window(layer));
+  const int x = prv_content_origin_x();
+  const int width = PBL_DISPLAY_WIDTH - ACTION_BAR_WIDTH;
+  menu_cell_draw_reader_back(ctx, layer, GPoint(x, 0), GColorBlack);
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, pbl_i18n_get("Music", data),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                     GRect(x + READER_BACK_WIDTH, 16, width / 2, 56),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, &GRect(x, 81, width, 3));
+
+  // A static LP avoids scheduling animation frames while the track plays.
+  const GPoint center = GPoint(x + width / 2, 242);
+  graphics_fill_circle(ctx, center, 116);
+  graphics_context_set_stroke_color(ctx, GColorWhite);
+  for (int radius = 72; radius < 116; radius += 16) {
+    graphics_draw_circle(ctx, center, radius);
+  }
+  graphics_context_set_fill_color(ctx, GColorLightGray);
+  graphics_fill_circle(ctx, center, 44);
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_circle(ctx, center, 8);
+  if (!data->title_buffer[0] && !data->artist_buffer[0]) {
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, pbl_i18n_get("Start playback on your phone", data),
+                       fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(x + 36, 424, width - 72, 140), GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentCenter, nullptr);
+  }
+}
+#endif
+
 static void prv_init_ui(Window *window) {
   MusicAppData *data = window_get_user_data(window);
 
@@ -1600,6 +1667,9 @@ static void prv_init_ui(Window *window) {
   window_set_background_color(window, GColorWhite);
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&window->layer, prv_draw_reader_player);
+#endif
   const GSize WINDOW_SIZE = window->layer.bounds.size;
 
   const GTextAlignment ARTIST_TITLE_TEXT_ALIGNMENT = PBL_IF_RECT_ELSE(
@@ -1641,6 +1711,16 @@ static void prv_init_ui(Window *window) {
   text_layer_set_line_spacing_delta(&data->title_text_layer, -2);
 
   layer_add_child(&data->window.layer, &data->title_text_layer.layer);
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  text_layer_set_font(&data->artist_text_layer, fonts_get_system_font(FONT_KEY_GOTHIC_18));
+  text_layer_set_text_color(&data->artist_text_layer, GColorDarkGray);
+  text_layer_set_font(&data->title_text_layer, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD));
+  text_layer_set_text_alignment(&data->artist_text_layer, GTextAlignmentCenter);
+  text_layer_set_text_alignment(&data->title_text_layer, GTextAlignmentCenter);
+  text_layer_set_overflow_mode(&data->artist_text_layer, GTextOverflowModeTrailingEllipsis);
+  text_layer_set_overflow_mode(&data->title_text_layer, GTextOverflowModeTrailingEllipsis);
+#endif
 
   // Over album art we render the artist (outlined) and title (scrolling) ourselves; off art these
   // proc wrappers defer to the stock TextLayer render captured here.
@@ -1707,6 +1787,11 @@ static void prv_init_ui(Window *window) {
       PBL_IF_RECT_ELSE(WINDOW_SIZE.w - ACTION_BAR_WIDTH, WINDOW_SIZE.w);
   status_layer_frame.size.w = STATUS_BAR_LAYER_WIDTH;
   status_layer_frame.origin.x = PBL_IF_RECT_ELSE(prv_content_origin_x(), 0);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  status_layer_frame.origin.x += STATUS_BAR_LAYER_WIDTH - 165;
+  status_layer_frame.origin.y = 23;
+  status_layer_frame.size.w = 165;
+#endif
   layer_set_frame(&status_layer->layer, &status_layer_frame);
   status_bar_layer_set_colors(&data->status_layer, GColorClear, GColorBlack);
   layer_add_child(&data->window.layer, &status_layer->layer);

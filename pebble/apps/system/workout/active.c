@@ -13,6 +13,7 @@
 #include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/action_menu_window.h>
 #include <applib/ui/animation_interpolate.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/ui.h>
 #include <applib/ui/window_manager.h>
 #include <apps/system/timeline/text_node.h>
@@ -231,7 +232,9 @@ static GColor prv_get_bg_color_for_metric(WorkoutMetricType metric_type,
 }
 
 static GFont prv_get_number_font(void) {
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return fonts_get_system_font(FONT_KEY_LECO_60_NUMBERS_AM_PM);
+#elif PBL_DISPLAY_HEIGHT >= 200
   return fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
 #else
   return fonts_get_system_font(FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM);
@@ -242,7 +245,9 @@ static GFont prv_get_number_font(void) {
 //! display the regular reduced number font (LECO_42) is too wide for 8 chars and
 //! the seconds get clipped, so use a narrower font there.
 static GFont prv_get_duration_font(void) {
-#if PBL_DISPLAY_HEIGHT >= 200 && PBL_RECT
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return prv_get_number_font();
+#elif PBL_DISPLAY_HEIGHT >= 200 && PBL_RECT
   return fonts_get_system_font(FONT_KEY_LECO_36_BOLD_NUMBERS);
 #else
   return prv_get_number_font();
@@ -743,7 +748,9 @@ static void prv_render_metric_label(GContext *ctx, GRect *box, WorkoutMetricType
     // wrap when there's a note that says the height is being set to 40 to avoid wrapping. Also,
     // with a font size of 18, I don't know how it wouldn't wrap. This fixes the inconsistent
     // magic number problem for the WorkoutMetricType_Custom only
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     label_box.size.h = 20;
+#endif
     overflow_mode = GTextOverflowModeTrailingEllipsis;
   }
 
@@ -788,6 +795,18 @@ static void prv_render_metric(GContext *ctx, WorkoutMetricType metric_type, Laye
 
   prv_render_bg_color(ctx, &layer->bounds, bg_color);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  GRect rect = grect_inset(layer->bounds, GEdgeInsets(0, 32));
+  rect.origin.y = (rect.size.h - 130) / 2;
+  rect.size.h = 44;
+  prv_render_metric_label(ctx, &rect, metric_type, active_window, layer);
+  rect.origin.y += 54;
+  if (draw_hr_zones) {
+    prv_render_hr_zones(ctx, &rect, active_window);
+    rect.origin.y += 28;
+  }
+  rect.size.h = 80;
+#else
   const int16_t rl_margin = PBL_IF_RECT_ELSE(5, 23);
 
   GRect rect = grect_inset(layer->bounds, GEdgeInsets(0, rl_margin));
@@ -819,6 +838,7 @@ static void prv_render_metric(GContext *ctx, WorkoutMetricType metric_type, Laye
   // adjust rect for drawing the text node
   rect.origin.x -= PBL_IF_RECT_ELSE(1, 46);
   rect.size.w += (rl_margin * 2);
+#endif
 
   GTextNode *text_node = prv_create_text_node(active_window, metric_type, layer);
   graphics_text_node_draw(text_node, ctx, &rect, nullptr, nullptr);
@@ -845,6 +865,10 @@ static void prv_static_layer_update_proc(struct Layer *layer, GContext *ctx) {
 
   if (layer == &active_window->top_metric_layer) {
     status_bar_layer_set_colors(&active_window->status_layer, bg_color, GColorBlack);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    menu_cell_draw_reader_back(ctx, layer, GPoint(0, -STATUS_BAR_LAYER_HEIGHT / 2), GColorBlack);
+    prv_render_separator(ctx, layer);
+#endif
   }
 
   if (layer == &active_window->middle_metric_layer) {
@@ -976,12 +1000,21 @@ static void prv_draw_rule(GContext *ctx, GPoint from, GPoint to) {
 static void prv_draw_field(GContext *ctx, WorkoutActiveWindow *window, GRect box,
                            WorkoutMetricType metric, const char *label, const char *font_key,
                            GColor color) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int label_y = box.origin.y + box.size.h / 2 - 66;
+  prv_dashboard_text(ctx, pbl_i18n_get(label, window), FONT_KEY_GOTHIC_18_BOLD,
+                     GRect(box.origin.x, label_y, box.size.w, 40), prv_metric_color(metric));
+  font_key = box.size.w > 320 ? FONT_KEY_LECO_60_NUMBERS_AM_PM : FONT_KEY_LECO_42_NUMBERS;
+  const int value_y = label_y + 54;
+  const int font_h = fonts_get_font_height(fonts_get_system_font(font_key));
+#else
   const bool large = window->window.layer.bounds.size.h >= 200;
   prv_dashboard_text(ctx, pbl_i18n_get(label, window), FONT_KEY_GOTHIC_14_BOLD,
                      GRect(box.origin.x, box.origin.y, box.size.w, 18), prv_metric_color(metric));
   const int font_h = fonts_get_font_height(fonts_get_system_font(font_key));
   const int label_h = large ? 15 : 12;
   const int value_y = box.origin.y + label_h + (box.size.h - label_h - font_h) / 2 - font_h / 6;
+#endif
   prv_dashboard_value(ctx, window, metric, GRect(box.origin.x, value_y, box.size.w, font_h + 8),
                       font_key, color);
 }
@@ -1046,7 +1079,11 @@ static void prv_draw_status(GContext *ctx, WorkoutActiveWindow *window, GSize si
   const bool paused = !window->finished && window->workout_controller->is_paused();
   const int status_h = workout_status_height(size);
   const int center_y = PBL_IF_ROUND_ELSE(status_h - 15, (status_h - 2) / 2);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int text_y = center_y - 24;
+#else
   const int text_y = center_y - 12;
+#endif
   const char *banner = nullptr;
   GColor banner_color = GColorWhite;
   GColor banner_ink = GColorBlack;
@@ -1530,6 +1567,10 @@ static void prv_dashboard_update_proc(Layer *layer, GContext *ctx) {
 
   if (!(PBL_IF_ROUND_ELSE(page == DashboardPage_Gauge, false))) {
     prv_draw_status(ctx, window, size, w);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    menu_cell_draw_reader_back(ctx, nullptr, GPointZero,
+                               paused || window->finished ? GColorBlack : INK_COLOR);
+#endif
   }
   switch (page) {
     case DashboardPage_Main:
@@ -1738,6 +1779,16 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
   const int dx = event->x - active_window->touch_start.x;
   const int dy = event->y - active_window->touch_start.y;
   const bool paused = !active_window->finished && active_window->workout_controller->is_paused();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int left =
+      paused && !action_bar_layer_side_is_right(&active_window->action_bar) ? ACTION_BAR_WIDTH : 0;
+  if (PBL_ABS(dx) <= 20 && PBL_ABS(dy) <= 20 && active_window->touch_start.x >= left &&
+      active_window->touch_start.x < left + READER_BACK_WIDTH &&
+      active_window->touch_start.y < READER_MENU_HEADER_HEIGHT) {
+    prv_back_click_handler(nullptr, active_window);
+    return;
+  }
+#endif
   if (PBL_ABS(dy) > 20 && PBL_ABS(dy) > PBL_ABS(dx)) {
     if (!paused) {
       if (dy > 0) {
@@ -1854,6 +1905,9 @@ static void prv_create_window_common(WorkoutActiveWindow *active_window, void *w
 
   base_layer_bounds.origin.y =
       active_window->layout == WorkoutLayout_Dashboard ? 0 : STATUS_BAR_LAYER_HEIGHT;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  base_layer_bounds.size.h -= base_layer_bounds.origin.y;
+#endif
   layer_init(&active_window->base_layer, &base_layer_bounds);
   layer_add_child(&window->layer, &active_window->base_layer);
   base_layer_bounds.origin = GPointZero;
@@ -1862,7 +1916,9 @@ static void prv_create_window_common(WorkoutActiveWindow *active_window, void *w
     layer_set_update_proc(&active_window->base_layer, prv_dashboard_update_proc);
   } else {
     // Three metrics. Two static metrics above a scrollable metric
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    const int layer_height = base_layer_bounds.size.h / 3;
+#elif PBL_DISPLAY_HEIGHT >= 200
     const int layer_height = 68;
 #else
     const int layer_height = 51;
@@ -1882,7 +1938,11 @@ static void prv_create_window_common(WorkoutActiveWindow *active_window, void *w
 
     GRect scrollable_metric_bounds = middle_metric_bounds;
     scrollable_metric_bounds.origin.y = top_metric_bounds.size.h + middle_metric_bounds.size.h;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    scrollable_metric_bounds.size.h = base_layer_bounds.size.h - scrollable_metric_bounds.origin.y;
+#else
     scrollable_metric_bounds.size.h = layer_height + 10;
+#endif
     layer_init(&active_window->scrollable_metric_layer, &scrollable_metric_bounds);
     layer_set_update_proc(&active_window->scrollable_metric_layer,
                           prv_scrollable_layer_update_proc);

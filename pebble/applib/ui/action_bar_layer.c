@@ -275,7 +275,12 @@ void action_bar_update_proc(Layer *layer, GContext *ctx) {
     if (icon) {
       GRect rect = GRect(1, 0, prv_width(), MAX_ICON_HEIGHT);
       const int button_id = index + 1;
-      const int vertical_icon_margin = prv_vertical_icon_margin();
+      int vertical_icon_margin = prv_vertical_icon_margin();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      if (action_bar->layer.bounds.size.h == PBL_DISPLAY_HEIGHT) {
+        vertical_icon_margin = (PBL_DISPLAY_HEIGHT / NUM_ACTION_BAR_ITEMS - MAX_ICON_HEIGHT) / 2;
+      }
+#endif
       switch (button_id) {
         case BUTTON_ID_UP:
           rect.origin.y = vertical_icon_margin;

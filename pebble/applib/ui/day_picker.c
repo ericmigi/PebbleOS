@@ -106,11 +106,22 @@ static int16_t prv_day_picker_get_cell_height(struct MenuLayer *menu_layer, Menu
   return DAY_PICKER_CELL_HEIGHT;
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_day_picker_header(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w,
+                               pbl_i18n_get("Repeat", layer_get_window(layer)));
+}
+#endif
+
 static void prv_day_picker_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
                                     void *callback_context) {
   DayPickerData *data = (DayPickerData *)callback_context;
   DayPickerKind kind = prv_row_to_kind(data->allow_once, cell_index->row);
   const char *cell_text = pbl_i18n_get(day_picker_kind_get_string(kind), &data->window);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#endif
   menu_cell_basic_draw(ctx, cell_layer, cell_text, nullptr, nullptr);
 }
 
@@ -162,6 +173,10 @@ void day_picker_push(DayPickerConfig config, DayPickerCallback callback, void *c
   data->window.window_handlers.unload = prv_day_picker_window_unload;
 
   GRect bounds = data->window.layer.bounds;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&data->window.layer, prv_day_picker_header);
+  bounds = grect_inset(bounds, GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0));
+#endif
 #if PBL_ROUND
   bounds = grect_inset_internal(bounds, 0, STATUS_BAR_LAYER_HEIGHT);
 #endif
@@ -225,6 +240,17 @@ static void prv_custom_day_picker_draw_row(GContext *ctx, const Layer *cell_laye
                                            MenuIndex *cell_index, void *callback_context) {
   CustomDayPickerData *data = (CustomDayPickerData *)callback_context;
   GBitmap *ptr_bitmap;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+  if (cell_index->row == 0) {
+    const bool needs_day =
+        data->show_check_something_first_text && !prv_is_custom_day_scheduled(data);
+    const char *label = needs_day ? pbl_i18n_get("Check something first.", &data->window)
+                                  : pbl_i18n_get("Done", &data->window);
+    menu_cell_basic_draw(ctx, cell_layer, label, nullptr, nullptr);
+    return;
+  }
+#endif
 
   if (cell_index->row == 0) {
     GRect box;
@@ -334,6 +360,10 @@ void custom_day_picker_push(bool initial_days[PBL_DAY_PER_WEEK], DayPickerCallba
   data->window.window_handlers.unload = prv_custom_day_picker_window_unload;
 
   GRect bounds = data->window.layer.bounds;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&data->window.layer, prv_day_picker_header);
+  bounds = grect_inset(bounds, GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0));
+#endif
 #if PBL_ROUND
   bounds = grect_inset_internal(bounds, 0, STATUS_BAR_LAYER_HEIGHT);
 #endif

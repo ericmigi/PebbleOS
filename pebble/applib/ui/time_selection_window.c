@@ -57,6 +57,19 @@ static const TimeSelectionSizeConfig *s_time_selection_configs[NumPreferredConte
 };
 
 static const TimeSelectionSizeConfig *prv_selection_config(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  static const TimeSelectionSizeConfig reader = {
+    .subtitle_font_key = FONT_KEY_GOTHIC_18,
+    .cell_width = 126,
+    .ampm_cell_width = 126,
+    .cell_padding = 12,
+    .top_offset_with_label = 344,
+    .top_offset_without_label = 344,
+    .label_origin_y = 220,
+    .range_origin_y = 490,
+  };
+  return &reader;
+#endif
   const PreferredContentSize runtime_platform_default_size =
       system_theme_get_default_content_size_for_runtime_platform();
   return s_time_selection_configs[runtime_platform_default_size];

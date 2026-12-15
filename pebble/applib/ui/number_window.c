@@ -103,6 +103,12 @@ void prv_update_proc(Layer *layer, GContext *ctx) {
 
   GRect frame = prv_get_text_frame(layer);
   frame.size.h = 54;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (layer->bounds.size.w == PBL_DISPLAY_WIDTH) {
+    frame.origin.y = layer->bounds.size.h / 2 - 136;
+    frame.size.h = 112;
+  }
+#endif
 
   TextLayoutExtended cached_label_layout = {};
   graphics_draw_text(ctx, nw->label, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), frame,
@@ -119,8 +125,16 @@ void prv_update_proc(Layer *layer, GContext *ctx) {
 #endif
   frame.size.h = 48;
 
-  graphics_draw_text(ctx, value_output_buffer, fonts_get_system_font(NUMBER_FONT_KEY), frame,
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  GFont value_font = fonts_get_system_font(NUMBER_FONT_KEY);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (layer->bounds.size.w == PBL_DISPLAY_WIDTH) {
+    value_font = fonts_get_system_font(FONT_KEY_GOTHIC_36_BOLD);
+    frame.origin.y = layer->bounds.size.h / 2;
+    frame.size.h = fonts_get_font_height(value_font) + 8;
+  }
+#endif
+  graphics_draw_text(ctx, value_output_buffer, value_font, frame, GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentCenter, nullptr);
 }
 
 void number_window_set_label(NumberWindow *nw, const char *label) {

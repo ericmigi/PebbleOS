@@ -6,6 +6,12 @@
 #include "action_menu_window_private.h"
 
 #include <applib/applib_malloc.auto.h>
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#include <pbl/i18n/i18n.h>
+
+#include <applib/ui/menu_cell_layer.h>
+#include <shell/system_theme.h>
+#endif
 #include <applib/ui/status_bar_layer.h>
 #include <applib/ui/window.h>
 #include <applib/ui/window_stack.h>
@@ -118,6 +124,11 @@ static void prv_next_level_anim_stopped(Animation *anim, bool finished, void *co
 }
 
 static GEdgeInsets prv_action_menu_insets(Window *window) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (window->layer.frame.size.w == PBL_DISPLAY_WIDTH) {
+    return GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0);
+  }
+#endif
   const int crumbs_width = crumbs_layer_width();
   return (GEdgeInsets){
     .top = PBL_IF_RECT_ELSE(0, STATUS_BAR_LAYER_HEIGHT),
@@ -181,6 +192,15 @@ static void prv_set_level(ActionMenuData *data, const ActionMenuLevel *level) {
 
   prv_invoke_level_selection_changed(data, nullptr);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // No sliding transitions on e-ink.
+  if (data->view_model.menu_insets.top == READER_MENU_HEADER_HEIGHT) {
+    data->view_model.cur_level = level;
+    prv_view_model_did_change(data);
+    layer_mark_dirty(&data->action_menu.window.layer);
+    return;
+  }
+#endif
   Animation *content_out = prv_create_content_out_animation(data, level);
   Animation *content_in = prv_create_content_in_animation(data, level);
 
@@ -244,6 +264,26 @@ static bool prv_menu_contains_point(const Layer *layer, const GPoint *point) {
 }
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_reader_actions(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  const ActionMenuData *data = window_get_user_data(layer_get_window(layer));
+  const ActionMenuLevel *level = data->view_model.cur_level;
+  const ActionMenuLevel *parent = level->parent_level;
+  const char *title = pbl_i18n_get("Actions", layer);
+  if (parent) {
+    for (int i = 0; i < parent->num_items; ++i) {
+      const ActionMenuItem *item = &parent->items[i];
+      if (!item->is_leaf && item->next_level == level) {
+        title = item->label;
+        break;
+      }
+    }
+  }
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, title);
+}
+#endif
+
 static void prv_action_window_load(Window *window) {
   ActionMenuData *data = window_get_user_data(window);
   // Init action menu layer
@@ -270,6 +310,13 @@ static void prv_action_window_load(Window *window) {
   // Add them to the tree
   layer_add_child(window_get_root_layer(window), (Layer *)action_menu_layer);
   layer_add_child(window_get_root_layer(window), (Layer *)crumbs_layer);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (window->layer.frame.size.w == PBL_DISPLAY_WIDTH) {
+    window_set_background_color(window, system_theme_get_bg_color());
+    layer_set_update_proc(&window->layer, prv_reader_actions);
+    layer_set_hidden((Layer *)crumbs_layer, true);
+  }
+#endif
   // Click config
   window_set_click_config_provider_with_context(window, prv_click_config_provider, data);
   // Init the view model
@@ -284,6 +331,9 @@ static void prv_action_window_load(Window *window) {
 static void prv_action_window_unload(Window *window) {
   ActionMenuData *data = window_get_user_data(window);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_i18n_free_all(&window->layer);
+#endif
   // call did close callback so user can cleanup
   prv_invoke_did_close((ActionMenu *)window);
 

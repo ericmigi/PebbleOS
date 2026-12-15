@@ -69,6 +69,12 @@ static SettingsCallbacks *prv_get_current_callbacks(SettingsData *data) {
 //////////////////////////
 
 static void prv_set_sub_menu_colors(GContext *ctx, const Layer *cell_layer, bool highlight) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  graphics_fill_rect(ctx, &cell_layer->bounds);
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#else
   if (highlight) {
     GColor highlight_bg = shell_prefs_get_theme_highlight_color();
     graphics_context_set_fill_color(ctx, highlight_bg);
@@ -78,6 +84,7 @@ static void prv_set_sub_menu_colors(GContext *ctx, const Layer *cell_layer, bool
     graphics_context_set_text_color(ctx, system_theme_get_fg_color());
   }
   graphics_fill_rect(ctx, &cell_layer->bounds);
+#endif
 }
 
 // Menu Layer Handling
@@ -153,6 +160,11 @@ static int16_t prv_get_cell_height_callback(MenuLayer *menu_layer, MenuIndex *ce
   const uint16_t row = cell_index->row;
   SettingsCallbacks *callbacks = prv_get_current_callbacks(data);
   const bool is_selected = menu_layer_is_index_selected(menu_layer, cell_index);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (!callbacks->row_height) {
+    return menu_cell_basic_cell_height() + 16;
+  }
+#endif
   return (callbacks->row_height)
              ? callbacks->row_height(callbacks, row, is_selected)
              : PBL_IF_RECT_ELSE(menu_cell_basic_cell_height(),
@@ -171,13 +183,16 @@ static void prv_settings_window_load(Window *window) {
   const char *title = data->title_override ? data->title_override
                                            : settings_menu_get_status_name(data->current_category);
   status_bar_layer_set_title(status_layer, pbl_i18n_get(title, data), false, false);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  status_bar_layer_set_mode(status_layer, StatusBarLayerModeMenuTitle);
+#endif
   status_bar_layer_set_colors_follow_theme(status_layer, false /* transparent_background */);
   status_bar_layer_set_separator_mode(status_layer, OPTION_MENU_STATUS_SEPARATOR_MODE);
   layer_add_child(&data->window.layer, status_bar_layer_get_layer(status_layer));
 
   GRect bounds = grect_inset(data->window.layer.bounds,
                              (GEdgeInsets){
-                               .top = STATUS_BAR_LAYER_HEIGHT,
+                               .top = MENU_STATUS_BAR_HEIGHT,
                                .bottom = PBL_IF_RECT_ELSE(0, STATUS_BAR_LAYER_HEIGHT),
                              });
 

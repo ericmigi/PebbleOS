@@ -55,6 +55,7 @@
 #include <applib/ui/dialogs/dialog.h>
 #include <applib/ui/dialogs/expandable_dialog.h>
 #include <applib/ui/dialogs/simple_dialog.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/preferred_durations.h>
 #include <applib/ui/ui.h>
 #include <applib/ui/window.h>
@@ -162,6 +163,9 @@ static void prv_draw_dnd_icon(struct Layer *layer, GContext *ctx) {
 }
 
 static void prv_update_status_layer(NotificationWindowData *data) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_mark_dirty(&data->action_button_layer);
+#else
   const int notif_count = notifications_presented_list_count();
   if (notif_count <= 1) {
     // if less than one notification, clear the status bar info
@@ -171,6 +175,7 @@ static void prv_update_status_layer(NotificationWindowData *data) {
     status_bar_layer_set_info_progress(&data->status_layer,
                                        notifications_presented_list_current_idx() + 1, notif_count);
   }
+#endif
 }
 
 static void prv_cleanup_timer(EventedTimerID *timer_id) {
@@ -380,13 +385,13 @@ static void prv_hide_peek_layer(void *context) {
   // move the icon to where it should be in the swap_layer's notification_layout
   PeekLayer *peek_layer = data->peek_layer;
   GRect frame = peek_layer->layer.frame;
-  frame.origin.x = (frame.size.w / 2) - (NOTIFICATION_TINY_RESOURCE_SIZE.w / 2);
+  frame.origin.x = (frame.size.w / 2) - (NOTIFICATION_ICON_SIZE.w / 2);
   frame.origin.y = CARD_ICON_UPPER_PADDING + status_bar_height;
-  frame.size = NOTIFICATION_TINY_RESOURCE_SIZE;
+  frame.size = NOTIFICATION_ICON_SIZE;
 
   const bool align_in_frame = true;
-  peek_layer_set_scale_to_image(peek_layer, &data->peek_icon_info, TimelineResourceSizeTiny, frame,
-                                align_in_frame);
+  peek_layer_set_scale_to_image(peek_layer, &data->peek_icon_info, NOTIFICATION_ICON_RESOURCE_SIZE,
+                                frame, align_in_frame);
 
   // set peek_layer clips to true so I can resize the peek_layer's background
   layer_set_clips(&peek_layer->layer, true);
@@ -410,6 +415,10 @@ static void prv_show_peek_for_notification(NotificationWindowData *data, Uuid *i
   // reload everything, doesn't matter since it will be covered by the peek layer
   notification_window_focus_notification(id, false);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // The e-paper reader shows the complete card on the first frame.
+  return;
+#endif
   // if the peek animation is already in progress, we've done all we need
   // data->peek_layer is only ever not null between the start and end of the peek
   // animation; it's cleaned up by prv_peek_anim_stopped, and initialized here
@@ -1213,9 +1222,14 @@ static void prv_layout_did_appear_handler(SwapLayer *swap_layer, LayoutLayer *la
 #if NOTIFICATION_IMAGE_SUPPORTED
   prv_maybe_request_notification_image(layout, n);
 #endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  data->first_notif_loaded = true;
+  layer_set_hidden(&data->action_button_layer, false);
+#else
   if (data->first_notif_loaded || !data->is_modal) {
     layer_set_hidden(&data->action_button_layer, !prv_should_provide_action_menu_for_item(data, n));
   }
+#endif
   // update status bar to the current info
   prv_update_status_layer(data);
   kino_layer_play(&((NotificationLayout *)layout)->icon_layer);
@@ -1303,6 +1317,53 @@ static bool prv_action_button_touch_transparent(const Layer *layer, const GPoint
 }
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_reader_footer(Layer *layer, GContext *ctx) {
+  NotificationWindowData *data = &s_notification_window_data;
+  TimelineItem *item = prv_get_current_notification(data);
+  if (!item) {
+    return;
+  }
+  const int16_t w = layer->bounds.size.w, h = layer->bounds.size.h;
+  const GColor fg = system_theme_get_fg_color();
+  graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+  graphics_fill_rect(ctx, &layer->bounds);
+  graphics_context_set_fill_color(ctx, fg);
+  graphics_fill_rect(ctx, &GRect(0, 0, w, 2));
+  graphics_context_set_text_color(ctx, fg);
+  const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+  const int16_t y = (h - fonts_get_font_height(font)) / 2 - 4;
+  menu_cell_draw_reader_back(ctx, nullptr, GPoint(0, (h - READER_MENU_HEADER_HEIGHT) / 2), fg);
+  const int count = notifications_presented_list_count();
+  if (count > 1) {
+    char position[32];
+    snprintf(position, sizeof(position), "%d / %d", notifications_presented_list_current_idx() + 1,
+             count);
+    graphics_draw_text(ctx, position, font,
+                       GRect(READER_BACK_WIDTH, y, w / 2 - READER_BACK_WIDTH - 22, 44),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  }
+  SwapLayer *swap = &data->swap_layer;
+  if (swap->next || grect_get_max_y(&swap->current->layer.frame) > swap->layer.frame.size.h) {
+    graphics_context_set_stroke_color(ctx, fg);
+    graphics_context_set_stroke_width(ctx, 3);
+    const GPoint mid = GPoint(w / 2, h / 2 + 6);
+    graphics_draw_line(ctx, GPoint(mid.x - 12, mid.y - 12), mid);
+    graphics_draw_line(ctx, mid, GPoint(mid.x + 12, mid.y - 12));
+    graphics_context_set_stroke_width(ctx, 1);
+  }
+  if (prv_should_provide_action_menu_for_item(data, item)) {
+    const int16_t x = w - NOTIFICATION_ACTION_WIDTH;
+    graphics_draw_text(ctx, pbl_i18n_get("Actions", data), font,
+                       GRect(x, y, NOTIFICATION_ACTION_WIDTH - 56, 44),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+    for (int i = 0; i < 3; ++i) {
+      graphics_fill_circle(ctx, GPoint(w - 42 + 10 * i, h / 2), 3);
+    }
+  }
+}
+#endif
+
 static void prv_init_notification_window(bool is_modal, bool allow_dismiss_all) {
   NotificationWindowData *data = &s_notification_window_data;
 
@@ -1359,8 +1420,13 @@ static void prv_init_notification_window(bool is_modal, bool allow_dismiss_all) 
   // StatusBarLayerMode; status_bar_layer_set_mode resizes the bar to match.
   StatusBarLayer *status_layer = &data->status_layer;
   status_bar_layer_init(status_layer);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  status_bar_layer_set_colors(status_layer, system_theme_get_bg_color(),
+                              system_theme_get_fg_color());
+#else
   status_bar_layer_set_colors(status_layer, PBL_IF_RECT_ELSE(GColorBlack, GColorClear),
                               PBL_IF_RECT_ELSE(GColorWhite, GColorBlack));
+#endif
   status_bar_layer_set_separator_mode(status_layer, StatusBarLayerSeparatorModeNone);
   status_bar_layer_set_mode(
       status_layer,
@@ -1369,7 +1435,11 @@ static void prv_init_notification_window(bool is_modal, bool allow_dismiss_all) 
 
   // prepare the swap layer frame using notification_layout values including the status bar
   const GRect swap_frame =
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      GRect(0, status_bar_height, window_frame->size.w, window_frame->size.h - status_bar_height);
+#else
       GRect(0, status_bar_height, window_frame->size.w, LAYOUT_HEIGHT + LAYOUT_ARROW_HEIGHT);
+#endif
 
   SwapLayer *swap_layer = &data->swap_layer;
   swap_layer_init(swap_layer, &swap_frame);
@@ -1391,8 +1461,15 @@ static void prv_init_notification_window(bool is_modal, bool allow_dismiss_all) 
   layer_add_child(root_layer, (Layer *)status_layer);
 
   // bubble on right for action button
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_init(&data->action_button_layer,
+             &GRect(0, window_frame->size.h - NOTIFICATION_FOOTER_HEIGHT, window_frame->size.w,
+                    NOTIFICATION_FOOTER_HEIGHT));
+  data->action_button_layer.update_proc = prv_reader_footer;
+#else
   layer_init(&data->action_button_layer, &data->window.layer.bounds);
   data->action_button_layer.update_proc = action_button_update_proc;
+#endif
   layer_add_child(root_layer, &data->action_button_layer);
 #ifdef CONFIG_TOUCH
   layer_set_contains_point_override(&data->action_button_layer,
@@ -1459,6 +1536,9 @@ void notification_window_add_notification_by_id(Uuid *id) {
 void notification_window_focus_notification(Uuid *id, bool animated) {
   NotificationWindowData *data = &s_notification_window_data;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  animated = false;
+#endif
   if (animated) {
 #if PBL_RECT
     Uuid *second_id =

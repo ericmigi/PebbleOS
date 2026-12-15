@@ -10,6 +10,7 @@
 #include <applib/applib_malloc.auto.h>
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/gtypes.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/property_animation.h>
 #include <applib/ui/status_bar_layer.h>
 #include <applib/ui/window.h>
@@ -26,6 +27,12 @@
 #endif
 
 // Initial pixel scroll amount, paging_height (LAYOUT_HEIGHT) for circular display
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Leave a few lines in common between successive pages.
+#define INITIAL_SCROLL_PX   512
+#define SCROLL_PX           512
+#define REPEATING_SCROLL_PX 512
+#else
 #define INITIAL_SCROLL_PX PBL_IF_RECT_ELSE(LAYOUT_BANNER_HEIGHT_RECT, LAYOUT_HEIGHT)
 
 // Max pixel scroll amount, paging height (LAYOUT_HEIGHT) for circular display
@@ -33,6 +40,7 @@
 
 // Max pixel scroll for repeating scrolls (button is held)
 #define REPEATING_SCROLL_PX 24
+#endif
 
 // Scroll animation speed
 // Same as the normal moook duration, but one frame shorter
@@ -45,7 +53,11 @@
 #define SWAP_MS PBL_IF_RECT_ELSE(200, 150)
 
 // Pixel peek amount for next layout
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define PEEK_PX 0
+#else
 #define PEEK_PX PBL_IF_RECT_ELSE(LAYOUT_BANNER_HEIGHT_RECT, 0)
+#endif
 
 // Get within FUDGE_PX to the end of the layout on a scroll, and will
 // scroll the rest of the way.
@@ -318,6 +330,9 @@ static Animation *prv_create_anim_frame_scroll(Layer *layer, uint32_t duration, 
                            .stopped = prv_frame_scroll_complete,
                          },
                          layer);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  duration = 0;
+#endif
   animation_set_duration(result, duration);
 #if PBL_ROUND
   if (curve) {
@@ -1037,8 +1052,21 @@ static void prv_swap_ops_tap(void *w, GPoint point_on_screen) {
   // swipe (prv_swap_ops_swipe -> SELECT); a bare tap must not open it by accident. The handler is
   // kept in the vtable (rather than NULL) so the tap gesture is still consumed here instead of
   // leaking to another handler.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  SwapLayer *swap = w;
+  if (swap->current && point_on_screen.y >= PBL_DISPLAY_HEIGHT - NOTIFICATION_FOOTER_HEIGHT) {
+    if (point_on_screen.x < READER_BACK_WIDTH) {
+      prv_swap_touch_emit(swap, BUTTON_ID_BACK);
+    } else if (point_on_screen.x >= PBL_DISPLAY_WIDTH - NOTIFICATION_ACTION_WIDTH) {
+      prv_swap_touch_emit(swap, BUTTON_ID_SELECT);
+    } else if (PBL_ABS(point_on_screen.x - PBL_DISPLAY_WIDTH / 2) < 54) {
+      prv_swap_touch_emit(swap, BUTTON_ID_DOWN);
+    }
+  }
+#else
   (void)w;
   (void)point_on_screen;
+#endif
 }
 
 static void prv_swap_ops_swipe(void *w, SwipeDirection dir) {

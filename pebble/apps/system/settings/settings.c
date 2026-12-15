@@ -70,6 +70,13 @@ static uint16_t prv_get_num_rows_callback(MenuLayer *menu_layer, uint16_t sectio
   return SettingsMenuItem_Count;
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_draw_settings_header(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, pbl_i18n_get("Settings", layer));
+}
+#endif
+
 static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
                                   void *context) {
   SettingsAppData *data = context;
@@ -93,6 +100,9 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
   GBitmap *icon = data->icons[cell_index->row];
 #else
   GBitmap *icon = nullptr;
+#endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
 #endif
   menu_cell_basic_draw(ctx, cell_layer, title, nullptr, icon);
 }
@@ -139,6 +149,10 @@ static void prv_window_load(Window *window) {
 
   // Create the menu
   GRect bounds = data->window.layer.bounds;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&data->window.layer, prv_draw_settings_header);
+  bounds = grect_inset(bounds, GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0));
+#endif
 #if PBL_ROUND
   bounds =
       grect_inset_internal(bounds, 0, SETTINGS_CATEGORY_MENU_CELL_UNFOCUSED_ROUND_VERTICAL_PADDING);
@@ -184,6 +198,9 @@ static void prv_window_unload(Window *window) {
   }
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_i18n_free_all(&data->window.layer);
+#endif
   menu_layer_deinit(&data->menu_layer);
   app_free(data);
 }

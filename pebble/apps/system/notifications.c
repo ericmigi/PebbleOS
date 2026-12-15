@@ -46,6 +46,10 @@ typedef struct LoadedNotificationNode {
   TimelineItem notification;
   GDrawCommandImage *icon;
   bool icon_is_default;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  char age[TIME_STRING_REQUIRED_LENGTH];
+  time_t age_updated;
+#endif
 } LoadedNotificationNode;
 
 typedef struct NotificationGroupWindow NotificationGroupWindow;
@@ -69,17 +73,103 @@ typedef struct NotificationsData {
 struct NotificationGroupWindow {
   Window window;
   MenuLayer menu_layer;
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   TextLayer sender_layer;
+#endif
   NotificationsData *notifications_data;
   Uuid *notification_ids;
   uint16_t count;
   char *sender;
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   char time_buffer[TIME_STRING_REQUIRED_LENGTH];
+#endif
 };
 
 static NotificationsData *s_data = nullptr;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// A partially scrolled viewport can contain nine rows.
+static const unsigned int MAX_ACTIVE_NOTIFICATIONS = 9;
+enum {
+  NOTIFICATIONS_ROW_HEIGHT = 108
+};
+
+static void prv_draw_header(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  const char *title = pbl_i18n_get("Notifications", s_data);
+  if (layer != &s_data->window.layer) {
+    const NotificationGroupWindow *group = window_get_user_data(layer_get_window(layer));
+    title = group->sender;
+  }
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, title);
+}
+
+static void prv_draw_notification_icon(GContext *ctx, const Layer *cell_layer,
+                                       GDrawCommandImage *icon, GPoint origin);
+
+static int16_t prv_reader_row_height(bool grouped) {
+  const int16_t metadata = fonts_get_font_height(system_theme_get_font(TextStyleFont_Caption));
+  const int16_t title = fonts_get_font_height(system_theme_get_font(TextStyleFont_Header));
+  return PBL_MAX(grouped ? 92 : NOTIFICATIONS_ROW_HEIGHT,
+                 title + (grouped ? 1 : 2) * metadata + 16);
+}
+
+static void prv_draw_reader_row(GContext *ctx, const Layer *cell_layer, const char *title,
+                                const char *preview, LoadedNotificationNode *node, bool grouped) {
+  const GFont caption = system_theme_get_font(TextStyleFont_Caption);
+  const GFont heading =
+      system_theme_get_font(grouped ? TextStyleFont_MenuCellTitle : TextStyleFont_Header);
+  const int16_t title_height = fonts_get_font_height(heading);
+  const int16_t caption_height = fonts_get_font_height(caption);
+  GRect box = grect_inset(cell_layer->bounds, GEdgeInsets(0, READER_MENU_INSET + 10));
+  if (node->icon) {
+    GRect icon_box = {.size = gdraw_command_image_get_bounds_size(node->icon)};
+    grect_align(&icon_box, &box, GAlignLeft, false);
+    prv_draw_notification_icon(ctx, cell_layer, node->icon, icon_box.origin);
+    box = grect_inset(box, GEdgeInsets(0, 0, 0, icon_box.size.w + 14));
+  }
+
+  // The same rows are drawn many times while dragging. Keep relative ages for the minute.
+  const time_t now = pbl_realtime();
+  if (!node->age[0] || now < node->age_updated || now - node->age_updated >= 60) {
+    clock_get_since_time(node->age, sizeof(node->age), node->notification.header.timestamp);
+    node->age_updated = now;
+  }
+  const char *source = attribute_get_string(&node->notification.attr_list, AttributeIdAppName, "");
+  const bool show_source = *source && strcmp(title, source) != 0;
+  const bool has_preview = preview && *preview;
+  const int16_t height = caption_height + title_height + (has_preview ? caption_height : 0);
+  box.origin.y += (box.size.h - height) / 2 - 5;
+  box.size.h = caption_height + 8;
+  const GColor fg = system_theme_get_fg_color();
+  const GColor secondary = system_theme_is_dark_mode() ? GColorLightGray : GColorDarkGray;
+  graphics_context_set_text_color(ctx, menu_cell_layer_is_highlighted(cell_layer) ? fg : secondary);
+  GRect time_box = box;
+  if (show_source) {
+    GRect source_box = box;
+    source_box.size.w = box.size.w / 2 - 6;
+    graphics_draw_text(ctx, source, caption, source_box, GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentLeft, nullptr);
+    time_box.origin.x += box.size.w / 2 + 6;
+    time_box.size.w = source_box.size.w;
+  }
+  graphics_draw_text(ctx, node->age, caption, time_box, GTextOverflowModeTrailingEllipsis,
+                     show_source ? GTextAlignmentRight : GTextAlignmentLeft, nullptr);
+  graphics_context_set_text_color(ctx, fg);
+  box.origin.y += caption_height;
+  box.size.h = title_height + 8;
+  graphics_draw_text(ctx, title, heading, box, GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentLeft, nullptr);
+  if (has_preview) {
+    box.origin.y += title_height;
+    box.size.h = caption_height + 8;
+    graphics_draw_text(ctx, preview, caption, box, GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentLeft, nullptr);
+  }
+}
+#else
 static const unsigned int MAX_ACTIVE_NOTIFICATIONS = 6;
+#endif
 
 static bool prv_loaded_notification_list_filter_cb(ListNode *node, void *data) {
   LoadedNotificationNode *loaded_notification = (LoadedNotificationNode *)node;
@@ -167,6 +257,9 @@ static PBL_NOINLINE LoadedNotificationNode *prv_loaded_notification_list_load_it
 
   list_init((ListNode *)loaded_node);
   loaded_node->notification = notification;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  loaded_node->age[0] = '\0';
+#endif
 
   TimelineResourceId timeline_res_id =
       attribute_get_uint32(&notification.attr_list, AttributeIdIconTiny, NOTIF_FALLBACK_ICON);
@@ -184,7 +277,7 @@ static PBL_NOINLINE LoadedNotificationNode *prv_loaded_notification_list_load_it
     .fallback_id = NOTIF_FALLBACK_ICON
   };
   AppResourceInfo icon_res_info;
-  timeline_resources_get_id(&timeline_res, TimelineResourceSizeTiny, &icon_res_info);
+  timeline_resources_get_id(&timeline_res, NOTIFICATION_ICON_RESOURCE_SIZE, &icon_res_info);
   loaded_node->icon = gdraw_command_image_create_with_resource_system(icon_res_info.res_app_num,
                                                                       icon_res_info.res_id);
   loaded_node->icon_is_default = (timeline_res_id == NOTIF_FALLBACK_ICON) ||
@@ -261,11 +354,15 @@ static uint16_t prv_group_window_get_num_rows(MenuLayer *menu_layer, uint16_t se
 
 static int16_t prv_group_window_get_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index,
                                                 void *context) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return prv_reader_row_height(true);
+#else
   const GFont subtitle_font = system_theme_get_font(TextStyleFont_MenuCellSubtitle);
   const GFont caption_font = system_theme_get_font(TextStyleFont_Caption);
   const int16_t saved_height =
       PBL_MAX(0, fonts_get_font_height(subtitle_font) - fonts_get_font_height(caption_font));
   return menu_cell_basic_cell_height() - saved_height;
+#endif
 }
 
 static void prv_group_window_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
@@ -291,12 +388,17 @@ static void prv_group_window_draw_row(GContext *ctx, const Layer *cell_layer, Me
     message = attribute_get_string(&notification->attr_list, AttributeIdTitle, "[Empty]");
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+  prv_draw_reader_row(ctx, cell_layer, message, nullptr, loaded_node, true);
+#else
   clock_get_since_time(group_window->time_buffer, sizeof(group_window->time_buffer),
                        notification->header.timestamp);
   menu_cell_basic_draw_custom(ctx, cell_layer, system_theme_get_font(TextStyleFont_MenuCellTitle),
                               message, nullptr, nullptr,
                               system_theme_get_font(TextStyleFont_Caption),
                               group_window->time_buffer, nullptr, false, GTextOverflowModeFill);
+#endif
 }
 
 static void prv_group_window_select(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
@@ -308,18 +410,23 @@ static void prv_group_window_select(MenuLayer *menu_layer, MenuIndex *cell_index
 
 static void prv_group_window_load(Window *window) {
   NotificationGroupWindow *group_window = window_get_user_data(window);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int header_height = READER_MENU_HEADER_HEIGHT;
+  layer_set_update_proc(&window->layer, prv_draw_header);
+#else
   GRect sender_frame = window->layer.bounds;
-  sender_frame.size.h = MENU_CELL_BASIC_HEADER_HEIGHT;
+  const int header_height = MENU_CELL_BASIC_HEADER_HEIGHT;
+  sender_frame.size.h = header_height;
   text_layer_init_with_parameters(&group_window->sender_layer, &sender_frame, group_window->sender,
                                   fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GColorBlack,
                                   GColorWhite,
                                   PBL_IF_RECT_ELSE(GTextAlignmentLeft, GTextAlignmentCenter),
                                   GTextOverflowModeTrailingEllipsis);
-
+#endif
   MenuLayer *menu_layer = &group_window->menu_layer;
   GRect menu_frame = window->layer.bounds;
-  menu_frame.origin.y += MENU_CELL_BASIC_HEADER_HEIGHT;
-  menu_frame.size.h -= MENU_CELL_BASIC_HEADER_HEIGHT;
+  menu_frame.origin.y += header_height;
+  menu_frame.size.h -= header_height;
   menu_layer_init(menu_layer, &menu_frame);
   menu_layer_set_callbacks(menu_layer, group_window,
                            &(MenuLayerCallbacks){
@@ -334,14 +441,18 @@ static void prv_group_window_load(Window *window) {
   menu_layer_set_click_config_onto_window(menu_layer, window);
   menu_layer_set_scroll_wrap_around(menu_layer, false);
   layer_add_child(&window->layer, menu_layer_get_layer(menu_layer));
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   layer_add_child(&window->layer, &group_window->sender_layer.layer);
+#endif
   menu_layer_set_selected_index(menu_layer, MenuIndex(0, 0), MenuRowAlignTop, false);
 }
 
 static void prv_group_window_unload(Window *window) {
   NotificationGroupWindow *group_window = window_get_user_data(window);
   menu_layer_deinit(&group_window->menu_layer);
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   text_layer_deinit(&group_window->sender_layer);
+#endif
   group_window->notifications_data->group_window = nullptr;
   app_free(group_window->notification_ids);
   app_free(group_window->sender);
@@ -488,6 +599,11 @@ static void prv_draw_pdc_bw_inverted(GContext *ctx, GDrawCommandImage *image, GP
 static void prv_draw_notification_icon(GContext *ctx, const Layer *cell_layer,
                                        GDrawCommandImage *icon, GPoint origin) {
   void (*draw_func)(GContext *, GDrawCommandImage *, GPoint) = gdraw_command_image_draw;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (system_theme_is_dark_mode()) {
+    draw_func = prv_draw_pdc_bw_inverted;
+  }
+#else
   if (system_theme_is_dark_mode()) {
     if (!menu_cell_layer_is_highlighted(cell_layer)) {
       draw_func = prv_draw_pdc_bw_inverted;
@@ -500,13 +616,14 @@ static void prv_draw_notification_icon(GContext *ctx, const Layer *cell_layer,
     }
   }
 #endif
+#endif
   draw_func(ctx, icon, origin);
 }
 
 //////////////
 // MenuLayer callbacks
 
-#if PBL_RECT
+#if PBL_RECT && !defined(CONFIG_PLATFORM_XTEINKX4PRO)
 static void prv_draw_notification_cell_rect(GContext *ctx, const Layer *cell_layer,
                                             const char *title, const char *subtitle,
                                             GDrawCommandImage *icon) {
@@ -697,6 +814,9 @@ static int16_t prv_get_cell_height(struct MenuLayer *menu_layer, MenuIndex *cell
   return ((PBL_DISPLAY_HEIGHT - STATUS_BAR_LAYER_HEIGHT * 2) - focused_cell_height) / 4;
 #endif
 #endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return cell_index->row == 0 ? 64 : prv_reader_row_height(false);
+#else
   return ((int16_t[NumPreferredContentSizes]){
     //! @note this is the same as Medium until Small is designed
     [PreferredContentSizeSmall] = PBL_IF_RECT_ELSE(46, MENU_CELL_ROUND_UNFOCUSED_SHORT_CELL_HEIGHT),
@@ -705,6 +825,7 @@ static int16_t prv_get_cell_height(struct MenuLayer *menu_layer, MenuIndex *cell
     [PreferredContentSizeLarge] = menu_cell_basic_cell_height(),
     [PreferredContentSizeExtraLarge] = menu_cell_basic_cell_height(),
   })[system_theme_get_content_size()];
+#endif
 }
 
 static const char *prv_get_group_title(NotificationsData *data, const NotificationHistoryRow *row) {
@@ -735,6 +856,9 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
                                   void *data) {
   NotificationsData *notifications_data = data;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#else
   void (*draw_cell)(GContext *, const Layer *, const char *, const char *, GDrawCommandImage *) =
       PBL_IF_RECT_ELSE(prv_draw_notification_cell_rect, prv_draw_notification_cell_round_selected);
 #if PBL_ROUND
@@ -743,7 +867,7 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
     draw_cell = prv_draw_notification_cell_round_unselected;
   }
 #endif
-
+#endif
   bool first_row = (cell_index->row == 0);
   // Test if there are any notifications in the list.
   if (first_row) {
@@ -783,10 +907,16 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
   const char *app_name = attribute_get_string(&notification->attr_list, AttributeIdAppName, "");
   const char *body = attribute_get_string(&notification->attr_list, AttributeIdBody, "");
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (PBL_IS_EMPTY_STRING(title)) {
+    title = app_name;
+  }
+#else
   // We show the app name if we don't have a custom icon, otherwise we use the title
   if (!PBL_IS_EMPTY_STRING(app_name) && loaded_node->icon_is_default) {
     title = app_name;
   }
+#endif
 
   if (!PBL_IS_EMPTY_STRING(title) && !PBL_IS_EMPTY_STRING(subtitle)) {
     // we got a title & subtitle, we're done
@@ -816,7 +946,11 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
     subtitle = !PBL_IS_EMPTY_STRING(body) ? body : subtitle;
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  prv_draw_reader_row(ctx, cell_layer, title, subtitle, loaded_node, false);
+#else
   draw_cell(ctx, cell_layer, title, subtitle, loaded_node->icon);
+#endif
 }
 
 // Display the appropriate layer
@@ -976,8 +1110,14 @@ static void prv_window_disappear(Window *window) {
 static void prv_window_load(Window *window) {
   NotificationsData *data = window_get_user_data(window);
   MenuLayer *menu_layer = &data->menu_layer;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&window->layer, prv_draw_header);
+  const GRect menu_layer_frame =
+      grect_inset(window->layer.bounds, GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0));
+#else
   const GRect menu_layer_frame = PBL_IF_RECT_ELSE(
       window->layer.bounds, grect_inset_internal(window->layer.bounds, 0, STATUS_BAR_LAYER_HEIGHT));
+#endif
   menu_layer_init(menu_layer, &menu_layer_frame);
   menu_layer_set_callbacks(menu_layer, data,
                            &(MenuLayerCallbacks){
@@ -1000,12 +1140,18 @@ static void prv_window_load(Window *window) {
   layer_add_child(&window->layer, menu_layer_get_layer(menu_layer));
 
   TextLayer *text_layer = &data->text_layer;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int16_t horizontal_margin = 0;
+  const int16_t vertical_offset = 30;
+#else
   const int16_t horizontal_margin = 5;
+  const int16_t vertical_offset = 15;
+#endif
   const GFont font = system_theme_get_font(TextStyleFont_MenuCellTitle);
   // configure text layer to be vertically aligned (15 is hacking around our poor fonts)
   text_layer_init_with_parameters(
       text_layer,
-      &GRect(horizontal_margin, window->layer.bounds.size.h / 2 - 15,
+      &GRect(horizontal_margin, window->layer.bounds.size.h / 2 - vertical_offset,
              window->layer.bounds.size.w - horizontal_margin, window->layer.bounds.size.h / 2),
       pbl_i18n_get("No notifications", data), font, GColorBlack, GColorClear, GTextAlignmentCenter,
       GTextOverflowModeTrailingEllipsis);

@@ -210,7 +210,12 @@ static void prv_render_no_sleep_data_text(GContext *ctx, Layer *base_layer) {
   HealthSleepSummaryCardData *data = layer_get_data(base_layer);
 
   const int y = PBL_IF_RECT_ELSE(91, 100) + HEALTH_Y_OFFSET;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GRect rect =
+      GRect(0, y, base_layer->bounds.size.w, 3 * fonts_get_font_height(data->typical_font));
+#else
   const GRect rect = GRect(0, y, base_layer->bounds.size.w, 60);
+#endif
 
   const char *text = pbl_i18n_get("No sleep data,\nwear your watch\nto sleep", base_layer);
 
@@ -228,6 +233,10 @@ static bool prv_has_sleep_data(HealthData *health_data) {
 static void prv_base_layer_update_proc(Layer *base_layer, GContext *ctx) {
   HealthSleepSummaryCardData *data = layer_get_data(base_layer);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_header(ctx, base_layer, base_layer->bounds.size.w,
+                               pbl_i18n_get("Sleep", base_layer));
+#endif
   prv_render_icon(ctx, base_layer);
 
   prv_render_progress_bar(ctx, base_layer);

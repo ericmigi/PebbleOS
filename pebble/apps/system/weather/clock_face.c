@@ -25,7 +25,10 @@
 #define NUM_TYPE_SLOTS 9
 
 // Geometry — tuned so 25×25 icons at the orbit don't clip the screen or the bar.
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define ICON_ORBIT_RX 190
+#define ICON_ORBIT_RY 210
+#elif PBL_DISPLAY_HEIGHT >= 200
 // Emery: 200×228 rect — oval to fill the screen
 #define ICON_ORBIT_RX PBL_IF_ROUND_ELSE(100, 87)
 #define ICON_ORBIT_RY PBL_IF_ROUND_ELSE(100, 94)
@@ -36,7 +39,13 @@
 #define ICON_ORBIT_RY PBL_IF_ROUND_ELSE(63, 68)
 #endif
 
-#define ICON_SIZE 25 // Emery/native tiny weather bitmap size
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define CLOCK_READER 1
+#define ICON_SIZE    50
+#else
+#define CLOCK_READER 0
+#define ICON_SIZE    25
+#endif
 // Small rect (flint/asterix 144x168): r17 discs merge at this orbit's ~30px
 // neighbour spacing — shrink them to keep a visible gap.
 #define CLOCK_SMALL_RECT (!PBL_ROUND && PBL_DISPLAY_HEIGHT < 200)
@@ -167,7 +176,7 @@ void clock_face_reset(void) {
 // ---- Helpers ----
 
 #define prv_bg_color_for_type weather_type_bg_color
-#if CLOCK_SMALL_RECT
+#if CLOCK_SMALL_RECT || CLOCK_READER
 // 50px source art — downscaled to 20px at load (see prv_shrink_dial_icon).
 #define prv_icon_res weather_type_icon_small_resource
 #else
@@ -1752,9 +1761,15 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
       } else if (show_temp_text) {
         int temp;
         if (prv_temp_for_pos(pos, &temp)) {
+          char nbuf[10];
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+          snprintf(nbuf, sizeof(nbuf), "%d°", temp);
+          prv_draw_text(ctx, nbuf, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                        GRect(ix - 35, iy - 21, 70, 34), GTextAlignmentCenter, pal.fg);
+          continue;
+#endif
           // Centre the number in the circle; the degree sign hangs off to the
           // right without shifting the number's centring.
-          char nbuf[6];
           snprintf(nbuf, sizeof(nbuf), "%d", temp);
           static GFont tfont; // stable system handle — don't re-look-up per icon per frame
           if (!tfont)
@@ -1842,11 +1857,16 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
   } else {
     label_color = GColorLightGray; // first step — light gray on white
   }
-  if (CLOCK_SMALL_RECT) {
+  if (CLOCK_SMALL_RECT || CLOCK_READER) {
     label_color = fg_color; // gray dithers to broken specks on 1-bit
   }
   GFont label_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define LABEL_ORBIT_RX (ICON_ORBIT_RX - 74)
+#define LABEL_ORBIT_RY (ICON_ORBIT_RY - 74)
+#define DOT_ORBIT_RX   (ICON_ORBIT_RX - 44)
+#define DOT_ORBIT_RY   (ICON_ORBIT_RY - 44)
+#elif PBL_DISPLAY_HEIGHT >= 200
 #define LABEL_ORBIT_RX (ICON_ORBIT_RX - 42)
 #define LABEL_ORBIT_RY (ICON_ORBIT_RY - 42)
 #define DOT_ORBIT_RX   (ICON_ORBIT_RX - 27)
@@ -1926,6 +1946,9 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
     int lw = (disp_h >= 10) ? 28 : 20;
     int loff = (disp_h >= 10) ? -14 : -10;
     GRect label_rect = GRect(lx + loff, ly - 12, lw, 18);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    label_rect = GRect(lx - 24, ly - 25, 48, 40);
+#endif
     GTextAlignment label_align = GTextAlignmentCenter;
     int pill_len = lw + 12;
     int pill_center_x = lx;
@@ -1944,7 +1967,7 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
       // at r=9 the rim clears the icon art, the centre temperature and both
       // by >=2px at every one of the twelve positions (r=10 grazes at the
       // horizontals and the temp-corner diagonals).
-      int r = 9;
+      int r = CLOCK_READER ? 22 : 9;
       int D = (pill_len - (r * 2)) / 2;
 
       int D_out = D - 5; // Pull the pill inwards 5px from the outside (the number-facing end)

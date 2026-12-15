@@ -74,8 +74,14 @@ static uint8_t s_units_wind = UnitsWind_FromDistance;
 static uint8_t s_units_temperature = UnitsTemperature_FromDistance;
 
 #define PREF_KEY_BACKLIGHT_BEHAVIOUR_DEPRECATED "lightBehaviour"
-#define PREF_KEY_BACKLIGHT_ENABLED              "lightEnabled"
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Only a reader toggle opts into continuous light. Ignore the watch's timed wake preference.
+#define PREF_KEY_BACKLIGHT_ENABLED "frontlightOn"
+static bool s_backlight_enabled;
+#else
+#define PREF_KEY_BACKLIGHT_ENABLED "lightEnabled"
 static bool s_backlight_enabled = true;
+#endif
 #define PREF_KEY_BACKLIGHT_AMBIENT_SENSOR_ENABLED "lightAmbientSensorEnabled"
 static bool s_backlight_ambient_sensor_enabled = true;
 
@@ -1070,6 +1076,7 @@ static const PrefsTableEntry s_prefs_table[] = {
 #undef PREFS_MACRO
 
 // ------------------------------------------------------------------------------------
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 static void prv_convert_deprecated_backlight_behaviour_key(struct pbl_settings_file *file) {
   // if present, convert deprecated BACKLIGHT_BEHAVIOUR key to the two new separate keys
   if (pbl_settings_exists(file, PREF_KEY_BACKLIGHT_BEHAVIOUR_DEPRECATED,
@@ -1089,6 +1096,8 @@ static void prv_convert_deprecated_backlight_behaviour_key(struct pbl_settings_f
                         sizeof(PREF_KEY_BACKLIGHT_BEHAVIOUR_DEPRECATED));
   }
 }
+
+#endif
 
 #ifdef CONFIG_DYNAMIC_BACKLIGHT
 static void prv_convert_deprecated_dynamic_intensity_key(struct pbl_settings_file *file) {
@@ -1189,7 +1198,9 @@ void shell_prefs_init(void) {
     return;
   }
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   prv_convert_deprecated_backlight_behaviour_key(&file);
+#endif
 #ifdef CONFIG_DYNAMIC_BACKLIGHT
   prv_convert_deprecated_dynamic_intensity_key(&file);
 #endif
@@ -1274,6 +1285,9 @@ void shell_prefs_init(void) {
 #endif
 
   light_set_dark_threshold(s_backlight_ambient_threshold);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  light_apply_frontlight_settings();
+#endif
 
   // Initialize prefs sync (must be after prefs are loaded)
   prefs_sync_init();
@@ -1729,11 +1743,13 @@ void backlight_set_preset(BacklightPreset preset) {
   if (preset == BacklightPreset_Advanced) {
     return;
   }
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   // A concrete preset must re-enable the backlight: the only off toggle lives
   // in the Advanced-only submenu, which these presets hide.
   if (!backlight_is_enabled()) {
     backlight_set_enabled(true);
   }
+#endif
   const BacklightPresetSettings *settings = &s_backlight_preset_settings[preset];
   backlight_set_ambient_sensor_enabled(settings->ambient_sensor_enabled);
 #ifdef CONFIG_DYNAMIC_BACKLIGHT

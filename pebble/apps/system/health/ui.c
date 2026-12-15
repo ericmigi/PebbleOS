@@ -80,8 +80,13 @@ static GRect prv_render_typical_pill(GContext *ctx, Layer *layer, int pill_heigh
   rect = grect_inset(rect, GEdgeInsets(0, HEALTH_INSET));
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GColor bg_color = GColorLightGray;
+  const GColor text_color = GColorBlack;
+#else
   const GColor bg_color = PBL_IF_COLOR_ELSE(GColorYellow, GColorBlack);
   const GColor text_color = PBL_IF_COLOR_ELSE(GColorBlack, GColorWhite);
+#endif
   const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
 
   graphics_context_set_fill_color(ctx, bg_color);
@@ -89,13 +94,21 @@ static GRect prv_render_typical_pill(GContext *ctx, Layer *layer, int pill_heigh
 
   // Compensate for the text renderer's top padding so the header glyphs sit
   // just inside the pill's visual top edge.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  rect.origin.y += 5;
+#else
   rect.origin.y -= PBL_IF_RECT_ELSE(3, 2);
+#endif
 
   graphics_context_set_text_color(ctx, text_color);
 
   // Row 1: TYPICAL <day>, full width.
   GRect header_rect = rect;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  header_rect.size.h = fonts_get_font_height(font);
+#else
   header_rect.size.h = 16;
+#endif
   graphics_draw_text(ctx, typical_text, font, header_rect, GTextOverflowModeWordWrap,
                      GTextAlignmentCenter, nullptr);
 
@@ -103,7 +116,11 @@ static GRect prv_render_typical_pill(GContext *ctx, Layer *layer, int pill_heigh
 }
 
 void health_ui_render_typical_text_box(GContext *ctx, Layer *layer, const char *value_text) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  GRect rect = prv_render_typical_pill(ctx, layer, 94);
+#else
   GRect rect = prv_render_typical_pill(ctx, layer, PBL_IF_RECT_ELSE(35, 36));
+#endif
 
   const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
 
@@ -111,6 +128,10 @@ void health_ui_render_typical_text_box(GContext *ctx, Layer *layer, const char *
   GRect value_rect = rect;
   value_rect.size.h = 16;
   value_rect.origin.y += 16;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  value_rect.origin.y = rect.origin.y + 40;
+  value_rect.size.h = 40;
+#endif
   graphics_draw_text(ctx, value_text, font, value_rect, GTextOverflowModeWordWrap,
                      GTextAlignmentCenter, nullptr);
 }
@@ -118,7 +139,11 @@ void health_ui_render_typical_text_box(GContext *ctx, Layer *layer, const char *
 void health_ui_render_split_typical_text_box(GContext *ctx, Layer *layer, const char *left_value,
                                              const char *left_label, const char *right_value,
                                              const char *right_label) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  GRect rect = prv_render_typical_pill(ctx, layer, 132);
+#else
   GRect rect = prv_render_typical_pill(ctx, layer, 53);
+#endif
 
   const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   const GFont small_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
@@ -130,6 +155,10 @@ void health_ui_render_split_typical_text_box(GContext *ctx, Layer *layer, const 
 
   // Row 2: values, numbers on top.
   GRect val_left = GRect(rect.origin.x + col_band_inset, rect.origin.y + 18, col_w, 16);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  val_left.origin.y = rect.origin.y + 40;
+  val_left.size.h = 40;
+#endif
   GRect val_right = val_left;
   val_right.origin.x += val_left.size.w;
   graphics_draw_text(ctx, left_value, font, val_left, GTextOverflowModeWordWrap,
@@ -142,6 +171,10 @@ void health_ui_render_split_typical_text_box(GContext *ctx, Layer *layer, const 
   GRect sub_left = val_left;
   sub_left.origin.y += 18;
   sub_left.size.h = 14;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  sub_left.origin.y = val_left.origin.y + 40;
+  sub_left.size.h = 32;
+#endif
   GRect sub_right = sub_left;
   sub_right.origin.x += sub_left.size.w;
   graphics_context_set_text_color(ctx, label_color);

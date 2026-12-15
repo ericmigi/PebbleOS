@@ -12,11 +12,21 @@
 
 #if !defined(CONFIG_RECOVERY_FW)
 //! Space between a launcher glance and the display edge
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define LAUNCHER_GLANCE_INSET 36
+#elif PBL_DISPLAY_HEIGHT >= 200
 #define LAUNCHER_GLANCE_INSET 10
 #else
 #define LAUNCHER_GLANCE_INSET PBL_IF_RECT_ELSE(6, 23)
 #endif
+#endif
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define UI_POINTS(n)  ((n) * 2)
+#define MENU_INSET(n) 30
+#else
+#define UI_POINTS(n)  (n)
+#define MENU_INSET(n) (n)
 #endif
 
 static const SystemThemeStyle s_styles[NumPreferredContentSizes] = {
@@ -55,17 +65,17 @@ static const SystemThemeStyle s_styles[NumPreferredContentSizes] = {
             },
         .menu_cell =
             {
-              .basic_cell_height = PBL_IF_RECT_ELSE(42, 44),
+              .basic_cell_height = UI_POINTS(PBL_IF_RECT_ELSE(42, 44)),
               .app_basic_cell_height = 44,
-              .small_cell_height = 34,
-              .horizontal_inset = 5,
-              .title_subtitle_left_margin = 30,
+              .small_cell_height = UI_POINTS(34),
+              .horizontal_inset = MENU_INSET(5),
+              .title_subtitle_left_margin = UI_POINTS(30),
             },
         //! @note this is the same as Medium until Small is designed
         .option_menu =
             {
 #if PBL_RECT
-              .double_line_cell_height = 56,
+              .double_line_cell_height = UI_POINTS(56),
 #endif
               .right_icon_spacing = PBL_IF_RECT_ELSE(7, 35),
             },
@@ -91,13 +101,23 @@ static const SystemThemeStyle s_styles[NumPreferredContentSizes] = {
               [TextStyleFont_Header] = FONT_KEY_GOTHIC_18_BOLD,
 #if !defined(CONFIG_RECOVERY_FW)
               [TextStyleFont_Title] = FONT_KEY_GOTHIC_24_BOLD,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+              [TextStyleFont_Body] = FONT_KEY_GOTHIC_24,
+#else
               [TextStyleFont_Body] = FONT_KEY_GOTHIC_24_BOLD,
+#endif
               [TextStyleFont_Subtitle] = FONT_KEY_GOTHIC_24_BOLD,
 #endif
               [TextStyleFont_Caption] = FONT_KEY_GOTHIC_14,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+              [TextStyleFont_Footer] = FONT_KEY_GOTHIC_14,
+              [TextStyleFont_MenuCellTitle] = FONT_KEY_GOTHIC_18,
+              [TextStyleFont_MenuCellSubtitle] = FONT_KEY_GOTHIC_14,
+#else
               [TextStyleFont_Footer] = FONT_KEY_GOTHIC_18,
               [TextStyleFont_MenuCellTitle] = FONT_KEY_GOTHIC_24_BOLD,
               [TextStyleFont_MenuCellSubtitle] = FONT_KEY_GOTHIC_18,
+#endif
 #if !defined(CONFIG_RECOVERY_FW)
               [TextStyleFont_TimeHeaderNumbers] = FONT_KEY_LECO_20_BOLD_NUMBERS,
 #endif
@@ -119,25 +139,37 @@ static const SystemThemeStyle s_styles[NumPreferredContentSizes] = {
             },
         .menu_cell =
             {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+              .basic_cell_height = 72,
+#else
               .basic_cell_height = 44,
+#endif
               .app_basic_cell_height = 44,
-              .small_cell_height = 34,
-              .horizontal_inset = 5,
-              .title_subtitle_left_margin = 30,
+              .small_cell_height = UI_POINTS(34),
+              .horizontal_inset = MENU_INSET(5),
+              .title_subtitle_left_margin = UI_POINTS(30),
             },
         .option_menu =
             {
 #if PBL_RECT
-              .double_line_cell_height = 56,
+              .double_line_cell_height = UI_POINTS(56),
 #endif
               .right_icon_spacing = PBL_IF_RECT_ELSE(7, 35),
             },
 #if !defined(CONFIG_RECOVERY_FW)
         .launcher =
             {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+              .title_font_key = FONT_KEY_GOTHIC_18,
+#else
               .title_font_key = FONT_KEY_GOTHIC_18_BOLD,
+#endif
               .subtitle_font_key = FONT_KEY_GOTHIC_14,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+              .glance_inset = 36,
+#else
               .glance_inset = LAUNCHER_GLANCE_INSET,
+#endif
 #if PBL_RECT
               .cell_height = SYSTEM_THEME_LAUNCHER_MIN_CELL_HEIGHT,
 #else
@@ -184,17 +216,17 @@ static const SystemThemeStyle s_styles[NumPreferredContentSizes] = {
 #if defined(CONFIG_PLATFORM_FLINT)
               .basic_cell_height = 60,
 #else
-              .basic_cell_height = PBL_IF_RECT_ELSE(50, 61),
+              .basic_cell_height = UI_POINTS(PBL_IF_RECT_ELSE(50, 61)),
 #endif
               .app_basic_cell_height = 61,
-              .small_cell_height = 42,
-              .horizontal_inset = 10,
+              .small_cell_height = UI_POINTS(42),
+              .horizontal_inset = MENU_INSET(10),
               .title_subtitle_left_margin = 34,
             },
         .option_menu =
             {
 #if PBL_RECT
-              .single_line_cell_height = 46,
+              .single_line_cell_height = UI_POINTS(46),
 #endif
               .top_inset = 1,
               .right_icon_spacing = PBL_IF_RECT_ELSE(10, 35),
@@ -210,7 +242,7 @@ static const SystemThemeStyle s_styles[NumPreferredContentSizes] = {
               .glance_inset = LAUNCHER_GLANCE_INSET,
               .title_margin_h = PBL_IF_RECT_ELSE(-3, 0),
 #if PBL_RECT
-              .cell_height = 50,
+              .cell_height = UI_POINTS(50),
 #else
               .focused_cell_height = 55,
               .unfocused_cell_height = 45,
@@ -243,16 +275,16 @@ static const SystemThemeStyle s_styles[NumPreferredContentSizes] = {
         },
     .menu_cell =
         {
-          .basic_cell_height = PBL_IF_RECT_ELSE(64, 85),
+          .basic_cell_height = UI_POINTS(PBL_IF_RECT_ELSE(64, 85)),
           .app_basic_cell_height = 85,
-          .small_cell_height = 52,
-          .horizontal_inset = 10,
+          .small_cell_height = UI_POINTS(52),
+          .horizontal_inset = MENU_INSET(10),
           .title_subtitle_left_margin = 34,
         },
     .option_menu =
         {
 #if PBL_RECT
-          .single_line_cell_height = 56,
+          .single_line_cell_height = UI_POINTS(56),
 #endif
           .top_inset = 1,
           .right_icon_spacing = PBL_IF_RECT_ELSE(10, 35),
@@ -267,7 +299,7 @@ static const SystemThemeStyle s_styles[NumPreferredContentSizes] = {
       .glance_inset = LAUNCHER_GLANCE_INSET,
       .title_margin_h = PBL_IF_RECT_ELSE(-3, 0),
 #if PBL_RECT
-      .cell_height = 60,
+      .cell_height = UI_POINTS(60),
 #else
       .focused_cell_height = 66,
       .unfocused_cell_height = 56,

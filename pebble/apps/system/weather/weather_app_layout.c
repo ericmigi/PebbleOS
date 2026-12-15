@@ -284,7 +284,17 @@ static int s_sidebar_drawn_x = PBL_DISPLAY_WIDTH;
 #define WEATHER_APP_LAYOUT_ROUND_PULL_LAYER_HEIGHT (WEATHER_APP_LAYOUT_ROUND_BAR_DEPTH + 40 + 6)
 
 #define weather_type_get_bg_color       weather_type_bg_color
-#define weather_type_get_icon_res_tiny  weather_type_icon_tiny_resource
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define weather_type_get_icon_res_tiny weather_type_icon_small_resource
+#define REPORT_ICON_Y                  128
+#define REPORT_NEXT_ICON_Y             50
+static const GSize s_tomorrow_icon_size = {50, 50};
+#else
+#define weather_type_get_icon_res_tiny weather_type_icon_tiny_resource
+#define REPORT_ICON_Y                  36
+#define REPORT_NEXT_ICON_Y             3
+static const GSize s_tomorrow_icon_size = {25, 25};
+#endif
 #define weather_type_get_icon_res_today weather_type_icon_small_resource
 
 #if PBL_DISPLAY_HEIGHT >= 200
@@ -292,7 +302,6 @@ static const GSize s_today_icon_size = {PBL_IF_ROUND_ELSE(75, 50), PBL_IF_ROUND_
 #else
 static const GSize s_today_icon_size = {25, 25};
 #endif
-static const GSize s_tomorrow_icon_size = {25, 25};
 
 static bool prv_prepare_day_transition(WeatherAppLayout *layout,
                                        const WeatherLocationForecast *new_today,
@@ -1021,8 +1030,51 @@ static int prv_room_beside_disc(const WeatherAppLayout *layout, int x0, int row_
 }
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_reader_line(GContext *ctx, const char *text, GFont font, GRect rect) {
+  if (text && text[0]) {
+    graphics_draw_text(ctx, text, font, rect, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft,
+                       nullptr);
+  }
+}
+#endif
+
 static void prv_draw_top_rows(const WeatherAppLayout *layout, GPoint *off, int cw, GContext *ctx,
                               const TopText *t, int label_temp_gap, bool draw_uv_box) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  {
+    const int x = off->x + 12, y = off->y, w = cw - 24;
+    GColor fg = system_theme_get_fg_color();
+    graphics_context_set_text_color(ctx, fg);
+    graphics_context_set_stroke_color(ctx, fg);
+    prv_reader_line(ctx, t->label, layout->location_font, GRect(x, y + 12, w, 60));
+    graphics_draw_line(ctx, GPoint(x, y + 82), GPoint(x + w, y + 82));
+    prv_reader_line(ctx, t->temp, fonts_get_system_font(FONT_KEY_LECO_60_NUMBERS_AM_PM),
+                    GRect(x, y + 108, w - 80, 80));
+    prv_reader_line(ctx, t->highlow, layout->high_low_phrase_font, GRect(x, y + 183, w, 48));
+    prv_reader_line(ctx, t->phrase, layout->tomorrow_font, GRect(x, y + 245, w, 42));
+    prv_reader_line(ctx, t->desc, layout->metrics_value_font, GRect(x, y + 295, w, 120));
+    if (draw_uv_box && t->uv && t->uv[0] && t->uv[0] != '-') {
+      int uv = 0;
+      for (const char *c = t->uv; *c >= '0' && *c <= '9' && uv < 10; c++)
+        uv = uv * 10 + *c - '0';
+      prv_reader_line(ctx, pbl_i18n_get("UV INDEX", layout), layout->tomorrow_font,
+                      GRect(x, y + 435, w - 70, 46));
+      graphics_draw_text(ctx, t->uv, layout->high_low_phrase_font,
+                         GRect(x + w - 70, y + 430, 70, 50), GTextOverflowModeTrailingEllipsis,
+                         GTextAlignmentRight, nullptr);
+      graphics_context_set_fill_color(ctx, fg);
+      for (int i = 0; i < 10; i++) {
+        GRect box = GRect(x + i * w / 10, y + 495, (i + 1) * w / 10 - i * w / 10 - 4, 22);
+        if (i < uv)
+          graphics_fill_rect(ctx, box, 0, GCornerNone);
+        else
+          graphics_draw_rect(ctx, box);
+      }
+    }
+    return;
+  }
+#endif
 #if PBL_ROUND
   (void)label_temp_gap;
   // ROUND : emery's page, on a FIXED grid. Same rows, same
@@ -1449,6 +1501,16 @@ static void prv_draw_top_half_text(const WeatherAppLayout *layout, GPoint *curre
 static void prv_draw_bottom_rows(const WeatherAppLayout *layout, GPoint *off, int cw, GContext *ctx,
                                  const char *label, const char *highlow, const char *phrase,
                                  int gap) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  {
+    const int x = off->x + 12, y = off->y, w = cw - 24;
+    graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+    prv_reader_line(ctx, label, layout->high_low_phrase_font, GRect(x, y + 25, w - 80, 50));
+    prv_reader_line(ctx, highlow, layout->tomorrow_font, GRect(x, y + 80, w - 80, 44));
+    prv_reader_line(ctx, phrase, layout->metrics_value_font, GRect(x, y + 130, w, 44));
+    return;
+  }
+#endif
 #if PBL_ROUND
   // ROUND: the reference's STACKED block -- the day name bold on its own line
   // with the high/low beneath it, bare icon railed right. The rail is pushed in
@@ -2566,7 +2628,7 @@ void weather_app_layout_init(WeatherAppLayout *layout, const GRect *frame) {
         // later raised 8px more -> y 36.
         GPoint(content_layer_frame.size.w - s_today_icon_size.w -
                    (WEATHER_APP_LAYOUT_CONTENT_LAYER_HORIZONTAL_INSET + 11),
-               36),
+               REPORT_ICON_Y),
         // Round: 75px PDC layer, right-railed. The 52px accent disc centres on
         // this layer -> screen (197.5,69.5); its r=30 halo's furthest point is
         // 120.3px from the glass centre, contained with ~10px to spare.
@@ -2601,13 +2663,13 @@ void weather_app_layout_init(WeatherAppLayout *layout, const GRect *frame) {
     // sit outside it.
     .origin = GPoint(frame->size.w - WEATHER_APP_LAYOUT_SIDEBAR_W / 2 - s_tomorrow_icon_size.w / 2 -
                          content_layer_frame.origin.x,
-                     content_separator_y + 3),
+                     content_separator_y + REPORT_NEXT_ICON_Y),
 #else
     // Rect: right-railed under the today disc, vertically on the next-day block.
     .origin = PBL_IF_RECT_ELSE(
         GPoint(content_layer_frame.size.w - s_tomorrow_icon_size.w -
                    WEATHER_APP_LAYOUT_CONTENT_LAYER_HORIZONTAL_INSET,
-               content_separator_y + 3),
+               content_separator_y + REPORT_NEXT_ICON_Y),
         // Round: the bare 25px footer bitmap. Its BOTTOM-right corner is the
         // tightest margin on the page (x213 vs mask max_x 215 at row 228) --
         // check that corner first on any screendump.

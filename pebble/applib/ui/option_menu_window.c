@@ -19,6 +19,12 @@
 #define ROUND_UNSELECTED_TEXT_INSET 8
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+enum {
+  READER_RADIO_WIDTH = 72
+};
+#endif
+
 static const SystemThemeOptionMenuStyle *prv_get_style(void) {
   return &system_theme_get_style()->option_menu;
 }
@@ -67,8 +73,12 @@ static int16_t prv_get_title_width(const OptionMenu *option_menu) {
   const int16_t left_inset = menu_cell_basic_horizontal_inset();
   int16_t right_inset = left_inset;
   if (option_menu->icons_enabled) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    right_inset = style->right_text_inset_with_icon + READER_RADIO_WIDTH;
+#else
     right_inset = style->right_text_inset_with_icon +
                   gbitmap_get_bounds(&option_menu->chosen_image).size.w + style->right_icon_spacing;
+#endif
   }
   return layer_get_bounds_by_value((const Layer *)&option_menu->menu_layer).size.w - left_inset -
          right_inset - 2 * style->text_inset_single;
@@ -114,6 +124,18 @@ static int16_t prv_get_cell_height_callback(MenuLayer *menu_layer, MenuIndex *ce
 
 static int32_t prv_draw_selection_icon(const OptionMenu *option_menu, GContext *ctx,
                                        const GRect *cell_layer_bounds, bool is_chosen) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GPoint center = GPoint(cell_layer_bounds->size.w - 46, cell_layer_bounds->size.h / 2);
+  const GColor fg = system_theme_get_fg_color();
+  graphics_context_set_stroke_color(ctx, fg);
+  graphics_draw_circle(ctx, center, 12);
+  graphics_draw_circle(ctx, center, 11);
+  if (is_chosen) {
+    graphics_context_set_fill_color(ctx, fg);
+    graphics_fill_circle(ctx, center, 7);
+  }
+  return READER_RADIO_WIDTH;
+#else
   const int32_t left_icon_spacing = PBL_IF_RECT_ELSE(0, ROUND_ICON_TEXT_INSET);
   const GSize not_chosen_icon_bounds = gbitmap_get_bounds(&option_menu->not_chosen_image).size;
   const GSize chosen_icon_bounds = gbitmap_get_bounds(&option_menu->chosen_image).size;
@@ -129,6 +151,7 @@ static int32_t prv_draw_selection_icon(const OptionMenu *option_menu, GContext *
   graphics_context_set_compositing_mode(ctx, GCompOpTint);
   graphics_draw_bitmap_in_rect(ctx, icon, &icon_frame);
   return icon_frame.size.w + left_icon_spacing + style->right_icon_spacing;
+#endif
 }
 
 static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
@@ -140,6 +163,9 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
 
   const GRect *cell_layer_bounds = &cell_layer->bounds;
   GRect remaining_rect = *cell_layer_bounds;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+#endif
 
   if (option_menu->icons_enabled) {
     const bool is_chosen = (cell_index->row == option_menu->choice);
@@ -250,6 +276,9 @@ void option_menu_set_callbacks(OptionMenu *option_menu, const OptionMenuCallback
 void option_menu_set_title(OptionMenu *option_menu, const char *title) {
   option_menu->title = title;
   status_bar_layer_set_title(&option_menu->status_layer, title, false, false);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  status_bar_layer_set_mode(&option_menu->status_layer, StatusBarLayerModeMenuTitle);
+#endif
 }
 
 void option_menu_set_choice(OptionMenu *option_menu, int choice) {
@@ -309,7 +338,7 @@ void option_menu_init(OptionMenu *option_menu) {
   MenuLayer *menu_layer = &option_menu->menu_layer;
   GRect bounds = grect_inset(option_menu->window.layer.bounds,
                              (GEdgeInsets){
-                               .top = STATUS_BAR_LAYER_HEIGHT,
+                               .top = MENU_STATUS_BAR_HEIGHT,
                                .bottom = PBL_IF_RECT_ELSE(0, STATUS_BAR_LAYER_HEIGHT),
                              });
   menu_layer_init(menu_layer, &bounds);

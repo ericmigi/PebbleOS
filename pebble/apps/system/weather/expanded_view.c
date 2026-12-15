@@ -24,6 +24,7 @@
 #include <applib/ui/animation.h>
 #include <applib/ui/animation_interpolate.h>
 #include <applib/ui/content_indicator.h> // DOWN arrow on round
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/property_animation.h>
 #include <shell/prefs.h>
 
@@ -318,7 +319,7 @@ static void prv_set_from_forecast(const WeatherLocationForecast *f, int16_t lat_
 // Three outlined cards under the status time: the conditions, the readings and the sunset.
 // On round their sides are arcs concentric with the display, and each element is inset from the
 // arc at its own rows.
-#define EV_CARD_STROKE PBL_IF_COLOR_ELSE(2, 1)
+#define EV_CARD_STROKE PBL_IF_COLOR_ELSE(2, WX_PX(1))
 #if PBL_ROUND
 #define EV_GLASS_R (PBL_DISPLAY_WIDTH / 2)  // the display circle is centred on the screen
 #define EV_CARD_R  (EV_GLASS_R - EV_CARD_X) // the cards' outer arc
@@ -331,7 +332,16 @@ static void prv_set_from_forecast(const WeatherLocationForecast *f, int16_t lat_
 #define EV_NOW_Y   (EV_CARD1_Y + 12) // the big temperature's text box top
 #else
 #define EV_CARD_W(W)   ((W) - 2 * EV_CARD_X)
-#define EV_CARD_CORNER (EV_SMALL_RECT ? 6 : 8)
+#define EV_CARD_CORNER (EV_SMALL_RECT ? 6 : WX_PX(8))
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define EV_CARD1_Y WX_PX(54)
+#define EV_CARD1_H WX_PX(126)
+#define EV_CARD2_Y (EV_CARD1_Y + EV_CARD1_H + WX_PX(12))
+#define EV_CARD2_H WX_PX(60)
+#define EV_CARD3_Y (EV_CARD2_Y + EV_CARD2_H + WX_PX(12))
+#define EV_CARD3_H WX_PX(88)
+#define EV_NOW_Y   (EV_ICON_Y + 23)
+#else
 #define EV_CARD1_Y     (EV_SMALL_RECT ? 16 : 22)
 #define EV_CARD1_H     (EV_SMALL_RECT ? 64 : 96)
 #define EV_CARD2_Y     (EV_SMALL_RECT ? 84 : 122)
@@ -340,10 +350,15 @@ static void prv_set_from_forecast(const WeatherLocationForecast *f, int16_t lat_
 #define EV_CARD3_H     (EV_SMALL_RECT ? 52 : 64)
 #define EV_NOW_Y       (EV_CARD1_Y + (EV_SMALL_RECT ? 2 : 4)) // the big temperature's box top
 #endif
+#endif
 // The temperature switches to EV_NOW_FONT_NARROW when it and its unit would reach the icon
 // column. EV_NOW_NARROW_DY keeps the smaller digits on the same baseline.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define EV_NOW_FONT FONT_KEY_LECO_60_NUMBERS_AM_PM
+#else
 #define EV_NOW_FONT \
   (EV_SMALL_RECT ? FONT_KEY_LECO_38_BOLD_NUMBERS : FONT_KEY_LECO_60_BOLD_NUMBERS_AM_PM)
+#endif
 #define EV_NOW_FONT_NARROW \
   (EV_SMALL_RECT ? FONT_KEY_LECO_32_BOLD_NUMBERS : FONT_KEY_LECO_42_NUMBERS)
 #define EV_NOW_NARROW_DY (EV_SMALL_RECT ? 4 : 16)
@@ -352,14 +367,19 @@ static void prv_set_from_forecast(const WeatherLocationForecast *f, int16_t lat_
 // small rect's medium size
 #define EV_TEXT_FONT  (EV_SMALL_RECT ? FONT_KEY_GOTHIC_14 : FONT_KEY_GOTHIC_18)
 #define EV_NOW_INK_DY (EV_SMALL_RECT ? 6 : 10)  // the digits' visible top, below their box top
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define EV_UNIT_DY 24
+#define EV_HILO_Y  (EV_CARD1_Y + EV_CARD1_H - WX_PX(35))
+#else
 #define EV_UNIT_DY    (EV_SMALL_RECT ? 21 : 34) // the unit letter's box, below the digits'
 #define EV_HILO_Y     (EV_CARD1_Y + EV_CARD1_H - (EV_SMALL_RECT ? 18 : 26)) // card 1's bottom row
-#define EV_HILO_W     (EV_SMALL_RECT ? 44 : 80)
+#endif
+#define EV_HILO_W     (EV_SMALL_RECT ? 44 : WX_PX(80))
 #define EV_FOOT_GAP   4
 #define EV_STATS_CY   (EV_CARD2_Y + EV_CARD2_H / 2) // the readings' glyph centre row
 // Text box top above EV_STATS_CY, set by where the capitals sit in the box: rows 7 to 17 in
 // Gothic 18, rows 5 to 13 in Gothic 14
-#define EV_STATS_TEXT_DY (EV_SMALL_RECT ? 10 : 12)
+#define EV_STATS_TEXT_DY (EV_SMALL_RECT ? 10 : WX_PX(12))
 #define EV_STATS_MIN_GAP 5 // minimum space between readings
 // Bold readings on round only, where the row has room
 #define EV_STATS_FONT PBL_IF_ROUND_ELSE(FONT_KEY_GOTHIC_18_BOLD, EV_TEXT_FONT)
@@ -372,18 +392,27 @@ static void prv_set_from_forecast(const WeatherLocationForecast *f, int16_t lat_
 #define EV_SUNBOX_TITLE_FONT FONT_KEY_GOTHIC_24_BOLD
 #define EV_SUNBOX_GAP        6 // between the icon and the sunset
 #else
-#define EV_SUNBOX_ICON       (EV_SMALL_RECT ? 25 : 50)
+#define EV_SUNBOX_ICON       (EV_SMALL_RECT ? 25 : WX_PX(50))
 #define EV_SUNBOX_ICON_RES   (EV_SMALL_RECT ? RESOURCE_ID_SUNSET_TINY : RESOURCE_ID_SUNSET_SMALL)
 // Two rows, each a bold label with its time flush right in the regular weight
 #define EV_SUNBOX_LABEL_FONT (EV_SMALL_RECT ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD)
-#define EV_SUNBOX_INSET      4 // the icon's box, right of the card's edge
+#define EV_SUNBOX_INSET      WX_PX(4) // the icon's box, right of the card's edge
 // Between the icon's box and the labels. The larger icon's art stops short of its box.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define EV_SUNBOX_TEXT_GAP WX_PX(7)
+#else
 #define EV_SUNBOX_TEXT_GAP   (EV_SMALL_RECT ? 2 : 1)
+#endif
 #define EV_SUNBOX_MIN_GAP    5 // least space between the full golden hour label and its time
 // The rows' text boxes, below the card's top. The larger display's golden hour has its
 // baseline on the icon's bottom row.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define EV_SUNBOX_ROW1_DY WX_PX(18)
+#define EV_SUNBOX_ROW2_DY WX_PX(46)
+#else
 #define EV_SUNBOX_ROW1_DY    (EV_SMALL_RECT ? 8 : 13)
 #define EV_SUNBOX_ROW2_DY    (EV_SUNBOX_ROW1_DY + (EV_SMALL_RECT ? 16 : 20))
+#endif
 #endif
 #define EV_SUNBOX_FILL GColorChromeYellow
 #if EV_LOC_PAGE
@@ -415,10 +444,10 @@ static int prv_card1_trim(int scroll) {
 #define EV_FOCUS_FILL GColorVividCerulean
 #endif
 // Reading glyph widths, and the gap between a glyph and its value
-#define EV_GLYPH_GAP (EV_SMALL_RECT ? 3 : 4)
-#define EV_WIND_W    (EV_SMALL_RECT ? 12 : 18)
-#define EV_DROP_W    (EV_SMALL_RECT ? 7 : 12)
-#define EV_SUN_W     (EV_SMALL_RECT ? 11 : 20)
+#define EV_GLYPH_GAP (EV_SMALL_RECT ? 3 : WX_PX(4))
+#define EV_WIND_W    (EV_SMALL_RECT ? 12 : WX_PX(18))
+#define EV_DROP_W    (EV_SMALL_RECT ? 7 : WX_PX(12))
+#define EV_SUN_W     (EV_SMALL_RECT ? 11 : WX_PX(20))
 
 #if PBL_ROUND
 // Half the chord of the cards' inner arc at row y (0 beyond it).
@@ -499,14 +528,14 @@ static GRect prv_card_bounds(int W, int dx, int y, int h) {
 #endif // EV_LOC_PAGE
 
 static GSize prv_measure(const char *text, GFont font, int W) {
-  return graphics_text_layout_get_content_size(text, font, GRect(0, 0, W, 64),
+  return graphics_text_layout_get_content_size(text, font, GRect(0, 0, W, WX_PX(64)),
                                                GTextOverflowModeFill, GTextAlignmentLeft);
 }
 
 // Draw a w by h bitmap glyph centred on `c`, one bit pattern per row, most significant bit on the
 // left.
 static void prv_draw_pixel_glyph(GContext *ctx, GPoint c, const uint32_t *rows, int w, int h) {
-  const int x0 = c.x - w / 2, y0 = c.y - h / 2;
+  const int x0 = c.x - WX_PX(w) / 2, y0 = c.y - WX_PX(h) / 2;
   for (int y = 0; y < h; y++) {
     for (int x = 0; x < w; x++) {
       if (!(rows[y] & (1u << (w - 1 - x))))
@@ -514,7 +543,8 @@ static void prv_draw_pixel_glyph(GContext *ctx, GPoint c, const uint32_t *rows, 
       int run = 1;
       while (x + run < w && (rows[y] & (1u << (w - 1 - x - run))))
         run++;
-      graphics_fill_rect(ctx, GRect(x0 + x, y0 + y, run, 1), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(x0 + WX_PX(x), y0 + WX_PX(y), WX_PX(run), WEATHER_SCALE), 0,
+                         GCornerNone);
       x += run; // past the run and the gap that ended it
     }
   }
@@ -647,7 +677,7 @@ static void prv_draw_sun_glyph(GContext *ctx, GPoint c) {
 
 static void prv_draw_stat_text(GContext *ctx, GFont font, const char *text, int x, int w,
                                GTextAlignment align) {
-  graphics_draw_text(ctx, text, font, GRect(x, EV_STATS_CY - EV_STATS_TEXT_DY, w, 24),
+  graphics_draw_text(ctx, text, font, GRect(x, EV_STATS_CY - EV_STATS_TEXT_DY, w, WX_PX(24)),
                      GTextOverflowModeTrailingEllipsis, align, nullptr);
 }
 
@@ -724,7 +754,7 @@ static void prv_draw_sunbox_row(GContext *ctx, int W, const SunBoxLayout *box, i
   GFont time_font = fonts_get_system_font(EV_TEXT_FONT);
   const int time_w = prv_measure(time, time_font, W).w;
   // The box the readings' right-aligned text has, so the times end where the UV reading does
-  const GRect time_box = GRect(box->right - time_w - 2, y, time_w + 4, 24);
+  const GRect time_box = GRect(box->right - time_w - 2, y, time_w + 4, WX_PX(24));
   const int room = time_box.origin.x + 4 - box->text_x; // up to the time's text
   int label_w = prv_measure(label, label_font, W).w;
   if (label_short && label_w > room - EV_SUNBOX_MIN_GAP) {
@@ -733,7 +763,8 @@ static void prv_draw_sunbox_row(GContext *ctx, int W, const SunBoxLayout *box, i
   }
   // No wider than the label: right-to-left text is set against its box's right edge. One too
   // long for the row ends in an ellipsis 2px short of the time.
-  graphics_draw_text(ctx, label, label_font, GRect(box->text_x, y, PBL_MIN(label_w, room - 2), 24),
+  graphics_draw_text(ctx, label, label_font,
+                     GRect(box->text_x, y, PBL_MIN(label_w, room - 2), WX_PX(24)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
   graphics_draw_text(ctx, time, time_font, time_box, GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentRight, nullptr);
@@ -756,6 +787,9 @@ static void prv_draw_sunbox_icon(GContext *ctx, int W, int tdx, int dy,
     gdraw_command_image_destroy(raw);
     if (!s_sunbox_icon)
       return;
+    if (WEATHER_SCALE == 2) {
+      gdraw_command_image_scale(s_sunbox_icon, GSize(EV_SUNBOX_ICON, EV_SUNBOX_ICON));
+    }
     weather_recolor_pdc_image_for_dark_mode(s_sunbox_icon);
     s_sunbox_icon_dark = dark;
   }
@@ -789,19 +823,21 @@ static void prv_draw_card1(GContext *ctx, int W, int tdx, int dy, const Expanded
     now_sz = prv_measure(g->now, now_font, W);
     now_y += EV_NOW_NARROW_DY;
   }
-  graphics_draw_text(ctx, g->now, now_font, GRect(now_x, now_y, now_sz.w + 2, 64),
+  graphics_draw_text(ctx, g->now, now_font, GRect(now_x, now_y, now_sz.w + 2, WX_PX(64)),
                      GTextOverflowModeFill, GTextAlignmentLeft, nullptr);
-  graphics_draw_text(ctx, g->unit, unit_font,
-                     GRect(now_x + now_sz.w + 3, EV_NOW_Y + EV_UNIT_DY + dy, unit_sz.w + 4, 24),
-                     GTextOverflowModeFill, GTextAlignmentLeft, nullptr);
+  graphics_draw_text(
+      ctx, g->unit, unit_font,
+      GRect(now_x + now_sz.w + 3, EV_NOW_Y + EV_UNIT_DY + dy, unit_sz.w + 4, WX_PX(24)),
+      GTextOverflowModeFill, GTextAlignmentLeft, nullptr);
   const int foot_l = prv_inner_left(W, EV_HILO_Y + 4 + dy, EV_HILO_Y + 18 + dy) + tdx;
   const int foot_r = prv_inner_right(W, EV_HILO_Y + 4 + dy, EV_HILO_Y + 18 + dy) + tdx;
-  graphics_draw_text(ctx, g->temp, unit_font, GRect(foot_l, EV_HILO_Y + dy, EV_HILO_W, 24),
+  graphics_draw_text(ctx, g->temp, unit_font, GRect(foot_l, EV_HILO_Y + dy, EV_HILO_W, WX_PX(24)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
   // The feels-like label takes the rest of the row, which round needs on the locations page
   const int feels_x =
       foot_l + PBL_MIN(prv_measure(g->temp, unit_font, W).w, EV_HILO_W) + EV_FOOT_GAP;
-  graphics_draw_text(ctx, g->feels, text_font, GRect(feels_x, EV_HILO_Y + dy, foot_r - feels_x, 24),
+  graphics_draw_text(ctx, g->feels, text_font,
+                     GRect(feels_x, EV_HILO_Y + dy, foot_r - feels_x, WX_PX(24)),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
 }
 
@@ -1383,16 +1419,50 @@ void expanded_view_drop_card_mask(void) {
 #endif
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+void expanded_view_draw_reader_header(GContext *ctx, int width, GPoint offset, const char *city,
+                                      const char *time_str) {
+  const GColor ink = system_theme_get_fg_color();
+  menu_cell_draw_reader_back(ctx, nullptr, offset, ink);
+  const int left = offset.x + READER_BACK_WIDTH;
+  const int right = offset.x + width - EV_CARD_X;
+  const int y = offset.y + WX_PX(10);
+  graphics_context_set_text_color(ctx, ink);
+  graphics_draw_text(ctx, city, fonts_get_system_font(EV_STATUS_FONT),
+                     GRect(left, y, right - left - WX_PX(75), WX_PX(22)),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  graphics_draw_text(ctx, time_str, fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                     GRect(right - WX_PX(70), y, WX_PX(70), WX_PX(22)),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+  graphics_context_set_stroke_color(ctx, ink);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(offset.x + EV_CARD_X, offset.y + WX_PX(41)),
+                     GPoint(right, offset.y + WX_PX(41)));
+}
+#endif
+
 void expanded_view_draw_glance_content(GContext *ctx, int W, int tdx, const char *status,
                                        const ExpandedViewGlance *g) {
   const GColor fg = system_theme_get_fg_color();
   graphics_context_set_text_color(ctx, fg);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  char time_str[10];
+  prv_build_time(time_str, sizeof(time_str));
+  expanded_view_draw_reader_header(ctx, W, GPoint(tdx, 0), g->city, time_str);
+  if (status) {
+    graphics_draw_text(
+        ctx, status, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+        GRect(tdx + EV_CARD_X, EV_CARD3_Y + EV_CARD3_H + WX_PX(12), EV_CARD_W(W), WX_PX(20)),
+        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  }
+#else
   // The time or "Last updated ...", NULL while the card draws the swap
   if (status) {
     graphics_draw_text(ctx, status, fonts_get_system_font(EV_STATUS_FONT),
                        GRect(tdx, EV_STATUS_Y, W, EV_STATUS_H), GTextOverflowModeTrailingEllipsis,
                        GTextAlignmentCenter, nullptr);
   }
+#endif
   prv_draw_body(ctx, W, tdx, g, fg);
 }
 
@@ -1407,6 +1477,9 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
 
   const int tdx = s_ev->text_active ? (int)interpolate_moook_soft(s_ev->text_p, -W, 0, 3) : 0;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  expanded_view_draw_glance_content(ctx, W, tdx, s_ev->updated_str, &s_ev->glance);
+#else
   if (s_ev->swap_active) {
     // Body without the status bar; the last-updated -> time swap is drawn on top: both slide RIGHT,
     // "Last updated" exiting off the right while the time swoops in from the left, trailing it.
@@ -1430,6 +1503,7 @@ static void prv_canvas_draw(Layer *layer, GContext *ctx) {
     expanded_view_draw_glance_content(ctx, W, tdx, status, &s_ev->glance);
   }
 
+#endif
   // Drawn over the body. EV_ICON_X, EV_ICON_Y and EV_ICON_SIZE match fly_dest in
   // forecast_list.c.
   if (s_ev->icon) {
@@ -1650,6 +1724,14 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
     int16_t dy = event->y - s_ev->touch_start_y;
     int16_t adx = dx < 0 ? -dx : dx;
     int16_t ady = dy < 0 ? -dy : dy;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    if (adx <= SWIPE_THRESHOLD && ady <= SWIPE_THRESHOLD &&
+        s_ev->touch_start_x < READER_BACK_WIDTH &&
+        s_ev->touch_start_y < READER_MENU_HEADER_HEIGHT) {
+      prv_click_back(nullptr, nullptr);
+      return;
+    }
+#endif
 #if EV_LOC_PAGE
     if (s_ev->page_active)
       return;
@@ -1905,7 +1987,9 @@ void expanded_view_push(const WeatherLocationForecast *today, int16_t lat_e2, in
   // Round's status band is a narrow chord — no room for "Last updated H:MM" at this size,
   // and shrinking or moving it was rejected. It rests on the TIME from the outset, so the
   // 2s hold + swap never arm (they would only slide the time out and back in).
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   s_ev->show_updated = PBL_IF_ROUND_ELSE(false, true);
+#endif
   prv_set_from_forecast(today, lat_e2, lon_e2, utc_off_min);
 
   s_ev->window = window_create();
