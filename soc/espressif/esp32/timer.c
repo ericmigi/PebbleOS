@@ -91,6 +91,27 @@ PBL_SECTION_RAM bool esp32_timer_alarm_set_us(uint64_t target_us) {
   return prv_alarm_set_ticks(target_us / ESP32_LACT_US_PER_TICK);
 }
 
+PBL_SECTION_RAM uint64_t esp32_timer_suspend_ticks(void) {
+  const uint64_t ticks = prv_now_ticks();
+
+  pbl_writel(pbl_readl(LACT_CONFIG) & ~(LACT_EN | LACT_ALARM_EN), LACT_CONFIG);
+  pbl_writel(pbl_readl(INT_ENA) & ~LACT_INT, INT_ENA);
+  pbl_writel(LACT_INT, INT_CLR);
+  return ticks;
+}
+
+PBL_SECTION_RAM void esp32_timer_resume_ticks(uint64_t ticks, uint32_t apb_mhz) {
+  const uint32_t cfg = LACT_EN | LACT_INCREASE |
+                       PBL_FIELD_PREP(LACT_DIV_MASK, apb_mhz * ESP32_LACT_US_PER_TICK) |
+                       LACT_LEVEL_INT;
+
+  pbl_writel((uint32_t)ticks, LACT_LOAD_LO);
+  pbl_writel((uint32_t)(ticks >> 32), LACT_LOAD_HI);
+  pbl_writel(1U, LACT_LOAD);
+  pbl_writel(LACT_INT, INT_CLR);
+  pbl_writel(cfg, LACT_CONFIG);
+}
+
 static uint32_t prv_read(const struct pbl_clocksource *cs) {
   (void)cs;
   return (uint32_t)prv_now_ticks();

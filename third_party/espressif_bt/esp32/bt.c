@@ -175,6 +175,14 @@ static void prv_bt_clear_sleep(void) {
 #endif
 }
 
+static void prv_bt_set_enabled(bool enabled) {
+#ifdef CONFIG_SOC_ESP32_IDLE_XTAL_2M
+  esp32_idle_bt_set_enabled(enabled);
+#else
+  (void)enabled;
+#endif
+}
+
 #ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
 static void prv_bt_set_sleep_us(uint32_t sleep_us) {
 #ifdef CONFIG_SOC_ESP32_IDLE_XTAL_2M
@@ -820,6 +828,7 @@ int esp32c3_bt_controller_enable(void) {
   }
 
   esp_bt_init_stage(EspBtStage_Phy);
+  prv_bt_set_enabled(true);
   prv_xtal2m_set_blocked(true);
   esp_phy_enable(PHY_MODEM_BT);
 #ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
@@ -835,6 +844,7 @@ int esp32c3_bt_controller_enable(void) {
 #endif
     esp_phy_disable(PHY_MODEM_BT);
     prv_bt_clear_sleep();
+    prv_bt_set_enabled(false);
     prv_xtal2m_set_blocked(false);
     return -EIO;
   }
@@ -875,6 +885,7 @@ int esp32c3_bt_controller_disable(void) {
   esp_phy_disable(PHY_MODEM_BT);
   btdm_controller_status = BTDM_STATUS_INITED;
   prv_bt_clear_sleep();
+  prv_bt_set_enabled(false);
   prv_xtal2m_set_blocked(false);
 #ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
   pbl_mutex_unlock(&s_wake_lock);

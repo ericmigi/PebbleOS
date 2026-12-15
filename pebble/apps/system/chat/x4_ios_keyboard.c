@@ -14,6 +14,7 @@
 
 #include <pbl/drivers/touch.h>
 #include <pbl/kernel/time.h>
+#include <pbl/services/compositor/compositor_private.h>
 
 #include <applib/app_timer.h>
 #include <applib/graphics/framebuffer.h>
@@ -24,38 +25,39 @@
 #include <process_management/process_manager.h>
 #endif
 
-#define KB_FB_W      480
-#define KB_FB_H      400
-#define KB_BOT_Y0    400
+#define KB_FB_W   480
+#define KB_FB_H   400
+#define KB_BOT_Y0 400
 
 /* Bottom-half (480x400, local ly = 0..399) layout matching ios_autocorrect.h key centers:
  *   ly =   0..22 : Slim header strip (mode label + Hide pill)
  *   ly =  25..73 : Rounded iMessage composer input pill + circular Send arrow
  *   ly =  77..111: 3-slot iOS QuickType autocorrect / prediction bar
  *   ly = 112..399: 4-row crisp B/W iPhone Light keyboard (42x56 keys) */
-#define PILL_X       12
-#define PILL_Y       25
-#define PILL_W       456
-#define PILL_H       48
-#define PILL_R       22
-#define SEND_CX      442
-#define SEND_CY      (PILL_Y + PILL_H / 2)
-#define SEND_R       17
+#define PILL_X  12
+#define PILL_Y  25
+#define PILL_W  456
+#define PILL_H  48
+#define PILL_R  22
+#define SEND_CX 442
+#define SEND_CY (PILL_Y + PILL_H / 2)
+#define SEND_R  17
 
-#define QT_Y0        77
-#define QT_H         34
-#define QT_SLOT_W    (KB_FB_W / 3)
+#define QT_Y0     77
+#define QT_H      34
+#define QT_SLOT_W (KB_FB_W / 3)
 
-#define TRAY_Y0      112
-#define KEY_H        56
-#define ROW_PITCH    70
-#define ROW0_Y       120
-#define ROW1_Y       (ROW0_Y + ROW_PITCH)
-#define ROW2_Y       (ROW1_Y + ROW_PITCH)
-#define ROW3_Y       (ROW2_Y + ROW_PITCH)
-#define KEY_R        8
+#define TRAY_Y0   112
+#define KEY_H     56
+#define ROW_PITCH 70
+#define ROW0_Y    120
+#define ROW1_Y    (ROW0_Y + ROW_PITCH)
+#define ROW2_Y    (ROW1_Y + ROW_PITCH)
+#define ROW3_Y    (ROW2_Y + ROW_PITCH)
+#define KEY_R     8
 
 #define TOUCH_Y_BIAS         (-5)
+#define TOUCH_DRAG_SQ        (15 * 15)
 #define DOUBLE_SHIFT_MS      400U
 #define POPUP_DISMISS_MS     90U
 #define BKSP_REPEAT_DELAY_MS 380U
@@ -110,9 +112,14 @@ static struct {
   int down_slot;
   int pressed_idx;
   kb_key_kind_t pressed_kind;
+  char pressed_ch;
+  uint8_t pressed_page;
+  int16_t down_raw_x;
+  int16_t down_raw_y;
   int16_t down_tx;
   int16_t down_eff_ly;
   bool down_active;
+  bool down_committed;
 
   /* Teardrop key callout popup */
   bool popup_active;
@@ -138,11 +145,13 @@ static struct {
 /* --- Integer Geometry Helpers (no libm dependency) --- */
 
 static int prv_isqrt(int n) {
-  if (n <= 0) return 0;
+  if (n <= 0)
+    return 0;
   unsigned int x = (unsigned int)n;
   unsigned int r = 0;
   unsigned int bit = 1U << 30;
-  while (bit > x) bit >>= 2;
+  while (bit > x)
+    bit >>= 2;
   while (bit != 0) {
     if (x >= r + bit) {
       x -= r + bit;
@@ -156,7 +165,8 @@ static int prv_isqrt(int n) {
 }
 
 static int prv_corner_inset(int r, int d) {
-  if (r <= 0 || d >= r) return 0;
+  if (r <= 0 || d >= r)
+    return 0;
   /* Scaled by 2 for 0.5px precision: dy = 2*(r - d) - 1, R = 2*r */
   int dy2 = 2 * (r - d) - 1;
   int r2 = 2 * r;
@@ -170,7 +180,8 @@ static int prv_corner_inset(int r, int d) {
 
 static inline void prv_set_px(const native_fb_t *fb, int x, int ly, bool white) {
   int py = KB_BOT_Y0 + ly;
-  if ((unsigned)x >= KB_FB_W || (unsigned)ly >= KB_FB_H || py >= fb->full_h) return;
+  if ((unsigned)x >= KB_FB_W || (unsigned)ly >= KB_FB_H || py >= fb->full_h)
+    return;
   uint32_t *w = &fb->words[py * fb->words_per_row + (x >> 5)];
   uint32_t bit = 1U << (x & 31);
   if (white) {
@@ -182,10 +193,14 @@ static inline void prv_set_px(const native_fb_t *fb, int x, int ly, bool white) 
 
 static void prv_fill_hline(const native_fb_t *fb, int x0, int x1, int ly, bool white) {
   int py = KB_BOT_Y0 + ly;
-  if ((unsigned)ly >= KB_FB_H || py >= fb->full_h) return;
-  if (x0 < 0) x0 = 0;
-  if (x1 >= KB_FB_W) x1 = KB_FB_W - 1;
-  if (x0 > x1) return;
+  if ((unsigned)ly >= KB_FB_H || py >= fb->full_h)
+    return;
+  if (x0 < 0)
+    x0 = 0;
+  if (x1 >= KB_FB_W)
+    x1 = KB_FB_W - 1;
+  if (x0 > x1)
+    return;
 
   uint32_t *row = fb->words + py * fb->words_per_row;
   int w0 = x0 >> 5;
@@ -194,18 +209,24 @@ static void prv_fill_hline(const native_fb_t *fb, int x0, int x1, int ly, bool w
   uint32_t m1 = 0xFFFFFFFFU >> (31 - (x1 & 31));
   if (w0 == w1) {
     uint32_t m = m0 & m1;
-    if (white) row[w0] |= m;
-    else row[w0] &= ~m;
+    if (white)
+      row[w0] |= m;
+    else
+      row[w0] &= ~m;
     return;
   }
-  if (white) row[w0] |= m0;
-  else row[w0] &= ~m0;
+  if (white)
+    row[w0] |= m0;
+  else
+    row[w0] &= ~m0;
   uint32_t fill = white ? 0xFFFFFFFFU : 0x00000000U;
   for (int w = w0 + 1; w < w1; ++w) {
     row[w] = fill;
   }
-  if (white) row[w1] |= m1;
-  else row[w1] &= ~m1;
+  if (white)
+    row[w1] |= m1;
+  else
+    row[w1] &= ~m1;
 }
 
 static void prv_fill_rect(const native_fb_t *fb, int x, int y, int w, int h, bool white) {
@@ -216,12 +237,16 @@ static void prv_fill_rect(const native_fb_t *fb, int x, int y, int w, int h, boo
 
 static void prv_draw_round_rect(const native_fb_t *fb, int x, int y, int w, int h, int r,
                                 bool white) {
-  if (r * 2 > w) r = w / 2;
-  if (r * 2 > h) r = h / 2;
+  if (r * 2 > w)
+    r = w / 2;
+  if (r * 2 > h)
+    r = h / 2;
   for (int dy = 0; dy < h; ++dy) {
     int inset = 0;
-    if (dy < r) inset = prv_corner_inset(r, dy);
-    else if (h - 1 - dy < r) inset = prv_corner_inset(r, h - 1 - dy);
+    if (dy < r)
+      inset = prv_corner_inset(r, dy);
+    else if (h - 1 - dy < r)
+      inset = prv_corner_inset(r, h - 1 - dy);
     prv_fill_hline(fb, x + inset, x + w - 1 - inset, y + dy, white);
   }
 }
@@ -245,23 +270,29 @@ static void prv_draw_circle(const native_fb_t *fb, int cx, int cy, int r, bool w
 static void prv_draw_glyph_clipped(const native_fb_t *fb, const ios_x4_font_t *font, char ch,
                                    int pen_x, int baseline_y, bool fg_white, bool dither_gray,
                                    int clip_x0, int clip_x1) {
-  if (ch < 32 || ch > 126) return;
+  if (ch < 32 || ch > 126)
+    return;
   const ios_x4_glyph_t *g = &font->glyphs[(unsigned)(ch - 32)];
-  if (!g->w || !g->h) return;
+  if (!g->w || !g->h)
+    return;
   const unsigned row_bytes = (g->w + 3U) / 4U;
   const uint8_t *data = font->data + g->offset;
   const int gx0 = pen_x + g->xoff;
   const int gy0 = baseline_y + g->yoff;
   for (unsigned ry = 0; ry < g->h; ++ry) {
     int py = gy0 + (int)ry;
-    if ((unsigned)py >= KB_FB_H) continue;
+    if ((unsigned)py >= KB_FB_H)
+      continue;
     const uint8_t *row = data + ry * row_bytes;
     for (unsigned rx = 0; rx < g->w; ++rx) {
       int px = gx0 + (int)rx;
-      if (px < clip_x0 || px >= clip_x1) continue;
+      if (px < clip_x0 || px >= clip_x1)
+        continue;
       unsigned a = (row[rx >> 2] >> ((rx & 3U) * 2U)) & 3U;
-      if (a < 2U) continue;
-      if (dither_gray && ((px ^ py) & 1)) continue;
+      if (a < 2U)
+        continue;
+      if (dither_gray && ((px ^ py) & 1))
+        continue;
       prv_set_px(fb, px, py, fg_white);
     }
   }
@@ -270,18 +301,20 @@ static void prv_draw_glyph_clipped(const native_fb_t *fb, const ios_x4_font_t *f
 static int prv_measure_text(const ios_x4_font_t *font, const char *s) {
   int w = 0;
   for (; *s; ++s) {
-    if (*s < 32 || *s > 126) continue;
+    if (*s < 32 || *s > 126)
+      continue;
     w += font->glyphs[(unsigned)(*s - 32)].adv;
   }
   return w;
 }
 
 static void prv_draw_text_line(const native_fb_t *fb, const ios_x4_font_t *font, const char *s,
-                               int x, int baseline_y, bool fg_white, bool dither_gray,
-                               int clip_x0, int clip_x1) {
+                               int x, int baseline_y, bool fg_white, bool dither_gray, int clip_x0,
+                               int clip_x1) {
   int pen = x;
   for (; *s; ++s) {
-    if (*s < 32 || *s > 126) continue;
+    if (*s < 32 || *s > 126)
+      continue;
     prv_draw_glyph_clipped(fb, font, *s, pen, baseline_y, fg_white, dither_gray, clip_x0, clip_x1);
     pen += font->glyphs[(unsigned)(*s - 32)].adv;
   }
@@ -290,7 +323,8 @@ static void prv_draw_text_line(const native_fb_t *fb, const ios_x4_font_t *font,
 static void prv_draw_centered_char(const native_fb_t *fb, const ios_x4_font_t *font, char ch,
                                    int cx, int cy, bool fg_white, bool align_lower,
                                    bool optical_center) {
-  if (ch < 32 || ch > 126) return;
+  if (ch < 32 || ch > 126)
+    return;
   const ios_x4_glyph_t *g = &font->glyphs[(unsigned)(ch - 32)];
   int pen_x = cx - ((int)g->w / 2) - g->xoff;
   int baseline_y;
@@ -308,7 +342,8 @@ static void prv_draw_centered_label(const native_fb_t *fb, const ios_x4_font_t *
                                     int cx, int cy, bool fg_white, int clip_x0, int clip_x1) {
   int w = prv_measure_text(font, s);
   int pen_x = cx - w / 2;
-  if (pen_x < clip_x0) pen_x = clip_x0;
+  if (pen_x < clip_x0)
+    pen_x = clip_x0;
   int baseline_y = cy - font->cap_top / 2;
   prv_draw_text_line(fb, font, s, pen_x, baseline_y, fg_white, false, clip_x0, clip_x1);
 }
@@ -493,15 +528,19 @@ static void prv_draw_ios_popup(const native_fb_t *fb, const kb_key_t *k, char gl
   int k_bot = k->y + k->h - 1;
 
   int head_l = k->x + (k->w - head_w) / 2;
-  if (head_l < 4) head_l = 4;
-  if (head_l + head_w > KB_FB_W - 4) head_l = KB_FB_W - 4 - head_w;
+  if (head_l < 4)
+    head_l = 4;
+  if (head_l + head_w > KB_FB_W - 4)
+    head_l = KB_FB_W - 4 - head_w;
   int head_r_x = head_l + head_w - 1;
 
   int head_top = k->y - head_h - neck_h + 6;
-  if (head_top < 4) head_top = 4;
+  if (head_top < 4)
+    head_top = 4;
   int head_bot = head_top + head_h - 1;
   int neck_span = (k->y + 10) - head_bot;
-  if (neck_span < 1) neck_span = 1;
+  if (neck_span < 1)
+    neck_span = 1;
 
   /* 1) Crisp jet-black drop shadow (+2, +2) */
   for (int y = head_top; y <= k_bot; ++y) {
@@ -509,8 +548,10 @@ static void prv_draw_ios_popup(const native_fb_t *fb, const kb_key_t *k, char gl
     if (y <= head_bot) {
       int dy = y - head_top;
       int inset = 0;
-      if (dy < head_r) inset = prv_corner_inset(head_r, dy);
-      else if (head_bot - y < 5) inset = prv_corner_inset(5, head_bot - y);
+      if (dy < head_r)
+        inset = prv_corner_inset(head_r, dy);
+      else if (head_bot - y < 5)
+        inset = prv_corner_inset(5, head_bot - y);
       lx = head_l + inset;
       rx = head_r_x - inset;
     } else if (y < k->y + 10) {
@@ -534,8 +575,10 @@ static void prv_draw_ios_popup(const native_fb_t *fb, const kb_key_t *k, char gl
     if (y <= head_bot) {
       int dy = y - head_top;
       int inset = 0;
-      if (dy < head_r) inset = prv_corner_inset(head_r, dy);
-      else if (head_bot - y < 5) inset = prv_corner_inset(5, head_bot - y);
+      if (dy < head_r)
+        inset = prv_corner_inset(head_r, dy);
+      else if (head_bot - y < 5)
+        inset = prv_corner_inset(5, head_bot - y);
       lx = head_l + inset;
       rx = head_r_x - inset;
     } else if (y < k->y + 10) {
@@ -590,10 +633,13 @@ static size_t prv_word_start(void) {
 
 static void prv_extract_prev_word(size_t ws, char out[20]) {
   out[0] = '\0';
-  if (!s_kb.draft) return;
+  if (!s_kb.draft)
+    return;
   size_t end = ws;
-  while (end > 0 && s_kb.draft[end - 1] == ' ') --end;
-  if (end == 0) return;
+  while (end > 0 && s_kb.draft[end - 1] == ' ')
+    --end;
+  if (end == 0)
+    return;
   size_t start = end;
   while (start > 0) {
     char c = s_kb.draft[start - 1];
@@ -604,14 +650,17 @@ static void prv_extract_prev_word(size_t ws, char out[20]) {
     }
   }
   size_t len = end - start;
-  if (len == 0) return;
-  if (len > 18) len = 18;
+  if (len == 0)
+    return;
+  if (len > 18)
+    len = 18;
   memcpy(out, s_kb.draft + start, len);
   out[len] = '\0';
 }
 
 static void prv_refresh_autocorrect(void) {
-  if (!s_kb.draft) return;
+  if (!s_kb.draft)
+    return;
   size_t len = strlen(s_kb.draft);
   size_t ws = prv_word_start();
   int wlen = (int)(len - ws);
@@ -622,8 +671,7 @@ static void prv_refresh_autocorrect(void) {
   }
   char prev[20];
   prv_extract_prev_word(ws, prev);
-  const int16_t *txp =
-      (s_kb.word_xy_len == wlen && wlen > 0 && wlen <= 15) ? s_kb.word_tx : NULL;
+  const int16_t *txp = (s_kb.word_xy_len == wlen && wlen > 0 && wlen <= 15) ? s_kb.word_tx : NULL;
   const int16_t *typ = txp ? s_kb.word_ly : NULL;
   const uint8_t *hxp = txp ? s_kb.word_has_xy : NULL;
   ios_ac_suggest_spatial(s_kb.draft + ws, wlen, txp, typ, hxp, prev, &s_kb.ac);
@@ -631,15 +679,18 @@ static void prv_refresh_autocorrect(void) {
 }
 
 static void prv_notify_dirty(void) {
-  if (s_kb.cbs.on_dirty) s_kb.cbs.on_dirty();
+  if (s_kb.cbs.on_dirty)
+    s_kb.cbs.on_dirty();
 }
 
 static void prv_notify_draft_changed(void) {
-  if (s_kb.cbs.on_draft_changed) s_kb.cbs.on_draft_changed();
+  if (s_kb.cbs.on_draft_changed)
+    s_kb.cbs.on_draft_changed();
 }
 
 static void prv_replace_current_word(const char *replacement, char trailing, bool record_undo) {
-  if (!s_kb.draft || s_kb.draft_cap < 2) return;
+  if (!s_kb.draft || s_kb.draft_cap < 2)
+    return;
   size_t len = strlen(s_kb.draft);
   size_t ws = prv_word_start();
   size_t old_len = len - ws;
@@ -676,7 +727,8 @@ static bool prv_is_boundary_punct(char ch) {
 }
 
 static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy) {
-  if (!s_kb.draft || s_kb.draft_cap < 2) return;
+  if (!s_kb.draft || s_kb.draft_cap < 2)
+    return;
   size_t len = strlen(s_kb.draft);
 
   if (ch == '\b') {
@@ -700,9 +752,11 @@ static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy)
         --len;
       } while (len > 0 && ((unsigned char)s_kb.draft[len] & 0xC0U) == 0x80U);
       s_kb.draft[len] = '\0';
-      if (s_kb.word_xy_len > 0) s_kb.word_xy_len--;
+      if (s_kb.word_xy_len > 0)
+        s_kb.word_xy_len--;
     }
-    if (len == 0) s_kb.shift_once = true;
+    if (len == 0)
+      s_kb.shift_once = true;
     prv_refresh_autocorrect();
     prv_notify_draft_changed();
     return;
@@ -726,7 +780,8 @@ static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy)
     }
     if (s_kb.ac.has_word && s_kb.ac.auto_apply && s_kb.ac.best[0]) {
       prv_replace_current_word(s_kb.ac.best, ch, true);
-      if (ch == '.' || ch == '!' || ch == '?') s_kb.shift_once = true;
+      if (ch == '.' || ch == '!' || ch == '?')
+        s_kb.shift_once = true;
       return;
     }
   }
@@ -740,7 +795,8 @@ static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy)
     if (is_word_ch) {
       size_t ws = prv_word_start();
       int wlen = (int)(len - ws);
-      if (wlen == 1) s_kb.word_xy_len = 0;
+      if (wlen == 1)
+        s_kb.word_xy_len = 0;
       if (wlen <= 15 && s_kb.word_xy_len == wlen - 1) {
         s_kb.word_tx[s_kb.word_xy_len] = tx;
         s_kb.word_ly[s_kb.word_xy_len] = eff_ly;
@@ -755,7 +811,8 @@ static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy)
 
     if (ch == ' ' && len >= 2) {
       char prev = s_kb.draft[len - 2];
-      if (prev == '.' || prev == '!' || prev == '?') s_kb.shift_once = true;
+      if (prev == '.' || prev == '!' || prev == '?')
+        s_kb.shift_once = true;
     }
     prv_refresh_autocorrect();
     prv_notify_draft_changed();
@@ -790,17 +847,21 @@ static void prv_bksp_timer_cb(void *ctx) {
 
 /* --- Forgiving iPhone Spatial Hit-Testing --- */
 
-static int prv_hit_test_key(const kb_key_t *keys, unsigned nkeys, int x, int ly, bool dynamic_bias) {
-  if (ly < TRAY_Y0 - 4) return -1;
+static int prv_hit_test_key(const kb_key_t *keys, unsigned nkeys, int x, int ly,
+                            bool dynamic_bias) {
+  if (ly < TRAY_Y0 - 4)
+    return -1;
   int eff_y = ly + TOUCH_Y_BIAS;
-  if (eff_y < ROW0_Y) eff_y = ROW0_Y;
+  if (eff_y < ROW0_Y)
+    eff_y = ROW0_Y;
 
   int best = -1;
   int best_score = 100000000;
   for (unsigned i = 0; i < nkeys; ++i) {
     const kb_key_t *k = &keys[i];
     int rx = x < k->x ? (k->x - x) : (x >= k->x + k->w ? (x - (k->x + k->w - 1)) : 0);
-    int ry = eff_y < k->y ? (k->y - eff_y) : (eff_y >= k->y + k->h ? (eff_y - (k->y + k->h - 1)) : 0);
+    int ry =
+        eff_y < k->y ? (k->y - eff_y) : (eff_y >= k->y + k->h ? (eff_y - (k->y + k->h - 1)) : 0);
     int cx = k->x + k->w / 2;
     int cy = k->y + k->h / 2;
     int dcx = x - cx;
@@ -839,7 +900,8 @@ static void prv_resolve_native_xy(const TouchEvent *event, int16_t *out_x, int16
 }
 
 static void prv_apply_quicktype_slot(int slot) {
-  if (!s_kb.draft) return;
+  if (!s_kb.draft)
+    return;
   if (s_kb.ac.has_word && s_kb.ac.raw[0]) {
     if (slot == 0) {
       prv_replace_current_word(s_kb.ac.raw, ' ', false);
@@ -872,11 +934,13 @@ void x4_ios_kb_open(char *draft_buf, size_t draft_cap, const char *mode_label,
   s_kb.draft = draft_buf;
   s_kb.draft_cap = draft_cap;
   s_kb.pressed_idx = -1;
-  if (cbs) s_kb.cbs = *cbs;
+  if (cbs)
+    s_kb.cbs = *cbs;
   snprintf(s_kb.mode_label, sizeof(s_kb.mode_label), "%s", mode_label ? mode_label : "Message");
   snprintf(s_kb.placeholder, sizeof(s_kb.placeholder), "%s", placeholder ? placeholder : "Message");
   s_kb.shift_once = (prv_draft_len() == 0);
   prv_refresh_autocorrect();
+  compositor_display_set_app_fast(true);
   (void)&ios_x4_font_title;
 }
 
@@ -884,30 +948,48 @@ void x4_ios_kb_close(void) {
   prv_cancel_timer(&s_kb.popup_timer);
   prv_cancel_timer(&s_kb.bksp_timer);
   s_kb.open = false;
+  s_kb.draft = NULL;
   s_kb.down_active = false;
+  s_kb.down_committed = false;
   s_kb.popup_active = false;
+  compositor_display_set_app_fast(false);
+}
+
+void x4_ios_kb_set_mode(const char *mode_label, const char *placeholder) {
+  if (!s_kb.open)
+    return;
+  snprintf(s_kb.mode_label, sizeof(s_kb.mode_label), "%s", mode_label ? mode_label : "Message");
+  snprintf(s_kb.placeholder, sizeof(s_kb.placeholder), "%s", placeholder ? placeholder : "Message");
 }
 
 void x4_ios_kb_sync_draft(void) {
-  if (!s_kb.open) return;
+  if (!s_kb.open)
+    return;
   s_kb.word_xy_len = 0;
   s_kb.undo_valid = false;
-  if (prv_draft_len() == 0) s_kb.shift_once = true;
+  if (prv_draft_len() == 0) {
+    s_kb.shift_once = true;
+    prv_cancel_timer(&s_kb.popup_timer);
+    s_kb.popup_active = false;
+  }
   prv_refresh_autocorrect();
 }
 
 void x4_ios_kb_prepare_send(void) {
-  if (!s_kb.open || !s_kb.draft) return;
+  if (!s_kb.open || !s_kb.draft)
+    return;
   if (s_kb.ac.has_word && s_kb.ac.auto_apply && s_kb.ac.best[0]) {
     prv_replace_current_word(s_kb.ac.best, 0, false);
   }
 }
 
 void x4_ios_kb_draw(GContext *ctx, bool dark) {
-  if (!s_kb.open || !ctx) return;
+  if (!s_kb.open || !ctx)
+    return;
 
   GBitmap *cap = graphics_private_capture_frame_buffer(ctx);
-  if (!cap) return;
+  if (!cap)
+    return;
   GBitmap stored = gbitmap_is_scaled2(cap) ? gbitmap_scaled2_get_stored(cap) : *cap;
   native_fb_t fb = {
     .words = (uint32_t *)stored.addr,
@@ -936,8 +1018,8 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
   const int avail_w = text_clip_r - text_clip_l - 8;
 
   if (!has_text) {
-    prv_draw_text_line(&fb, &ios_x4_font_text, s_kb.placeholder, text_clip_l, text_baseline,
-                       false, true, text_clip_l, text_clip_r);
+    prv_draw_text_line(&fb, &ios_x4_font_text, s_kb.placeholder, text_clip_l, text_baseline, false,
+                       true, text_clip_l, text_clip_r);
     prv_fill_rect(&fb, text_clip_l, PILL_Y + 9, 3, 30, false);
   } else {
     int tw = prv_measure_text(&ios_x4_font_text, s_kb.draft);
@@ -945,7 +1027,8 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
     prv_draw_text_line(&fb, &ios_x4_font_text, s_kb.draft, start_x, text_baseline, false, false,
                        text_clip_l, text_clip_r);
     int cur_x = start_x + tw + 3;
-    if (cur_x > text_clip_r - 4) cur_x = text_clip_r - 4;
+    if (cur_x > text_clip_r - 4)
+      cur_x = text_clip_r - 4;
     prv_fill_rect(&fb, cur_x, PILL_Y + 9, 3, 30, false);
   }
 
@@ -987,8 +1070,9 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
   const char *slots[3] = {slot0, slot1, slot2};
   int qcy = QT_Y0 + QT_H / 2;
   for (int i = 0; i < 3; ++i) {
-    bool inv = (i == 1 && highlight_center) ||
-               (s_kb.down_active && s_kb.down_area == HIT_QT_SLOT && s_kb.down_slot == i);
+    bool inv =
+        (i == 1 && highlight_center) || (s_kb.down_active && !s_kb.down_committed &&
+                                         s_kb.down_area == HIT_QT_SLOT && s_kb.down_slot == i);
     if (inv && slots[i][0]) {
       prv_draw_round_rect(&fb, i * QT_SLOT_W + 6, QT_Y0 + 2, QT_SLOT_W - 10, QT_H - 6, 7, false);
     }
@@ -1003,7 +1087,8 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
   kb_key_t keys[36];
   unsigned nkeys = prv_build_page_keys(s_kb.page, upper, keys);
   for (unsigned i = 0; i < nkeys; ++i) {
-    bool pressed = s_kb.down_active && s_kb.down_area == HIT_KEY && (int)i == s_kb.pressed_idx &&
+    bool pressed = s_kb.down_active && s_kb.down_area == HIT_KEY &&
+                   s_kb.pressed_page == s_kb.page && (int)i == s_kb.pressed_idx &&
                    keys[i].kind != KEY_CHAR;
     prv_draw_keycap(&fb, &keys[i], pressed, upper, s_kb.caps_lock, has_text);
   }
@@ -1015,9 +1100,11 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
 
   if (dark) {
     int y_end = KB_BOT_Y0 + KB_FB_H;
-    if (y_end > fb.full_h) y_end = fb.full_h;
+    if (y_end > fb.full_h)
+      y_end = fb.full_h;
     int nw = KB_FB_W / 32;
-    if (nw > fb.words_per_row) nw = fb.words_per_row;
+    if (nw > fb.words_per_row)
+      nw = fb.words_per_row;
     for (int py = KB_BOT_Y0; py < y_end; ++py) {
       uint32_t *row = fb.words + py * fb.words_per_row;
       for (int w = 0; w < nw; ++w) {
@@ -1029,8 +1116,59 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
   graphics_release_frame_buffer(ctx, cap);
 }
 
+static bool prv_commit_down(void) {
+  if (!s_kb.down_active || s_kb.down_committed) {
+    return false;
+  }
+  hit_area_t area = s_kb.down_area;
+  kb_key_kind_t kind = s_kb.pressed_kind;
+  char ch = s_kb.pressed_ch;
+  uint8_t page = s_kb.pressed_page;
+  int16_t tx = s_kb.down_tx;
+  int16_t eff_ly = s_kb.down_eff_ly;
+  s_kb.down_committed = true;
+
+  if (area == HIT_HIDE) {
+    if (s_kb.cbs.on_close)
+      s_kb.cbs.on_close();
+    return true;
+  }
+  if (area == HIT_SEND_BTN) {
+    x4_ios_kb_prepare_send();
+    if (s_kb.cbs.on_send)
+      s_kb.cbs.on_send();
+    return true;
+  }
+  if (area == HIT_KEY) {
+    switch (kind) {
+      case KEY_CHAR:
+        prv_append_char_at(ch, tx, eff_ly, page == 0);
+        if (s_kb.shift_once && !s_kb.caps_lock) {
+          s_kb.shift_once = false;
+        }
+        prv_cancel_timer(&s_kb.popup_timer);
+        s_kb.popup_timer = app_timer_register(POPUP_DISMISS_MS, prv_popup_timer_cb, NULL);
+        break;
+      case KEY_SPACE:
+        prv_append_char_at(' ', 0, 0, false);
+        if (s_kb.page != 0)
+          s_kb.page = 0;
+        break;
+      case KEY_RETURN:
+        x4_ios_kb_prepare_send();
+        if (s_kb.cbs.on_send)
+          s_kb.cbs.on_send();
+        return true;
+      default:
+        break;
+    }
+  }
+  return false;
+}
+
 bool x4_ios_kb_handle_touch(const TouchEvent *event) {
-  if (!s_kb.open || !event) return false;
+  if (!s_kb.open || !event)
+    return false;
 
   int16_t raw_x, raw_y;
   prv_resolve_native_xy(event, &raw_x, &raw_y);
@@ -1041,14 +1179,21 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
     return false; /* Let Chat scroll/tap messages in the top half */
   }
 
-  bool upper = (s_kb.page == 0) && (s_kb.shift_once || s_kb.caps_lock);
-  kb_key_t keys[36];
-  unsigned nkeys = prv_build_page_keys(s_kb.page, upper, keys);
-
   switch (event->type) {
     case TouchEvent_Touchdown: {
       prv_cancel_timer(&s_kb.bksp_timer);
+      /* Defensive rollover: commit any still-open press before hit-testing the new finger. */
+      if (s_kb.down_active && !s_kb.down_committed) {
+        if (prv_commit_down()) {
+          s_kb.down_active = false;
+          s_kb.down_area = HIT_NONE;
+          s_kb.pressed_idx = -1;
+          return true;
+        }
+      }
+
       s_kb.down_active = true;
+      s_kb.down_committed = false;
       s_kb.down_area = HIT_NONE;
       s_kb.pressed_idx = -1;
 
@@ -1065,19 +1210,34 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
       if (ly >= QT_Y0 - 2 && ly < TRAY_Y0) {
         s_kb.down_area = HIT_QT_SLOT;
         s_kb.down_slot = raw_x / QT_SLOT_W;
-        if (s_kb.down_slot < 0) s_kb.down_slot = 0;
-        if (s_kb.down_slot > 2) s_kb.down_slot = 2;
+        if (s_kb.down_slot < 0)
+          s_kb.down_slot = 0;
+        if (s_kb.down_slot > 2)
+          s_kb.down_slot = 2;
+        prv_apply_quicktype_slot(s_kb.down_slot);
+        s_kb.down_committed = true;
         prv_notify_dirty();
         return true;
       }
+
+      bool upper = (s_kb.page == 0) && (s_kb.shift_once || s_kb.caps_lock);
+      kb_key_t keys[36];
+      unsigned nkeys = prv_build_page_keys(s_kb.page, upper, keys);
       int idx = prv_hit_test_key(keys, nkeys, raw_x, ly, s_kb.page == 0);
       if (idx >= 0) {
         const kb_key_t *k = &keys[idx];
+        int eff_ly = ly + TOUCH_Y_BIAS;
+        if (eff_ly < ROW0_Y)
+          eff_ly = ROW0_Y;
         s_kb.down_area = HIT_KEY;
         s_kb.pressed_idx = idx;
         s_kb.pressed_kind = k->kind;
+        s_kb.pressed_ch = k->ch;
+        s_kb.pressed_page = s_kb.page;
+        s_kb.down_raw_x = raw_x;
+        s_kb.down_raw_y = raw_y;
         s_kb.down_tx = raw_x;
-        s_kb.down_eff_ly = (int16_t)(ly + TOUCH_Y_BIAS);
+        s_kb.down_eff_ly = (int16_t)eff_ly;
         if (k->kind == KEY_CHAR) {
           prv_cancel_timer(&s_kb.popup_timer);
           s_kb.popup_active = true;
@@ -1086,7 +1246,27 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
           s_kb.popup_glyph = k->ch;
         } else if (k->kind == KEY_BKSP) {
           prv_append_char_at('\b', 0, 0, false);
+          s_kb.down_committed = true;
           s_kb.bksp_timer = app_timer_register(BKSP_REPEAT_DELAY_MS, prv_bksp_timer_cb, NULL);
+        } else if (k->kind == KEY_SHIFT) {
+          uint64_t now_ms = pbl_uptime_ms();
+          if (s_kb.caps_lock) {
+            s_kb.caps_lock = false;
+            s_kb.shift_once = false;
+          } else if (s_kb.shift_once && now_ms - s_kb.last_shift_ms < DOUBLE_SHIFT_MS) {
+            s_kb.caps_lock = true;
+          } else {
+            s_kb.shift_once = !s_kb.shift_once;
+          }
+          s_kb.last_shift_ms = now_ms;
+          s_kb.down_committed = true;
+        } else if (k->kind == KEY_PAGE_123) {
+          s_kb.page = (s_kb.page == 0) ? 1 : 0;
+          s_kb.caps_lock = false;
+          s_kb.down_committed = true;
+        } else if (k->kind == KEY_PAGE_SYM) {
+          s_kb.page = (s_kb.page == 1) ? 2 : 1;
+          s_kb.down_committed = true;
         }
         prv_notify_dirty();
       }
@@ -1094,14 +1274,30 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
     }
 
     case TouchEvent_PositionUpdate: {
-      if (!s_kb.down_active || s_kb.down_area != HIT_KEY || s_kb.pressed_kind != KEY_CHAR) {
+      if (!s_kb.down_active || s_kb.down_committed || s_kb.down_area != HIT_KEY ||
+          s_kb.pressed_kind != KEY_CHAR || s_kb.pressed_page != s_kb.page) {
         return true;
       }
+      /* Ignore tiny thumb-pad wobble (< 15 px) so tap coordinates and dynamic bias stay intact. */
+      int dx = (int)raw_x - (int)s_kb.down_raw_x;
+      int dy = (int)raw_y - (int)s_kb.down_raw_y;
+      if (dx * dx + dy * dy < TOUCH_DRAG_SQ) {
+        return true;
+      }
+      bool upper = (s_kb.page == 0) && (s_kb.shift_once || s_kb.caps_lock);
+      kb_key_t keys[36];
+      unsigned nkeys = prv_build_page_keys(s_kb.page, upper, keys);
       int idx = prv_hit_test_key(keys, nkeys, raw_x, ly, false);
       if (idx >= 0 && keys[idx].kind == KEY_CHAR && idx != s_kb.pressed_idx) {
+        int eff_ly = ly + TOUCH_Y_BIAS;
+        if (eff_ly < ROW0_Y)
+          eff_ly = ROW0_Y;
         s_kb.pressed_idx = idx;
+        s_kb.pressed_ch = keys[idx].ch;
+        s_kb.down_raw_x = raw_x;
+        s_kb.down_raw_y = raw_y;
         s_kb.down_tx = raw_x;
-        s_kb.down_eff_ly = (int16_t)(ly + TOUCH_Y_BIAS);
+        s_kb.down_eff_ly = (int16_t)eff_ly;
         s_kb.popup_active = true;
         s_kb.popup_page = s_kb.page;
         s_kb.popup_key_idx = (uint8_t)idx;
@@ -1113,74 +1309,16 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
 
     case TouchEvent_Liftoff: {
       prv_cancel_timer(&s_kb.bksp_timer);
-      if (!s_kb.down_active) return true;
-      hit_area_t area = s_kb.down_area;
-      int slot = s_kb.down_slot;
-      int idx = s_kb.pressed_idx;
-      int16_t tx = s_kb.down_tx;
-      int16_t eff_ly = s_kb.down_eff_ly;
+      if (!s_kb.down_active)
+        return true;
+      prv_commit_down();
       s_kb.down_active = false;
+      s_kb.down_committed = false;
       s_kb.down_area = HIT_NONE;
       s_kb.pressed_idx = -1;
-
-      if (area == HIT_HIDE) {
-        if (s_kb.cbs.on_close) s_kb.cbs.on_close();
-        return true;
-      }
-      if (area == HIT_SEND_BTN) {
-        x4_ios_kb_prepare_send();
-        if (s_kb.cbs.on_send) s_kb.cbs.on_send();
-        return true;
-      }
-      if (area == HIT_QT_SLOT) {
-        prv_apply_quicktype_slot(slot);
+      if (s_kb.open) {
         prv_notify_dirty();
-        return true;
       }
-      if (area == HIT_KEY && idx >= 0 && (unsigned)idx < nkeys) {
-        const kb_key_t *k = &keys[idx];
-        switch (k->kind) {
-          case KEY_CHAR:
-            prv_append_char_at(k->ch, tx, eff_ly, s_kb.page == 0);
-            if (s_kb.shift_once && !s_kb.caps_lock) {
-              s_kb.shift_once = false;
-            }
-            prv_cancel_timer(&s_kb.popup_timer);
-            s_kb.popup_timer = app_timer_register(POPUP_DISMISS_MS, prv_popup_timer_cb, NULL);
-            break;
-          case KEY_SPACE:
-            prv_append_char_at(' ', 0, 0, false);
-            if (s_kb.page != 0) s_kb.page = 0;
-            break;
-          case KEY_SHIFT: {
-            uint64_t now_ms = pbl_uptime_ms();
-            if (s_kb.caps_lock) {
-              s_kb.caps_lock = false;
-              s_kb.shift_once = false;
-            } else if (s_kb.shift_once && now_ms - s_kb.last_shift_ms < DOUBLE_SHIFT_MS) {
-              s_kb.caps_lock = true;
-            } else {
-              s_kb.shift_once = !s_kb.shift_once;
-            }
-            s_kb.last_shift_ms = now_ms;
-            break;
-          }
-          case KEY_PAGE_123:
-            s_kb.page = (s_kb.page == 0) ? 1 : 0;
-            s_kb.caps_lock = false;
-            break;
-          case KEY_PAGE_SYM:
-            s_kb.page = (s_kb.page == 1) ? 2 : 1;
-            break;
-          case KEY_RETURN:
-            x4_ios_kb_prepare_send();
-            if (s_kb.cbs.on_send) s_kb.cbs.on_send();
-            return true;
-          case KEY_BKSP:
-            break;
-        }
-      }
-      prv_notify_dirty();
       return true;
     }
   }
@@ -1194,15 +1332,18 @@ bool input_sdl_text_active(void) {
 
 static void prv_host_char_cb(void *data) {
   uint8_t ch = (uint8_t)(uintptr_t)data;
-  if (!s_kb.open) return;
+  if (!s_kb.open)
+    return;
 
   if (ch == 0x1b) {
-    if (s_kb.cbs.on_close) s_kb.cbs.on_close();
+    if (s_kb.cbs.on_close)
+      s_kb.cbs.on_close();
     return;
   }
   if (ch == '\r') {
     x4_ios_kb_prepare_send();
-    if (s_kb.cbs.on_send) s_kb.cbs.on_send();
+    if (s_kb.cbs.on_send)
+      s_kb.cbs.on_send();
     return;
   }
   if (ch == '\b') {
@@ -1212,7 +1353,8 @@ static void prv_host_char_cb(void *data) {
   }
   if (ch == ' ') {
     prv_append_char_at(' ', 0, 0, false);
-    if (s_kb.page != 0) s_kb.page = 0;
+    if (s_kb.page != 0)
+      s_kb.page = 0;
     prv_notify_dirty();
     return;
   }
@@ -1249,7 +1391,8 @@ static void prv_host_char_cb(void *data) {
 }
 
 void input_sdl_on_text_char(uint8_t ch) {
-  if (!s_kb.open) return;
+  if (!s_kb.open)
+    return;
   process_manager_send_callback_event_to_process(PebbleTask_App, prv_host_char_cb,
                                                  (void *)(uintptr_t)ch);
 }

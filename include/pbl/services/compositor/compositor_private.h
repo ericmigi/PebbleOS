@@ -15,6 +15,15 @@ void compositor_render_app(void);
 void compositor_render_modal(void);
 
 /**
+ * @brief Opt the currently running app into or out of continuous fast display updates.
+ *
+ * Used by interactive system surfaces (such as the on-screen touch keyboard) that require fast
+ * partial scans instead of discrete OTP DU refreshes. Cleared automatically when the owning app
+ * changes or exits.
+ */
+void compositor_display_set_app_fast(bool enable);
+
+/**
  * @brief Note that the system framebuffer no longer holds the last app frame as it was copied.
  *
  * Called whenever something is drawn into or flushed from the system framebuffer other than an

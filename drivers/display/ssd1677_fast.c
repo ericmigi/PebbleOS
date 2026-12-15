@@ -1075,7 +1075,18 @@ static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool for
     }
   }
   if (!ret) {
-    ret = uc8279_x4_partial_window(epd, &s_du_win);
+    /*
+     * Gate-only PTL for DRF (x=0..799, y=s_du_win.y0..y1): avoids UC8279 rev 0x68's x0>=400
+     * horizontal inverted-stripe errata while keeping partial DTM1/DTM2 SPI uploads above.
+     * Untouched columns hold 0 V because prv_uc_du_wait() keeps OLD==NEW across the full panel.
+     */
+    const struct pbl_display_ssd1677_window drf_win = {
+      .x0 = 0U,
+      .x1 = SCAN_ROW_BYTES - 1U,
+      .y0 = s_du_win.y0,
+      .y1 = s_du_win.y1,
+    };
+    ret = uc8279_x4_partial_window(epd, &drf_win);
     if (!ret) {
       const uint8_t psr[2] = {0x17U, uc8179 ? 0x0AU : 0x4DU};
       ret = ssd1677_low_cmd(epd, UC_PSR, psr, sizeof(psr));

@@ -3993,8 +3993,9 @@ static AppTimer *s_kb_repeat_timer;
 static uint32_t s_kb_last_shift_ms;
 static bool s_kb_touch_checked;
 static bool s_kb_touch_ok;
-static bool s_kb_awaiting_send;
-static bool s_kb_send_keeps_draft;  // sent with no bubble shown: the draft holds the text until "sent"
+static char s_kb_inflight[TOUCH_KEYBOARD_MAX_TEXT];
+static char s_kb_inflight_chat[MAX_ID];
+static char s_kb_inflight_reply[MAX_ID];
 
 // Cursor (byte offset into the draft) and the word-wrapped view of the draft.
 static uint16_t s_kb_cursor;
@@ -4913,7 +4914,6 @@ static void kb_send(void);
 #if CHAT_X4_NATIVE_KB
 static void x4_kb_on_draft_changed(void) {
   s_kb_cursor = (uint16_t)strlen(s_kb_draft);
-  kb_save_draft(false);
 }
 #endif
 
@@ -4938,10 +4938,9 @@ static void close_touch_keyboard(void) {
   }
 }
 
-// Forget the draft entirely (after sending, or when leaving the chat, once Telegram has it).
-static void reset_touch_keyboard(void) {
-  kb_save_draft(true);
-  close_touch_keyboard();
+// Clear the draft and return to Compose mode while keeping the on-screen keyboard open.
+static void kb_clear_draft_keep_open(void) {
+  kb_reset_press();
   s_kb_synced = 0;
   s_kb_draft[0] = '\0';
   s_kb_target_id[0] = '\0';
@@ -4949,6 +4948,9 @@ static void reset_touch_keyboard(void) {
   s_kb_cursor = 0;
   s_kb_line_count = 1;
   s_kb_first_line = 0;
+#if !CHAT_X4_NATIVE_KB
+  const bool shrank = s_kb_visible_lines > 1;
+#endif
   s_kb_visible_lines = 1;
   s_kb_skip_ac_start = -1;
   s_kb_strip_mode = KbStripWords;
@@ -4956,6 +4958,25 @@ static void reset_touch_keyboard(void) {
   s_kb_caps_lock = false;
   s_touch_keyboard_symbols = false;
   s_touch_keyboard_shift = false;
+  if (s_touch_keyboard_open) {
+#if CHAT_X4_NATIVE_KB
+    x4_ios_kb_set_mode("Message", kb_placeholder());
+    x4_ios_kb_sync_draft();
+#else
+    if (shrank && s_messages_root) {
+      recalc_message_layout();
+    }
+    kb_update_auto_shift();
+    kb_refresh_strip();
+#endif
+  }
+}
+
+// Forget the draft entirely (when leaving the chat).
+static void reset_touch_keyboard(void) {
+  kb_save_draft(true);
+  close_touch_keyboard();
+  kb_clear_draft_keep_open();
 }
 
 static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const char *initial_text) {
@@ -5023,16 +5044,23 @@ static void kb_mark_pending_failed(void) {
     copy_cstr(text, sizeof(text), message->text);
     set_message_strings(message, NULL, text, NULL, "not sent", NULL);
     copy_cstr(message->id, sizeof(message->id), "failed");
-    // The failed bubble still holds the text, so it comes back as the draft.
-    if (!s_kb_draft[0]) {
-      copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, text);
-      s_kb_cursor = (uint16_t)strlen(s_kb_draft);
-      if (s_touch_keyboard_open) {
-        kb_draft_changed();
-      }
+  }
+  const char *retry = s_kb_inflight[0] ? s_kb_inflight : (index >= 0 ? s_messages[index].text : NULL);
+  if (retry && !s_kb_draft[0] && s_kb_mode == KeyboardModeCompose) {
+    copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, retry);
+    s_kb_cursor = (uint16_t)strlen(s_kb_draft);
+    if (s_kb_inflight[0] && s_kb_inflight_reply[0]) {
+      s_kb_mode = KeyboardModeReply;
+      copy_cstr(s_kb_target_id, sizeof(s_kb_target_id), s_kb_inflight_reply);
+    }
+    if (s_touch_keyboard_open) {
+#if CHAT_X4_NATIVE_KB
+      x4_ios_kb_set_mode(s_kb_mode == KeyboardModeReply ? "Reply" : "Message", kb_placeholder());
+      x4_ios_kb_sync_draft();
+#endif
+      kb_draft_changed();
     }
   }
-  s_kb_awaiting_send = false;
   if (s_messages_root) {
     recalc_message_layout();
     mark_messages_dirty();
@@ -5045,25 +5073,13 @@ static bool touch_keyboard_has_draft(void) {
 }
 
 static void touch_keyboard_send_result(bool ok) {
-  if (!s_kb_awaiting_send) {
-    if (!ok) {
-      kb_mark_pending_failed();  // a voice or draft bar send: its bubble says it didn't go
-    }
-    return;
-  }
-  if (ok) {
-    s_kb_awaiting_send = false;
-    if (s_kb_send_keeps_draft) {
-      s_kb_send_keeps_draft = false;
-      s_kb_draft[0] = '\0';
-      s_kb_cursor = 0;
-      s_kb_synced = 0;
-    }
-  } else {
-    s_kb_send_keeps_draft = false;
+  if (!ok && (!s_kb_inflight[0] || strcmp(s_kb_inflight_chat, s_current_chat_id) == 0)) {
     kb_mark_pending_failed();
-    show_status("Not sent - reopen keyboard to retry");
+    if (s_kb_inflight[0]) {
+      show_status("Not sent");
+    }
   }
+  s_kb_inflight[0] = '\0';
 }
 
 static void kb_trim_trailing_spaces(char *text) {
@@ -5094,7 +5110,8 @@ static void kb_send(void) {
     if (!send_command("edit_message", s_current_chat_id, text, NULL, s_kb_target_id)) {
       return;  // Busy: keep the keyboard open so nothing is lost.
     }
-    reset_touch_keyboard();
+    kb_clear_draft_keep_open();
+    mark_messages_dirty();
     return;
   }
 
@@ -5104,25 +5121,16 @@ static void kb_send(void) {
     return;  // Busy: keep the draft and keyboard so the user can tap send again.
   }
 
-  s_kb_awaiting_send = true;
+  copy_cstr(s_kb_inflight, sizeof(s_kb_inflight), text);
+  copy_cstr(s_kb_inflight_chat, sizeof(s_kb_inflight_chat), s_current_chat_id);
+  copy_cstr(s_kb_inflight_reply, sizeof(s_kb_inflight_reply), reply_to ? reply_to : "");
+  kb_clear_draft_keep_open();
   if (!s_at_newest) {
-    // Sent from the floating bar on an older page: load the newest page, which brings the new
-    // message with it, instead of adding it after messages that skip the ones in between. No
-    // bubble holds the text meanwhile, so the draft keeps it until the phone says "sent".
-    s_kb_send_keeps_draft = true;
-    s_kb_draft[0] = '\0';  // the phone clears the Telegram draft itself
-    s_kb_synced = 0;
-    reset_touch_keyboard();
-    copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, text);
-    s_kb_cursor = (uint16_t)strlen(s_kb_draft);
-    s_kb_synced = kb_draft_hash(s_kb_draft, kb_reply_target());  // local only, not saved as a draft
+    // Sent while viewing older history: jump to newest page while keeping the keyboard open.
     go_to_bottom();
+    mark_messages_dirty();
     return;
   }
-  s_kb_send_keeps_draft = false;
-  s_kb_draft[0] = '\0';  // the phone clears the Telegram draft itself
-  s_kb_synced = 0;
-  reset_touch_keyboard();
 
   show_pending_bubble(text);
 }
@@ -6359,6 +6367,7 @@ static void draw_messages_overlay(GContext *ctx, GRect bounds) {
 }
 
 static void destroy_chat_view(void) {
+  close_touch_keyboard();
   cancel_tap_menu();
   cancel_timer(&s_fling_timer);
   cancel_timer(&s_day_pill_timer);
@@ -10633,6 +10642,7 @@ static void init(void) {
   s_canned = calloc(MAX_CANNED, CANNED_TEXT_LEN);
   update_canned_replies("Yes|No|On my way|Call you later|Thanks");
 #if TOUCH_KEYBOARD_AVAILABLE
+  s_kb_inflight[0] = '\0';
   s_kb_draft = calloc(1, TOUCH_KEYBOARD_MAX_TEXT);
 #endif
   appearance_load();

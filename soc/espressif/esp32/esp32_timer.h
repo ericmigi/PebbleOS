@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <pbl/kernel/compiler.h>
 #include <pbl/kernel/mmio.h>
 #include <pbl/util/bits.h>
 
@@ -15,7 +16,7 @@
 #define ESP32_LACT_HZ          500000U
 #define ESP32_LACT_US_PER_TICK 2U
 
-static inline uint32_t esp32_timer_prep_apb_cfg(uint32_t apb_mhz) {
+static PBL_ALWAYS_INLINE uint32_t esp32_timer_prep_apb_cfg(uint32_t apb_mhz) {
   return (pbl_readl(ESP32_LACT_CONFIG_REG) & ~ESP32_LACT_DIV_MASK) |
          PBL_FIELD_PREP(ESP32_LACT_DIV_MASK, apb_mhz * ESP32_LACT_US_PER_TICK);
 }
@@ -23,3 +24,5 @@ static inline uint32_t esp32_timer_prep_apb_cfg(uint32_t apb_mhz) {
 uint64_t esp32_timer_now_us(void);
 uint64_t esp32_timer_alarm_get_us(void);
 bool esp32_timer_alarm_set_us(uint64_t target_us);
+uint64_t esp32_timer_suspend_ticks(void);
+void esp32_timer_resume_ticks(uint64_t ticks, uint32_t apb_mhz);

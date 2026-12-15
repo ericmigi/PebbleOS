@@ -7,8 +7,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <applib/graphics/gcontext.h>
 #include <pbl/services/touch/touch_event.h>
+
+#include <applib/graphics/gcontext.h>
 
 #if defined(CONFIG_FRAMEBUFFER_SCALE2) && defined(CONFIG_PLATFORM_TOUCH)
 #define CHAT_X4_NATIVE_KB 1
@@ -31,6 +32,7 @@ typedef struct {
 void x4_ios_kb_open(char *draft_buf, size_t draft_cap, const char *mode_label,
                     const char *placeholder, const X4IosKbCallbacks *cbs);
 void x4_ios_kb_close(void);
+void x4_ios_kb_set_mode(const char *mode_label, const char *placeholder);
 void x4_ios_kb_sync_draft(void);
 void x4_ios_kb_prepare_send(void);
 void x4_ios_kb_draw(GContext *ctx, bool dark);

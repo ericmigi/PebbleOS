@@ -11,3 +11,14 @@ config SOC_ESP32_IDLE_XTAL_2M
       to 2 MHz XTAL, powers down the 320 MHz BBPLL and internal analog I2C,
       drops core voltage to 1.00 V, and parks U0TXD high-Z when idle.
       Coordinates with ESP32 Bluetooth modem sleep via TIMG0 LACT pre-wake.
+
+config SOC_ESP32_IDLE_LIGHT_SLEEP
+    bool "Hardware light sleep idle state"
+    default n
+    depends on SOC_ESP32_IDLE_XTAL_2M
+    help
+      Add a hardware light sleep state (RTC_CNTL_SLEEP_EN) below xtal2m that
+      gates CPU/APB clocks, lowers sleep voltage to 0.90 V, and powers down
+      VDD_SDIO flash while keeping 40 MHz XTAL running when Bluetooth is
+      enabled (and powering XTAL down when Bluetooth is disabled). Resyncs
+      TIMG0 LACT from the calibrated internal RTC slow clock on wakeup.

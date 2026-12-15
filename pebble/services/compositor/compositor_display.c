@@ -62,20 +62,45 @@ void compositor_display_prepare_shutdown(void) {
 #endif
 
 #ifdef WATCHFACE_FRAMES
+static atomic_int s_app_fast_owner = INSTALL_ID_INVALID;
+
+static bool prv_app_fast_active(void) {
+  int owner = atomic_load(&s_app_fast_owner);
+  if (owner == INSTALL_ID_INVALID) {
+    return false;
+  }
+  if ((AppInstallId)owner != app_manager_get_current_app_id()) {
+    atomic_compare_exchange_strong(&s_app_fast_owner, &owner, INSTALL_ID_INVALID);
+    return false;
+  }
+  return true;
+}
+
+void compositor_display_set_app_fast(bool enable) {
+  const AppInstallId owner = enable ? app_manager_get_current_app_id() : INSTALL_ID_INVALID;
+  atomic_store(&s_app_fast_owner, (int)owner);
+}
+
 static bool prv_system_ui(void) {
-  // Discreet, input-transparent layers can coexist with an animating watchface.
+  // Discreet, input-transparent layers can coexist with an animating watchface or fast app.
   return !epd_bench_active() && (!(modal_manager_get_properties() & ModalProperty_Unfocused) ||
-                                 (!app_manager_is_watchface_running() &&
+                                 (!app_manager_is_watchface_running() && !prv_app_fast_active() &&
                                   app_install_id_from_system(app_manager_get_current_app_id())));
 }
 
-// A watchface frame with no grey pass due: the display may keep a live image up
+// A watchface or fast-mode app frame with no grey pass due: the display may keep a live image up
 static bool prv_continuous(void) {
-  return !prv_system_ui() &&
+  if (prv_system_ui()) {
+    return false;
+  }
+  if (prv_app_fast_active()) {
+    return true;
+  }
+  return
 #ifdef CONFIG_TEXT_DETAIL
-         !text_detail_wants_grey() &&
+      !text_detail_wants_grey() &&
 #endif
-         app_manager_is_watchface_running();
+      app_manager_is_watchface_running();
 }
 
 static AppInstallId s_last_continuous_app = INSTALL_ID_INVALID;
@@ -90,11 +115,15 @@ static bool prv_frame_continuous(bool grey) {
   }
   const AppInstallId cur = app_manager_get_current_app_id();
   if (cur != s_last_continuous_app) {
-    /* First frame of a newly launched watchface: lay a clean slate before fast scans. */
+    /* First frame of a newly launched watchface or fast surface: lay a clean slate first. */
     s_last_continuous_app = cur;
     return false;
   }
   return true;
+}
+#else
+void compositor_display_set_app_fast(bool enable) {
+  (void)enable;
 }
 #endif
 
@@ -223,7 +252,11 @@ static void prv_defer_refinement(void) {
 
 static void prv_grey_refine(void *data) {
   s_grey_timer = EVENTED_TIMER_INVALID_ID;
-  if (s_flush_pending || epd_bench_active()) {
+  if (s_flush_pending || epd_bench_active()
+#ifdef WATCHFACE_FRAMES
+      || (prv_app_fast_active() && !prv_system_ui())
+#endif
+  ) {
     return;
   }
   bool grey = text_detail_wants_grey();
@@ -272,7 +305,11 @@ static void prv_flush_finish(void *data) {
 #ifdef CONFIG_DISPLAY_UC8279_X4
   refine |= pbl_display_uc8279_motion_settle(DISPLAY, false) != 0U;
 #endif
-  if (success && !epd_bench_active() && !s_detail.grey && refine) {
+  if (success && !epd_bench_active() && !s_detail.grey && refine
+#ifdef WATCHFACE_FRAMES
+      && (!prv_app_fast_active() || prv_system_ui())
+#endif
+  ) {
     prv_defer_refinement();
   }
 #endif
