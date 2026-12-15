@@ -17,7 +17,16 @@
 #define CHANNEL_ENABLE (1U << 2)
 #define CHANNEL_UPDATE (1U << 4)
 #define DUTY_START     (1U << 31)
-#define LEDC_STEPS     1024U
+// CrossPoint / FreeInk's perceptual curve, precomputed for the 10-bit LEDC timer.
+// round(1023 * (percent / 100)^1.6554), minimum one tick when lit.
+static const uint16_t s_duty[101] = {
+  0,   1,   2,   3,   5,   7,   10,  13,  16,  19,  23,  26,  31,  35,  39,   44,  49,
+  54,  60,  65,  71,  77,  83,  90,  96,  103, 110, 117, 124, 132, 139, 147,  155, 163,
+  172, 180, 189, 197, 206, 215, 224, 234, 243, 253, 263, 273, 283, 293, 304,  314, 325,
+  336, 347, 358, 369, 380, 392, 403, 415, 427, 439, 451, 464, 476, 489, 501,  514, 527,
+  540, 553, 567, 580, 594, 608, 621, 635, 650, 664, 678, 692, 707, 722, 737,  751, 767,
+  782, 797, 812, 828, 844, 859, 875, 891, 907, 923, 940, 956, 973, 989, 1006, 1023
+};
 
 struct frontlight {
   struct pbl_backlight light;
@@ -45,7 +54,7 @@ static int prv_init(const struct pbl_backlight *light) {
 }
 
 static int prv_apply(uint32_t color, uint8_t brightness) {
-  unsigned total = (LEDC_STEPS - 1U) * brightness / PBL_BACKLIGHT_BRIGHTNESS_MAX;
+  unsigned total = s_duty[brightness];
   unsigned blue = color & 255U;
   // Warm white is the warm emitter endpoint, neutral white is the cool endpoint.
   unsigned cool = blue > 162U ? total * (blue - 162U) / (255U - 162U) : 0;

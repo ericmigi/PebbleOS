@@ -62,7 +62,8 @@ static void prv_retry(struct gt911_state *s) {
   pbl_irq_lock();
   if (s->retries > 0U) {
     --s->retries;
-    pbl_delayed_work_schedule(&pbl_sys_workq, &s->retry, PBL_MSEC(GT911_RETRY_MS));
+    // Keep the short retry timer responsive during a draw. I2C still runs on the normal queue.
+    pbl_delayed_work_schedule(&pbl_sys_workq_high, &s->retry, PBL_MSEC(GT911_RETRY_MS));
   }
   pbl_irq_unlock();
 }

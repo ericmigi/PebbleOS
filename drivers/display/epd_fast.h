@@ -182,6 +182,7 @@ struct epd_fast {
   bool complete_pending;
   uint32_t submit_seq;
   bool fps_overlay;
+  bool fps_rotated;
   uint16_t last_drawn_fps_tenths;
   uint16_t shown_fps_tenths;
   uint64_t last_fps_hud_ms;

@@ -367,6 +367,9 @@ PBL_ANALYTICS_COLLECTOR_DEFINE(prv_collect_battery);
 static int prv_cmd_status(const struct pbl_shell *sh, size_t argc, char **argv) {
   PreciseBatteryChargeState state = prv_get_precise_charge_state(&s_last_battery_state);
 
+#if defined(CONFIG_BOARD_BOOX_PICCO) && defined(CONFIG_CHARGER_SIM)
+  pbl_shell_print(sh, "Simulated battery data. Use sgm41562 for actual charger status.");
+#endif
   pbl_shell_print(sh, "%" PRIu16 " mV", s_last_battery_state.voltage);
   pbl_shell_print(sh, "batt_percent: %" PRIu32 "%%", pbl_ratio32_to_percent(state.charge_percent));
   pbl_shell_print(sh, "plugged: %s", state.is_plugged ? "YES" : "NO");

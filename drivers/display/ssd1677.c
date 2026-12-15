@@ -2001,6 +2001,12 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
     return 0;
   }
 
+#ifdef CONFIG_READER_GREY
+  // The stock path needs the binary frame, not a standalone refinement pass.
+  struct pbl_display_buffer binary = *buf;
+  binary.detail = nullptr;
+  buf = &binary;
+#endif
 #ifdef CONFIG_DISPLAY_UC8279_X4
   if (epd->state->uc8279) {
     struct pbl_display_buffer next = *buf;

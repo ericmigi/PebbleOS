@@ -49,6 +49,90 @@ void test_epd_fast_plan__argb2222_quantize(void) {
   cl_assert_equal_i(epd_fast_argb2222_to_shade(0xFFU), 3); /* White */
 }
 
+void test_epd_fast_plan__reader_binary_and_grey_share_a_target(void) {
+  static uint8_t target[EPD_FAST_GRAY2BPP_BYTES(TW, TH)];
+  static epd_fast_pixel_t pixels[TW * TH];
+  static uint8_t active[EPD_FAST_MONO_BYTES(TW, TH)];
+  struct epd_fast_plan plan;
+  const struct epd_fast_plan_buffers mem =
+      {.target = target, .pixels = pixels, .active = active, .mono_counts = (uint8_t *)pixels};
+  cl_assert(epd_fast_plan_init(&plan, EPD_FAST_PLAN_GRAY_FULL, TW, TH, 0U, nullptr, &mem));
+
+  uint8_t binary[TW / 8] = {0x81, 0x55, 0xAA, 0xFE};
+  uint8_t packed[TW / 4];
+  epd_fast_plan_expand_row(binary, packed, sizeof(binary));
+  for (int y = 0; y < TH; ++y) {
+    epd_fast_plan_store_row_2bpp(&plan, y, packed);
+  }
+  // White to light grey and black to dark grey preserve the binary silhouette.
+  packed[0] = 2 | (1 << 2);
+  epd_fast_plan_store_row_2bpp(&plan, 3, packed);
+  uint8_t exported[TW / 8];
+  epd_fast_plan_emit_binary_band(&plan, 3, 1, exported);
+  cl_assert_equal_i(memcmp(exported, binary, sizeof(binary)), 0);
+  epd_fast_plan_seed_from_target(&plan);
+  cl_assert_equal_i(plan.pending, 2);
+  prv_drive_until_idle(&plan, nullptr, nullptr);
+  cl_assert_equal_i(epd_fast_plan_submit_row_2bpp(&plan, 3, packed), 0);
+  epd_fast_plan_begin_motion(&plan);
+  cl_assert_equal_i(plan.pending, 2);
+  cl_assert_equal_i(plan.mono_y0, 3);
+  cl_assert_equal_i(plan.mono_y1, 3);
+  cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&plan, 3, binary), 0);
+  uint8_t black[TW / 8], white[TW / 8];
+  epd_fast_plan_emit_band(&plan, 3, 1, false, black, white);
+  cl_assert_equal_i(black[0], 0x40);
+  cl_assert_equal_i(white[0], 0x80);
+  prv_drive_until_idle(&plan, nullptr, nullptr);
+}
+
+void test_epd_fast_plan__reader_motion_drives_only_gray_or_changed_pixels(void) {
+  static uint8_t target[EPD_FAST_GRAY2BPP_BYTES(TW, TH)];
+  static epd_fast_pixel_t pixels[TW * TH];
+  static uint8_t active[EPD_FAST_MONO_BYTES(TW, TH)];
+  struct epd_fast_plan p;
+  const struct epd_fast_plan_buffers mem =
+      {.target = target, .pixels = pixels, .active = active, .mono_counts = (uint8_t *)pixels};
+  struct epd_fast_gray_config cfg = EPD_FAST_GRAY_CONFIG_DEFAULT;
+  cfg.mono_black_pulses = cfg.mono_white_pulses = 1;
+  cfg.pair_hold = false;
+  cfg.no_trailing_hold = true;
+  cl_assert(epd_fast_plan_init(&p, EPD_FAST_PLAN_GRAY_FULL, TW, TH, 0, &cfg, &mem));
+
+  // Exercise every packed shade combination, including both nibbles of the output byte.
+  for (unsigned pattern = 0; pattern < 256; pattern++) {
+    p.mode = EPD_FAST_PLAN_GRAY_FULL;
+    memset(target, 0xff, sizeof(target));
+    target[0] = pattern;
+    target[1] = 255 - pattern;
+    epd_fast_plan_seed_from_target(&p);
+    prv_drive_until_idle(&p, nullptr, nullptr);
+    epd_fast_plan_begin_motion(&p);
+    uint8_t black[TW / 8], white[TW / 8];
+    epd_fast_plan_emit_band(&p, 0, 1, false, black, white);
+    for (int x = 0; x < 8; x++) {
+      const unsigned byte = x < 4 ? pattern : 255 - pattern;
+      const unsigned shade = (byte >> (2 * (x % 4))) & 3;
+      const unsigned bit = 0x80U >> x;
+      cl_assert_equal_i(!!(black[0] & bit), shade == 1);
+      cl_assert_equal_i(!!(white[0] & bit), shade == 2);
+      cl_assert_equal_i(!!(target[0] & bit), shade >= 2);
+    }
+    prv_drive_until_idle(&p, nullptr, nullptr);
+    uint8_t row[TW / 8];
+    memcpy(row, target, sizeof(row));
+    row[0] ^= 0xff;
+    cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&p, 0, row), 8);
+    epd_fast_plan_emit_band(&p, 0, 1, false, black, white);
+    cl_assert_equal_i(black[0], row[0] ^ 0xff);
+    cl_assert_equal_i(white[0], row[0]);
+    epd_fast_plan_commit(&p, true, false);
+    cl_assert(!epd_fast_plan_busy(&p));
+    cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&p, 0, row), 0);
+    cl_assert(!epd_fast_plan_busy(&p));
+  }
+}
+
 void test_epd_fast_plan__gray_full_pair_hold_and_history(void) {
   static uint8_t target[EPD_FAST_GRAY2BPP_BYTES(TW, TH)];
   static epd_fast_pixel_t pixels[TW * TH];

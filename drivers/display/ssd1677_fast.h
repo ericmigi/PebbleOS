@@ -19,7 +19,6 @@ int ssd1677_fast_submit(const struct pbl_display_ssd1677 *epd, const struct pbl_
                         uint16_t y0, uint16_t y1);
 void ssd1677_fast_invalidate(void);
 void ssd1677_fast_drain(uint32_t timeout_ms);
-void ssd1677_fast_request_clean(void);
 
 /* Low-level transport hooks provided by ssd1677.c. */
 int ssd1677_low_cmd(const struct pbl_display_ssd1677 *epd, uint8_t cmd, const uint8_t *data,

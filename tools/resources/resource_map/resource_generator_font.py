@@ -39,6 +39,7 @@ class FontResourceGenerator(ResourceGenerator):
         definition.extended = bool(definition_dict.get("extended"))
         definition.tracking_adjust = definition_dict.get("trackingAdjust")
         definition.pixel_height = definition_dict.get("pixelHeight")
+        definition.line_height = definition_dict.get("lineHeight")
         definition.render_height = definition_dict.get("renderHeight")
         definition.scale = definition_dict.get("scale", 1)
         definition.autohint = bool(definition_dict.get("autohint"))
@@ -111,6 +112,9 @@ class FontResourceGenerator(ResourceGenerator):
                     )
                 cls._warn_if_height_moved(definition.name, name_height)
 
+            line_height = cls._get_pixel_height(definition, "line_height", "lineHeight")
+            if line_height is not None:
+                name_height = line_height
             height = name_height if pixel_height is None else pixel_height
             if render_height is not None:
                 height = render_height

@@ -308,6 +308,9 @@ uint32_t pbl_display_uc8279_completed_drives(const struct pbl_display *disp);
 uint32_t pbl_display_uc8279_motion_settle(const struct pbl_display *disp, bool arm);
 #endif
 
+/** Queue a full cleaning waveform on the active fast panel. */
+void ssd1677_fast_request_clean(void);
+
 /** @cond INTERNAL_HIDDEN */
 extern const struct pbl_display_ops pbl_display_ssd1677_ops;
 

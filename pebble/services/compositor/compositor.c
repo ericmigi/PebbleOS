@@ -540,7 +540,12 @@ void compositor_app_render_ready(void) {
     bool eligible = !app_manager_is_watchface_running() &&
                     app_install_id_from_system(app_manager_get_current_app_id()) &&
                     (properties & ModalProperty_Unfocused);
-    bool send_cursor = cursor && eligible && framebuffer_is_dirty(&s_framebuffer);
+    bool send_cursor = cursor && eligible &&
+                       (framebuffer_is_dirty(&s_framebuffer)
+#ifdef CONFIG_READER_GREY
+                        || text_detail_wants_grey()
+#endif
+                       );
 #ifdef CONFIG_SHELL
     compositor_display_trace_menu(nav->requested, nav->rendered, nav->row, properties, send_cursor);
 #endif

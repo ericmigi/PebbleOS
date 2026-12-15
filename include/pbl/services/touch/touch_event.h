@@ -29,6 +29,10 @@ typedef struct TouchEvent {
   int16_t x;
   /** Vertical position, in screen pixels. */
   int16_t y;
+#ifdef CONFIG_READER_GREY
+  /** Low uptime ticks at acquisition, before the event waits for a frame. */
+  uint16_t sample_ticks;
+#endif
 } TouchEvent;
 
 static_assert(sizeof(TouchEvent) <= 9, "TouchEvent must stay small; it rides inside PebbleEvent");

@@ -305,6 +305,9 @@ void app_event_loop_common(void) {
   uint8_t bench_sequence = 0;
   event_loop_upkeep(bench_sequence);
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  uint8_t deferred_draws = 0;
+#endif
   // Event loop:
   while (1) {
     PebbleEvent event;
@@ -353,8 +356,20 @@ void app_event_loop_common(void) {
       event_service_client_handle_event(&event);
     }
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+    const bool move =
+        event.type == PEBBLE_TOUCH_EVENT && event.touch.event.type == TouchEvent_PositionUpdate;
+#endif
     mcu_fpu_cleanup();
     event_cleanup(&event);
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+    // Drain queued touch samples before rasterizing. Bound the batch under constant input.
+    if (move && deferred_draws < 16 && sys_process_events_waiting(PebbleTask_App)) {
+      deferred_draws++;
+      continue;
+    }
+    deferred_draws = 0;
+#endif
 
     event_loop_upkeep(bench_sequence);
   }

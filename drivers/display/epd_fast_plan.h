@@ -285,6 +285,9 @@ void epd_fast_plan_emit_band(const struct epd_fast_plan *p, uint16_t y0, uint16_
  */
 void epd_fast_plan_commit(struct epd_fast_plan *p, bool had_primary_drive, bool did_follow);
 
+/* Collapse a seeded GRAY_FULL target for motion. Both buffer sets must be present. */
+void epd_fast_plan_begin_motion(struct epd_fast_plan *p);
+
 /* Convert current target plane to 1bpp MSB-left binary frame (for full_clean). */
 void epd_fast_plan_export_binary(const struct epd_fast_plan *p, uint8_t *binary_1bpp);
 
@@ -302,6 +305,7 @@ void epd_fast_plan_emit_binary_band(const struct epd_fast_plan *p, uint16_t y0, 
  */
 void epd_fast_plan_store_row_argb2222(struct epd_fast_plan *p, uint16_t y, const uint8_t *argb_row,
                                       bool flip_x);
+void epd_fast_plan_expand_row(const uint8_t *row_1bpp, uint8_t *row_2bpp, uint16_t bytes);
 void epd_fast_plan_store_row_1bpp(struct epd_fast_plan *p, uint16_t y, const uint8_t *row_1bpp);
 void epd_fast_plan_store_row_2bpp(struct epd_fast_plan *p, uint16_t y, const uint8_t *row_2bpp);
 

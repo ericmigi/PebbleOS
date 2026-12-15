@@ -27,6 +27,7 @@
 #include <pbl/kernel/syscall.h>
 #include <pbl/kernel/time.h>
 #include <pbl/services/compositor/compositor.h>
+#include <pbl/services/compositor/compositor_display.h>
 #include <pbl/services/compositor/compositor_private.h>
 #include <pbl/util/math.h>
 
@@ -210,6 +211,14 @@ static TextDetailFrame s_detail_frame;
 static bool s_retains_grey;
 #endif
 static EventedTimerID s_grey_timer = EVENTED_TIMER_INVALID_ID;
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_LOCAL_TEXT)
+static uint64_t s_scroll_until;
+
+void compositor_display_note_scroll(void) {
+  s_scroll_until = pbl_uptime_ms() + 300;
+  compositor_display_note_input();
+}
+#endif
 
 static bool prv_detail_row(const struct pbl_display_detail *detail, uint16_t y, uint8_t *cells) {
   TextDetailFrame frame = s_detail_frame;
@@ -233,7 +242,11 @@ static uint32_t prv_refine_delay(void) {
     return settle;
   }
 #endif
+#ifdef CONFIG_READER_GREY
+  return 650;
+#else
   return GREY_IDLE_MS;
+#endif
 }
 
 static void prv_grey_refine(void *data);
@@ -351,6 +364,9 @@ static void prv_flush_done(int status, void *arg) {
 }
 
 void compositor_display_init(void) {
+#ifdef CONFIG_READER_GREY
+  reader_grey_init();
+#endif
 #if PBL_BW
   const enum pbl_display_format format = PBL_DISPLAY_FORMAT_MONO;
 #else
@@ -415,6 +431,13 @@ static void prv_display_update(void (*handle_update_complete_cb)(bool success),
   }
 #endif
   FrameBuffer *fb = compositor_get_framebuffer();
+#ifdef CONFIG_READER_GREY
+  // Moving a light selection can leave the entire binary silhouette unchanged.
+  // Include both old and new detail. The planner compares packed rows before driving ink.
+  if (s_detail.grey || (text_detail_wants_grey() && !prv_continuous())) {
+    framebuffer_dirty_all(fb);
+  }
+#endif
   if (!framebuffer_is_dirty(fb)) {
 #if defined(CONFIG_TEXT_DETAIL) && defined(CONFIG_FRAMEBUFFER_SCALE2)
     // Removing all text detail can change the visible panel without changing a B/W bit.
@@ -485,6 +508,22 @@ static void prv_display_update(void (*handle_update_complete_cb)(bool success),
 
 #ifdef CONFIG_TEXT_DETAIL
 static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool navigation) {
+#ifdef CONFIG_READER_GREY
+  // The panel planner seeds a binary image and refines the same target automatically.
+  bool scrolling = false;
+#ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
+  // Keep the fling on the same fast path after the finger lifts.
+  const uint64_t now = pbl_uptime_ms();
+  scrolling = !grey && (navigation || now < s_scroll_until);
+#ifdef CONFIG_TOUCH
+  scrolling |= !grey && s_detail_frame.app && reader_menu_in_motion();
+#endif
+  if (scrolling) {
+    s_scroll_until = now + 300;
+  }
+#endif
+  grey = !scrolling && text_detail_wants_grey() && !epd_bench_active() && !prv_continuous();
+#endif
   s_detail.grey = grey;
 #ifdef CONFIG_DISPLAY_UC8279_X4
   const bool system_ui = prv_system_ui();
@@ -497,11 +536,19 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
 #ifdef CONFIG_DISPLAY_UC8279_X4
     .system_ui = system_ui,
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
+#ifdef CONFIG_READER_GREY
+    .menu_navigation = navigation && system_ui,
+#else
     .menu_navigation = navigation && !grey && system_ui,
 #endif
 #endif
+#endif
 #ifdef WATCHFACE_FRAMES
+#ifdef CONFIG_READER_GREY
+    .continuous = scrolling || prv_frame_continuous(grey),
+#else
     .continuous = prv_frame_continuous(grey),
+#endif
 #endif
     .pitch = FRAMEBUFFER_BYTES_PER_ROW,
 #ifdef CONFIG_FRAMEBUFFER_SCALE2
@@ -606,8 +653,13 @@ static int prv_cmd_text_mode(const struct pbl_shell *sh, size_t argc, char **arg
   uint32_t peak;
   uint32_t dropped;
   text_detail_get_stats(&used, &peak, &dropped);
+#ifdef CONFIG_READER_GREY
+  pbl_shell_print(sh, "%s; detail rows %" PRIu32 " (peak %" PRIu32 " of %d)",
+                  s_mode_names[text_detail_get_mode()], used, peak, 2 * PBL_DISPLAY_HEIGHT);
+#else
   pbl_shell_print(sh, "%s; edge pixels %" PRIu32 " (peak %" PRIu32 " of %d, %" PRIu32 " dropped)",
                   s_mode_names[text_detail_get_mode()], used, peak, TEXT_DETAIL_CAPACITY, dropped);
+#endif
   return 0;
 }
 

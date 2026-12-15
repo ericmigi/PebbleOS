@@ -17,6 +17,7 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/pinctrl/esp32s3-pinctrl.h>
 
 #include "espressif/esp32s3.dtsi"
@@ -36,9 +37,30 @@
 		sda-gpios = <&gpio 7 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
 		scl-gpios = <&gpio 8 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
 
+		touchscreen: touchscreen@24 {
+			compatible = "cypress,tma525c";
+			reg = <0x24>;
+			interrupt-parent = <&gpio>;
+			interrupts = <11 IRQ_TYPE_EDGE_FALLING>;
+			irq-gpios = <&gpio 11 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			reset-gpios = <&gpio 10 GPIO_ACTIVE_LOW>;
+			touchscreen-size-x = <480>;
+			touchscreen-size-y = <800>;
+		};
+
+		frontlight: frontlight@38 {
+			compatible = "boox,picco-frontlight";
+			reg = <0x38>;
+		};
+
 		board_rtc: rtc@51 {
 			compatible = "nxp,pcf8563";
 			reg = <0x51>;
+		};
+
+		board_accel: imu@6a {
+			compatible = "qst,qmi8658";
+			reg = <0x6a>;
 		};
 	};
 

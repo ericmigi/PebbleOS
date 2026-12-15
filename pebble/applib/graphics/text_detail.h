@@ -32,6 +32,20 @@ typedef enum {
   TextDetailModeCount,
 } TextDetailMode;
 
+#ifdef CONFIG_READER_GREY
+void reader_grey_init(void);
+#ifdef CONFIG_TOUCH
+bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, bool restore);
+bool reader_menu_in_motion(void);
+#endif
+//! Same luminance weights as the monochrome renderer. Ink runs from paper to black.
+static inline uint8_t reader_grey_ink(GColor color) {
+  return 3 - (3 * color.r + 4 * color.g + color.b + 4) / 8;
+}
+//! One byte per panel pixel. Zero inherits the monochrome frame.
+uint8_t *reader_grey_row(const GBitmap *dest, int y, bool drawing_grey);
+#endif
+
 //! Starts recording the edges of a glyph drawn into @p dest.
 //! @return the owner of the records to pass on, or -1 when @p dest is not on the display
 int text_detail_glyph_begin(const GBitmap *dest);

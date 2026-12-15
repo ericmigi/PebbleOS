@@ -211,7 +211,8 @@ config APP_BEZEL_WHITE
 
 choice SYSTEM_UI_FONT_CHOICE
     prompt "Typeface of the system UI"
-    default SYSTEM_UI_FONT_ATKINSON_NEXT if PLATFORM_XTEINKX4 || PLATFORM_XTEINKX4PRO
+    default SYSTEM_UI_FONT_UBUNTU if PLATFORM_XTEINKX4PRO
+    default SYSTEM_UI_FONT_ATKINSON_NEXT if PLATFORM_XTEINKX4
     default SYSTEM_UI_FONT_GOTHIC
     help
       The system's own windows and the built-in apps that fill the display
@@ -221,6 +222,12 @@ choice SYSTEM_UI_FONT_CHOICE
 
 config SYSTEM_UI_FONT_GOTHIC
     bool "Gothic"
+
+config SYSTEM_UI_FONT_UBUNTU
+    bool "Ubuntu derivative PebbleOS, at panel resolution"
+    depends on PLATFORM_XTEINKX4PRO
+    select SYSTEM_UI_FONT
+    select TEXT_DETAIL if !RECOVERY_FW
 
 config SYSTEM_UI_FONT_ATKINSON_NEXT
     bool "Atkinson Hyperlegible Next, at panel resolution"
@@ -282,7 +289,7 @@ config SYSTEM_UI_FONT_LOCAL_DIR
 
 config SMALLER_TEXT_BY_DEFAULT
     bool "Start with the Smaller system and notification text setting"
-    default y if BOARD_XTEINK_X4 || BOARD_XTEINK_X4_PRO
+    default y if BOARD_XTEINK_X4 || PLATFORM_XTEINKX4PRO
     help
       Use the Smaller size in Settings until a saved size is available.
 
@@ -312,10 +319,14 @@ config FRAMEBUFFER_SCALE2_SHAPES
       Costs about 0.7 M instructions on a launcher frame with its icons
       (about 20 %).
 
+config READER_GREY
+    bool
+    default y if PLATFORM_XTEINKX4PRO && SYSTEM_UI_FONT_UBUNTU && !RECOVERY_FW
+
 config TEXT_DETAIL
     bool "Text edges at panel resolution and in grey"
     default y
-    depends on SYSTEM_UI_FONT_SCALE2 && !RECOVERY_FW
+    depends on (SYSTEM_UI_FONT_SCALE2 || READER_GREY) && !RECOVERY_FW
     help
       Record the edge pixels of the system UI's text, so a display that
       shows each pixel as 2x2 panel pixels can draw them at panel

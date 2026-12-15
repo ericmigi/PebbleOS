@@ -7,10 +7,8 @@
 #include <pbl/console/console.h>
 #include <pbl/drivers/watchdog.h>
 #include <pbl/kernel/compiler.h>
-#include <pbl/kernel/init.h>
-#ifdef CONFIG_BOARD_T_DECK_PRO
 #include <pbl/kernel/idle.h>
-#endif
+#include <pbl/kernel/init.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
 #include <pbl/kernel/reboot.h>
@@ -24,6 +22,9 @@
 
 #if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO)
 #include "cpu_pll.h"
+#define ESP32S3_IDLE_CLOCK (PBL_DT_PROP_CPU0_CLOCK_FREQUENCY == 240000000U)
+#else
+#define ESP32S3_IDLE_CLOCK 0
 #endif
 #ifdef CONFIG_BOARD_XTEINK_X4_PRO
 #include "power_off.h"
@@ -124,7 +125,7 @@ static void prv_drive_early_output(uint32_t pin, bool high) {
 }
 #endif
 
-#ifdef CONFIG_BOARD_T_DECK_PRO
+#if ESP32S3_IDLE_CLOCK
 static void prv_idle_clock_set(uint32_t period, uint32_t mhz) {
   pbl_modifyl(ESP32S3_SYSTEM_CPU_PER_CONF_CPUPERIOD_SEL_MASK,
               PBL_FIELD_PREP(ESP32S3_SYSTEM_CPU_PER_CONF_CPUPERIOD_SEL_MASK, period),
@@ -141,7 +142,7 @@ static void prv_idle_clock_exit(pbl_idle_state_id_t state, void *arg) {
   prv_idle_clock_set(ESP32S3_SYSTEM_CPUPERIOD_SEL_240M, 240U);
 }
 
-PBL_IDLE_HOOK_DEFINE(tdeck_cpu_clock, prv_idle_clock_enter, prv_idle_clock_exit, nullptr);
+PBL_IDLE_HOOK_DEFINE(esp32s3_cpu_clock, prv_idle_clock_enter, prv_idle_clock_exit, nullptr);
 #endif
 
 void pbl_soc_early_init(void) {
@@ -187,10 +188,10 @@ void pbl_soc_early_init(void) {
   pbl_writel(RTC_STORE_VAL(XTAL_HZ / 1000000U), RTC_CNTL(STORE4));
   pbl_writel(RTC_STORE_VAL(apb_hz >> 12), RTC_CNTL(STORE5));
 
-#ifdef CONFIG_BOARD_T_DECK_PRO
+#if ESP32S3_IDLE_CLOCK
   // The CPU divider changes without stopping the PLL or changing the 80 MHz APB.
   if (cpu_hz == 240000000U) {
-    pbl_idle_hook_set_times(PBL_IDLE_HOOK(tdeck_cpu_clock), 2000, 0);
+    pbl_idle_hook_set_times(PBL_IDLE_HOOK(esp32s3_cpu_clock), 2000, 0);
   }
 #endif
   ROM_ETS_INSTALL_PUTC1(prv_rom_putc);

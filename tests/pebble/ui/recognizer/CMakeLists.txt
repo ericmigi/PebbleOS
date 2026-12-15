@@ -35,6 +35,15 @@ pbl_clar_test(test_pan
   DEFINES CONFIG_TOUCH
 )
 
+pbl_clar_test(test_reader_pan
+  SOURCES
+    pebble/applib/ui/recognizer/recognizer.c
+    pebble/applib/ui/recognizer/pan.c
+    tests/pebble/ui/recognizer/test_recognizer_impl.c
+    tests/fakes/fake_rtc.c
+  DEFINES CONFIG_TOUCH CONFIG_READER_GREY
+)
+
 pbl_clar_test(test_swipe
   SOURCES
     pebble/applib/ui/recognizer/recognizer.c

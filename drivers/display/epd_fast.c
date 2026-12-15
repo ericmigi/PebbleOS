@@ -422,31 +422,36 @@ static uint32_t prv_ingest_buffer(struct epd_fast *eng, const struct pbl_display
     const uint8_t *src = buf->data + (uint32_t)sy * buf->pitch;
     prv_pack_mono_row_msb(src, w, rotated, msb_row);
 
-    if (use_detail && buf->detail->row(buf->detail, sy, detail_row)) {
+    const bool has_levels = use_detail && buf->detail->row(buf->detail, sy, detail_row);
+    if (has_levels || (store_only && !mono_plan)) {
       /*
        * Combine 1-bit frame with 2bpp detail (0=use mono, 1=light grey -> shade 2,
        * 2=dark grey -> shade 1, 3=black -> shade 0).
        */
       const uint16_t row_stride = (uint16_t)(w / 4U);
-      for (uint16_t g_idx = 0; g_idx < row_stride; ++g_idx) {
-        uint8_t out = 0U;
-        for (unsigned k = 0; k < 4U; ++k) {
-          const uint16_t x = (uint16_t)(g_idx * 4U + k);
-          const uint16_t sx = rotated ? (uint16_t)(w - 1U - x) : x;
-          const uint8_t det = (uint8_t)((detail_row[sx >> 2] >> ((sx & 3U) * 2U)) & 3U);
-          uint8_t shade;
-          if (det == 1U) {
-            shade = 2U; /* light gray */
-          } else if (det == 2U) {
-            shade = 1U; /* dark gray */
-          } else if (det == 3U) {
-            shade = 0U; /* black */
-          } else {
-            shade = ((msb_row[x >> 3] & (0x80U >> (x & 7U))) != 0U) ? 3U : 0U;
+      if (!has_levels) {
+        epd_fast_plan_expand_row(msb_row, row_2bpp, eng->plan.row_bytes);
+      } else {
+        for (uint16_t g_idx = 0; g_idx < row_stride; ++g_idx) {
+          uint8_t out = 0U;
+          for (unsigned k = 0; k < 4U; ++k) {
+            const uint16_t x = (uint16_t)(g_idx * 4U + k);
+            const uint16_t sx = rotated ? (uint16_t)(w - 1U - x) : x;
+            const uint8_t det = (uint8_t)((detail_row[sx >> 2] >> ((sx & 3U) * 2U)) & 3U);
+            uint8_t shade;
+            if (det == 1U) {
+              shade = 2U; /* light gray */
+            } else if (det == 2U) {
+              shade = 1U; /* dark gray */
+            } else if (det == 3U) {
+              shade = 0U; /* black */
+            } else {
+              shade = ((msb_row[x >> 3] & (0x80U >> (x & 7U))) != 0U) ? 3U : 0U;
+            }
+            out |= (uint8_t)(shade << (k * 2U));
           }
-          out |= (uint8_t)(shade << (k * 2U));
+          row_2bpp[g_idx] = out;
         }
-        row_2bpp[g_idx] = out;
       }
       if (g.valid) {
         prv_badge_overlay_row_2bpp(row_2bpp, w, h, y, rotated, &g, fps_tenths);
@@ -724,8 +729,11 @@ static int prv_do_du(struct epd_fast *eng, struct epd_fast_done *done) {
     eng->du_powered = true;
     if (force_clear) {
       eng->fast_dirty = false;
-      eng->scans_since_clean = 0U;
-      eng->last_clean_ms = pbl_uptime_ms();
+      // A DU settles motion but does not run the panel's full cleaning waveform.
+      if (!eng->plan.mem.pixels) {
+        eng->scans_since_clean = 0U;
+        eng->last_clean_ms = pbl_uptime_ms();
+      }
     }
   } else {
     eng->stats.failures++;
@@ -1140,6 +1148,18 @@ static void prv_scan_thread(void *arg) {
     (void)pbl_mutex_lock(&eng->lock, PBL_FOREVER);
     bool do_clean = eng->enabled && eng->clean_pending;
     const bool do_du = !do_clean && eng->enabled && eng->plan.seeded && eng->du_pending;
+#ifdef CONFIG_READER_GREY
+    // Most menus stamp zero in their settling frame. For a keyboard or animation that
+    // simply stops, update the badge once before powering down. Never count it as a frame.
+    if (woken != 0 && need_idle_timer && eng->enabled && !do_clean && !do_du &&
+        !eng->scan_inflight && eng->plan.seeded && !epd_fast_plan_busy(&eng->plan) &&
+        eng->fps_overlay && eng->last_drawn_fps_tenths != UINT16_MAX &&
+        eng->last_drawn_fps_tenths != 0U) {
+      prv_stamp_fps_badge_uncovered(eng, 0U, eng->fps_rotated, false, 1U, 0U);
+      eng->last_drawn_fps_tenths = 0U;
+      eng->shown_fps_tenths = 0U;
+    }
+#endif
     const bool do_step = !do_clean && !do_du && eng->enabled && epd_fast_plan_busy(&eng->plan);
     const bool do_finish = !do_clean && !do_du && !do_step && eng->scan_inflight;
     const bool do_idle = !do_clean && !do_du && !do_step && !do_finish && woken != 0 &&
@@ -1281,6 +1301,29 @@ enum epd_fast_submit_result epd_fast_submit(struct epd_fast *eng,
 
   const uint64_t now = pbl_uptime_ms();
   bool need_clean = !eng->plan.seeded || eng->clean_pending;
+  bool erase_grey = false;
+#ifdef CONFIG_READER_GREY
+  struct epd_fast_plan *plan = &eng->plan;
+  // Bound uninterrupted animation too. Normal bursts get one clean at rest.
+  if (buf->continuous && eng->clean_after_scans &&
+      eng->scans_since_clean >= 2U * eng->clean_after_scans) {
+    need_clean = true;
+  }
+  if (plan->mem.pixels && plan->mem.mono_counts && eng->du_enabled) {
+    if (!need_clean && buf->continuous && plan->mode == EPD_FAST_PLAN_GRAY_FULL && !eng->du_pending) {
+      epd_fast_plan_begin_motion(plan);
+      erase_grey = plan->pending != 0;
+      eng->fast_dirty = true;
+    } else if (!buf->continuous && plan->mode == EPD_FAST_PLAN_MONO_FULL) {
+      // Both a full clean and a DU replace the entire target after motion.
+      plan->mode = EPD_FAST_PLAN_GRAY_FULL;
+      if (!need_clean) {
+        eng->du_force_clear = true;
+        eng->du_pending = true;
+      }
+    }
+  }
+#endif
 
   /* Optional watchface->UI exit scrub when configured by the backend. */
   if (!need_clean && eng->last_continuous && !buf->continuous && eng->clean_after_scans != 0U &&
@@ -1311,12 +1354,18 @@ enum epd_fast_submit_result epd_fast_submit(struct epd_fast *eng,
   uint16_t fps = 0U;
   if (eng->fps_overlay) {
     const uint16_t live_fps = prv_fps_compute(eng, now);
-    /*
-     * Throttle HUD redraws to 1.5 s (immediate on first non-zero reading or reset) so top-right
-     * badge digits do not hold upper gate rows active on every partial scan.
-     */
-    if (eng->last_drawn_fps_tenths == UINT16_MAX ||
-        (eng->shown_fps_tenths <= 10U && live_fps > 10U) || now - eng->last_fps_hud_ms >= 1500ULL) {
+#ifdef CONFIG_READER_GREY
+    eng->fps_rotated = rotated;
+    const bool settling = !buf->continuous || need_clean;
+    const bool update = live_fps > 10U && now - eng->last_fps_hud_ms >= 500ULL;
+#else
+    const bool settling = false;
+    const bool update = now - eng->last_fps_hud_ms >= 1500ULL;
+#endif
+    if (settling) {
+      eng->shown_fps_tenths = 0U;
+    } else if (eng->last_drawn_fps_tenths == UINT16_MAX ||
+               (eng->shown_fps_tenths <= 10U && live_fps > 10U) || update) {
       eng->shown_fps_tenths = live_fps;
       eng->last_fps_hud_ms = now;
     }
@@ -1337,7 +1386,8 @@ enum epd_fast_submit_result epd_fast_submit(struct epd_fast *eng,
     uint16_t start_y = 0U, end_y = 0U;
     uint32_t changed = prv_ingest_buffer(eng, buf, in_y0, in_y1, rotated, true, eng->fps_overlay,
                                          fps, &start_y, &end_y);
-    if (changed != 0U || force_du_clear || eng->du_pending) {
+    if (changed != 0U || eng->du_force_clear || eng->du_pending ||
+        (force_du_clear && eng->plan.mode != EPD_FAST_PLAN_GRAY_FULL)) {
       if (eng->fps_overlay) {
         if (fps != eng->last_drawn_fps_tenths) {
           changed += prv_stamp_fps_badge_uncovered(eng, fps, rotated, true, start_y, end_y);
@@ -1354,7 +1404,7 @@ enum epd_fast_submit_result epd_fast_submit(struct epd_fast *eng,
     uint16_t start_y = 0U, end_y = 0U;
     uint32_t changed = prv_ingest_buffer(eng, buf, y0, y1, rotated, false, eng->fps_overlay, fps,
                                          &start_y, &end_y);
-    if (changed != 0U) {
+    if (changed != 0U || erase_grey) {
       eng->frame_dirty = true;
       if (eng->fps_overlay) {
         if (fps != eng->last_drawn_fps_tenths) {

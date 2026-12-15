@@ -8,6 +8,9 @@
 #include "graphics_private.h"
 #include "graphics_row_ops.h"
 #include "gtypes.h"
+#ifdef CONFIG_READER_GREY
+#include "text_detail.h"
+#endif
 
 #include <string.h>
 
@@ -44,6 +47,19 @@ static void prv_fill_rows_1bit(uint32_t *row, int rows, int words_per_row, int16
 // Plots row at given starting position and width, dithers grayscale colors
 static void prv_assign_row_with_pattern_1bit(GBitmap *framebuffer, int16_t y, int16_t x,
                                              int32_t width, GColor color) {
+#ifdef CONFIG_READER_GREY
+  const uint8_t ink = reader_grey_ink(color);
+  const uint8_t shade = ink == 1 || ink == 2 ? ink : 0;
+  if (width > 0 && x >= 0 && x + width <= PBL_DISPLAY_WIDTH) {
+    uint8_t *levels = reader_grey_row(framebuffer, y, shade != 0);
+    if (levels) {
+      memset(levels + x, shade, width);
+      if (shade) {
+        color = shade == 1 ? GColorWhite : GColorBlack;
+      }
+    }
+  }
+#endif
   const uint32_t pattern = graphics_private_get_1bit_grayscale_pattern(color, (uint8_t)y);
   if (gbitmap_is_scaled2(framebuffer)) {
     // The row as 2x2 blocks: each pattern bit twice, on two rows

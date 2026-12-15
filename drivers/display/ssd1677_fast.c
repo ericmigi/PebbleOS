@@ -120,6 +120,12 @@ static bool s_ram_zeroed;
 static bool s_scan_active;
 #ifdef CONFIG_DISPLAY_UC8279_X4
 static uint8_t *s_du_prev;
+static uint8_t *s_du_binary;
+#ifdef CONFIG_READER_GREY
+static bool s_motion_masks, s_motion_lut, s_motion_driven;
+static uint8_t *s_driven;
+static uint8_t s_fast_frames, s_fast_rate;
+#endif
 static struct pbl_display_ssd1677_window s_du_win;
 static size_t s_du_bytes;
 static bool s_du_started;
@@ -341,6 +347,10 @@ static void prv_prepare_masks(void *ctx, const struct epd_fast_plan *plan, uint1
     }
   }
   memset(s_cur_rect, 0, sizeof(s_cur_rect));
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_X4)
+  s_motion_masks = plan->mode == EPD_FAST_PLAN_MONO_FULL && plan->mem.pixels;
+  s_motion_driven |= s_motion_masks;
+#endif
   s_drv_cy0 = SCAN_H;
   s_drv_cy1 = 0U;
 
@@ -390,6 +400,15 @@ static void prv_prepare_masks(void *ctx, const struct epd_fast_plan *plan, uint1
       }
       const size_t band_sz = (size_t)rows * FB_ROW_BYTES;
       epd_fast_plan_emit_band(plan, (uint16_t)(col0 * 8U), rows, follow, s_band_blk, s_band_wht);
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_X4)
+      // Remember which pixels actually received a pulse since the last stock refresh.
+      if (s_driven && !s_motion_masks) {
+        uint8_t *dirty = s_driven + (size_t)col0 * 8U * FB_ROW_BYTES;
+        for (size_t i = 0; i < band_sz; ++i) {
+          dirty[i] |= s_band_blk[i] | s_band_wht[i];
+        }
+      }
+#endif
       if (prv_buf_nonzero(s_band_blk, band_sz)) {
         prv_transpose_band_sparse(s_band_blk, b, col0, n_cols, s_tx_blk, 0U);
       }
@@ -851,6 +870,12 @@ static int prv_uc_full_clean_start(void *ctx, const struct epd_fast_plan *plan) 
   memset(s_prev_rect, 0, sizeof(s_prev_rect));
   prv_transpose_binary(plan, s_tx_wht, s_tx_blk, true);
   epd_fast_plan_export_binary(plan, s_du_prev);
+#ifdef CONFIG_READER_GREY
+  s_motion_driven = false;
+  if (s_driven) {
+    memset(s_driven, 0, PLANE_BYTES);
+  }
+#endif
 
   int ret = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
   if (!ret) {
@@ -935,14 +960,33 @@ static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool for
   const bool uc8179 = state->uc8179;
   s_du_started = false;
   s_du_force_clear = force_clear;
+  const uint8_t *binary = plan->mem.target;
+  if (plan->mode == EPD_FAST_PLAN_GRAY_FULL) {
+    epd_fast_plan_export_binary(plan, s_du_binary);
+    binary = s_du_binary;
+  }
 
+#ifdef CONFIG_READER_GREY
+  if (s_motion_driven && s_driven) {
+    memset(s_driven, 0, PLANE_BYTES);
+  } else if (s_driven && force_clear && plan->mode == EPD_FAST_PLAN_GRAY_FULL) {
+    // Force only pulsed pixels to the new binary rail. Elsewhere, preserve the actual
+    // previous image so unchanged black and white both use the stock hold waveform.
+    for (size_t i = 0; i < PLANE_BYTES; ++i) {
+      s_du_prev[i] = (s_du_prev[i] & ~s_driven[i]) | (~s_du_binary[i] & s_driven[i]);
+    }
+    memset(s_driven, 0, PLANE_BYTES);
+    force_clear = false;
+  }
+  s_motion_driven = false;
+#endif
   if (force_clear) {
     s_tx_zeroed = false;
     s_ram_zeroed = false;
     s_scan_active = false;
     memset(s_prev_rect, 0, sizeof(s_prev_rect));
     prv_transpose_binary(plan, s_tx_wht, s_tx_blk, true);
-    epd_fast_plan_export_binary(plan, s_du_prev);
+    memcpy(s_du_prev, binary, PLANE_BYTES);
     s_du_win = (struct pbl_display_ssd1677_window){0U, SCAN_ROW_BYTES - 1U, 0U, SCAN_H - 1U};
     s_du_bytes = PLANE_BYTES;
   } else {
@@ -950,7 +994,7 @@ static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool for
     uint16_t bx0 = FB_ROW_BYTES, bx1 = 0U;
     for (uint16_t y = 0U; y < FB_H; ++y) {
       const uint8_t *old_r = s_du_prev + (uint32_t)y * FB_ROW_BYTES;
-      const uint8_t *new_r = plan->mem.target + (uint32_t)y * FB_ROW_BYTES;
+      const uint8_t *new_r = binary + (uint32_t)y * FB_ROW_BYTES;
       if (memcmp(old_r, new_r, FB_ROW_BYTES) == 0) {
         continue;
       }
@@ -973,6 +1017,13 @@ static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool for
       return 0;
     }
 
+#ifdef CONFIG_READER_GREY
+    // Match DTM coverage to the gate-only DRF. Fast scans leave mask data outside dirty rows.
+    if (!uc8179) {
+      py0 = 0;
+      py1 = FB_H - 1;
+    }
+#endif
     py0 &= (uint16_t)~7U;
     py1 = (uint16_t)PBL_MIN((unsigned)(FB_H - 1U), (unsigned)(py1 | 7U));
     const uint16_t cb0 = (uint16_t)(py0 / 8U);
@@ -994,7 +1045,7 @@ static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool for
       for (uint16_t c = 0U; c < w_cols; ++c) {
         const uint32_t row_base = (uint32_t)(cb0 + c) * 8U * FB_ROW_BYTES + (uint32_t)bx;
         const uint8_t *po = s_du_prev + row_base;
-        const uint8_t *pn = plan->mem.target + row_base;
+        const uint8_t *pn = binary + row_base;
         const uint8_t in_o[8] = {po[0 * FB_ROW_BYTES], po[1 * FB_ROW_BYTES], po[2 * FB_ROW_BYTES],
                                  po[3 * FB_ROW_BYTES], po[4 * FB_ROW_BYTES], po[5 * FB_ROW_BYTES],
                                  po[6 * FB_ROW_BYTES], po[7 * FB_ROW_BYTES]};
@@ -1015,8 +1066,7 @@ static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool for
         memcpy(s_tx_wht + off, s_band_wht + b * SCAN_ROW_BYTES, w_cols);
       }
     }
-    memcpy(s_du_prev + (uint32_t)py0 * FB_ROW_BYTES,
-           plan->mem.target + (uint32_t)py0 * FB_ROW_BYTES,
+    memcpy(s_du_prev + (uint32_t)py0 * FB_ROW_BYTES, binary + (uint32_t)py0 * FB_ROW_BYTES,
            (size_t)(py1 - py0 + 1U) * FB_ROW_BYTES);
   }
 
@@ -1141,6 +1191,35 @@ static int prv_uc_du_wait(void *ctx) {
   return ret;
 }
 
+static int prv_uc_load_luts(const struct pbl_display_ssd1677 *epd, uint8_t frames) {
+  int ret = 0;
+  const bool uc8179 = epd->state->uc8179;
+  /*
+   * Load all 5 explicit-mask LUT tables with identical total phase duration across 0x20..0x24
+   * (VCOM + WW/KW/WK/KK): KW (WHITE) and WK (BLACK) drive `frames` each, VCOM/WW/KK hold for
+   * `frames`, giving zero phase mismatch and ~31 ms DRF busy at 127 Hz (PLL 0x1F) with 1F/1F.
+   */
+  for (unsigned i = 0; i < 5U && !ret; ++i) {
+    uint8_t lut[60] = {0};
+    const uint8_t rail = (i == 2U) ? 2U : ((i == 3U) ? 1U : 0U);
+    size_t len;
+    if (uc8179) {
+      lut[0] = (uint8_t)(rail << 6);
+      lut[1] = frames;
+      lut[5] = 1U;
+      len = (i == 1U) ? 42U : 60U;
+    } else {
+      lut[0] = 1U;
+      lut[1] = (uint8_t)((rail << 6) | frames);
+      lut[5] = 1U;
+      lut[6] = 1U;
+      len = 49U;
+    }
+    ret = ssd1677_low_cmd(epd, (uint8_t)(UC_LUT + i), lut, len);
+  }
+  return ret;
+}
+
 static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
   const struct pbl_display_ssd1677 *epd = ctx;
   struct pbl_display_ssd1677_state *state = epd->state;
@@ -1222,32 +1301,13 @@ static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
     ret = prv_cmd1(epd, UC_PLL, frame_rate);
   }
 
-  /*
-   * Load all 5 explicit-mask LUT tables ONCE with identical total phase duration across 0x20..0x24
-   * (VCOM + WW/KW/WK/KK): KW (WHITE) and WK (BLACK) drive `frames` each, VCOM/WW/KK hold for
-   * `frames`, giving zero phase mismatch and ~31 ms DRF busy at 127 Hz (PLL 0x1F) with 1F/1F.
-   */
-  const uint8_t fb = frames;
-  const uint8_t fw = frames;
-  for (unsigned i = 0; i < 5U && !ret; ++i) {
-    uint8_t lut[60] = {0};
-    const uint8_t rail = (i == 2U) ? 2U : ((i == 3U) ? 1U : 0U);
-    const uint8_t drv = (i == 2U) ? fw : ((i == 3U) ? fb : 0U);
-    size_t len;
-    if (uc8179) {
-      lut[0] = (uint8_t)(rail << 6);
-      lut[1] = frames;
-      lut[5] = 1U;
-      len = (i == 1U) ? 42U : 60U;
-    } else {
-      lut[0] = 1U;
-      lut[1] = rail ? (uint8_t)((rail << 6) | drv) : fw;
-      lut[2] = rail ? (uint8_t)(fw - drv) : 0U;
-      lut[5] = 1U;
-      lut[6] = 1U;
-      len = 49U;
-    }
-    ret = ssd1677_low_cmd(epd, (uint8_t)(UC_LUT + i), lut, len);
+  if (!ret) {
+    ret = prv_uc_load_luts(epd, frames);
+#ifdef CONFIG_READER_GREY
+    s_motion_lut = false;
+    s_fast_frames = frames;
+    s_fast_rate = frame_rate;
+#endif
   }
   if (ret != 0) {
     const uint8_t psr_otp[2] = {0x17U, uc8179 ? 0x0AU : 0x4DU};
@@ -1270,6 +1330,18 @@ static int prv_uc_upload_masks(void *ctx, const struct epd_fast_plan *plan, uint
   if (plan != nullptr) {
     prv_prepare_masks(ctx, plan, y0, y1, follow, !s_fast.ram_known);
   }
+#ifdef CONFIG_READER_GREY
+  // One symmetric seven-frame phase per transition matches the total drive of the
+  // X4 video demo. No unfinished pulse budget to reload on rapid reversals.
+  // Upload only after the previous scan has left BUSY. Grey retains the single-frame LUT.
+  if (!epd->state->uc8179 && s_motion_masks != s_motion_lut) {
+    int ret = s_motion_masks ? prv_uc_load_luts(epd, 7) : prv_uc_load_luts(epd, s_fast_frames);
+    if (ret) {
+      return ret;
+    }
+    s_motion_lut = s_motion_masks;
+  }
+#endif
   return prv_upload_bands(epd, true);
 }
 
@@ -1303,6 +1375,16 @@ static int prv_uc_scan_start(void *ctx, uint16_t y0, uint16_t y1) {
   int ret = ssd1677_low_cmd(epd, UC_PTIN, nullptr, 0U);
   if (!ret) {
     ret = ssd1677_low_cmd(epd, UC_PTL, coords, sizeof(coords));
+#ifdef CONFIG_READER_GREY
+    // Reassert register LUT mode inside PTL as in the X4 Pro video driver.
+    if (!ret && !epd->state->uc8179) {
+      const uint8_t psr[] = {0x37U, 0x4DU};
+      ret = ssd1677_low_cmd(epd, UC_PSR, psr, sizeof(psr));
+      if (!ret) {
+        ret = prv_cmd1(epd, UC_PLL, s_fast_rate);
+      }
+    }
+#endif
     if (!ret) {
       ret = ssd1677_low_cmd(epd, UC_DRF, nullptr, 0U);
     }
@@ -1394,8 +1476,31 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     return 0;
   }
 
-  uint8_t *target = pbl_psram_alloc(EPD_FAST_MONO_BYTES(FB_W, FB_H));
-  uint8_t *mono_counts = pbl_psram_alloc(4U * EPD_FAST_MONO_BYTES(FB_W, FB_H));
+  const size_t mono_size = EPD_FAST_MONO_BYTES(FB_W, FB_H);
+  epd_fast_pixel_t *pixels = nullptr;
+  uint8_t *active = nullptr;
+#ifdef CONFIG_READER_GREY
+  // Reserve the whole optical model together, leaving a monochrome fallback.
+  const size_t pixel_bytes = sizeof(*pixels) * FB_W * FB_H;
+  if (pbl_psram_free() >= pixel_bytes + 8 * mono_size) {
+    pixels = pbl_psram_alloc(pixel_bytes);
+    active = pbl_psram_alloc(mono_size);
+#ifdef CONFIG_DISPLAY_UC8279_X4
+    s_du_binary = pbl_psram_alloc(mono_size);
+    if (epd->state->uc8279 && !epd->state->uc8179 && pbl_psram_free() >= 6 * mono_size) {
+      s_driven = pbl_psram_alloc(mono_size);
+    }
+#endif
+  }
+#endif
+  const bool grey = pixels && active
+#ifdef CONFIG_DISPLAY_UC8279_X4
+                    && s_du_binary
+#endif
+      ;
+  uint8_t *target = pbl_psram_alloc(grey ? 2 * mono_size : mono_size);
+  // Only one planner runs at a time. DU reseeds the full optical model after motion.
+  uint8_t *mono_counts = grey ? (uint8_t *)pixels : pbl_psram_alloc(4 * mono_size);
   s_tx_blk = pbl_psram_alloc(PLANE_BYTES);
   s_tx_wht = pbl_psram_alloc(PLANE_BYTES);
 #ifdef CONFIG_DISPLAY_UC8279_X4
@@ -1405,7 +1510,7 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     return -ENOMEM;
   }
 #endif
-  if (!target || !mono_counts || !s_tx_blk || !s_tx_wht) {
+  if (!target || (!grey && !mono_counts) || !s_tx_blk || !s_tx_wht) {
     PBL_LOG_WRN("ssd1677_fast: PSRAM unavailable, using stock refresh");
     return -ENOMEM;
   }
@@ -1423,17 +1528,23 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
   /*
    * Exact per-pixel bit-sliced MONO_FULL planner with 100-byte row bitmask, 7-band sequential
    * transpose, and async DRF pipelining. UC8279 uses factory OTP rails/VCOM_DC, 127 Hz PLL 0x1F,
-   * LUTOPT 0x80 (skip 2 idle frames), and symmetric 1F/1F LUTs with 7-pulse dose (3 bitplanes).
+   * LUTOPT 0x80 (skip 2 idle frames). Reader motion groups seven frames into one scan.
    */
-  static const struct epd_fast_gray_config uc8279_cfg = {
+  const struct epd_fast_gray_config uc8279_cfg = {
+#if defined(CONFIG_READER_GREY) && !defined(CONFIG_DISPLAY_UC8279_SIM)
+    // The stock binary pass seeds both rails. One short step toward the middle
+    // preserves contrast in small secondary labels while softening glyph edges.
+    .dose = {{0, 1, 4, 12}, {5, 0, 2, 10}, {6, 2, 0, 8}, {12, 4, 1, 0}},
+#else
     .dose = {{0, 2, 4, 12}, {5, 0, 2, 10}, {6, 2, 0, 8}, {12, 4, 2, 0}},
+#endif
     .hold_mask = EPD_FAST_HOLD_DEFAULT,
     .retarget_percent = 100U,
     .history_mode = 0U,
     .pair_hold = false,
     .no_trailing_hold = true,
-    .mono_black_pulses = 7U,
-    .mono_white_pulses = 7U,
+    .mono_black_pulses = grey ? 1U : 7U,
+    .mono_white_pulses = grey ? 1U : 7U,
   };
   static const struct epd_fast_gray_config ssd_cfg = {
     .dose = {{0, 1, 2, 6}, {3, 0, 1, 5}, {3, 1, 0, 4}, {6, 2, 1, 0}},
@@ -1447,7 +1558,7 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
   };
   const struct epd_fast_config cfg = {
     .name = name,
-    .mode = EPD_FAST_PLAN_MONO_FULL,
+    .mode = grey ? EPD_FAST_PLAN_GRAY_FULL : EPD_FAST_PLAN_MONO_FULL,
     .format = PBL_DISPLAY_FORMAT_MONO,
     .width = FB_W,
     .height = FB_H,
@@ -1455,24 +1566,26 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     .frame_rate = is_uc ? (is_uc8179 ? 0x0FU : 0x1FU) : 0x88U,
     .strength = is_uc ? (is_uc8179 ? 4U : 1U) : 2U,
     .min_pair_period_ms = 20U,
-    .idle_off_ms = 750U,
+    .idle_off_ms = grey ? 450U : 750U,
     .full_hold_upload = false,
     .ram_volatile = false,
 #ifdef CONFIG_DISPLAY_UC8279_SIM
-    .clean_after_scans = 1U,
+    .clean_after_scans = grey ? 0U : 1U,
     .idle_clean_scans = 0U,
     .clean_interval_s = 0U,
 #else
-    .clean_after_scans = 0U,
-    .idle_clean_scans = 60U,
+    .clean_after_scans = (is_uc && grey) ? 240U : 0U,
+    .idle_clean_scans = (is_uc && grey) ? 240U : 60U,
     .idle_clean_ms = 3000U,
-    .clean_interval_s = 60U,
+    .clean_interval_s = (is_uc && grey) ? 0U : 60U,
 #endif
     .gray_cfg = (is_uc && !is_uc8179) ? &uc8279_cfg : &ssd_cfg,
     .buffers =
         {
           .target = target,
           .mono_counts = mono_counts,
+          .pixels = pixels,
+          .active = active,
         },
 #ifdef CONFIG_DISPLAY_UC8279_X4
     .ops = is_uc ? &s_uc_ops : &s_ssd_ops,

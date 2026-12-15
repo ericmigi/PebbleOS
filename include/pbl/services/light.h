@@ -186,6 +186,11 @@ void light_system_color_release(void);
  */
 void light_toggle_enabled(void);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+//! Apply the saved frontlight level after a preference change.
+void light_apply_frontlight_settings(void);
+#endif
+
 /**
  * @ingroup services_light
  * @brief Toggle the user's ambient light sensor setting.

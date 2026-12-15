@@ -7,6 +7,7 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/syscall.h>
+#include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
 #include <pbl/services/event_service.h>
 #include <pbl/services/touch/touch.h>
@@ -252,6 +253,9 @@ static void prv_put_touch_event(TouchEventType type, int16_t x, int16_t y) {
     .touch = {
       .event = {
         .type = type,
+#ifdef CONFIG_READER_GREY
+        .sample_ticks = (uint16_t)pbl_uptime_ticks(),
+#endif
         .x = x,
         .y = y,
       },

@@ -360,6 +360,9 @@ static PBL_NOINLINE void prv_minimal_event_handler(PebbleEvent *e) {
         app_idle_timeout_touch_down();
       } else if (e->touch.event.type == TouchEvent_PositionUpdate) {
         s_touch_contact_engaged = true;
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_LOCAL_TEXT)
+        compositor_display_note_scroll();
+#endif
         touch_session_extend();
         light_touch_moved();
       } else if (e->touch.event.type == TouchEvent_Liftoff) {

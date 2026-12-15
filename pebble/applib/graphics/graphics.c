@@ -559,7 +559,9 @@ void graphics_context_set_text_color(GContext *ctx, GColor color) {
     return;
   }
 
-#if PBL_BW
+#ifdef CONFIG_READER_GREY
+  color = gcolor_get_grayscale(color);
+#elif PBL_BW
   color = gcolor_get_bw(color);
 #else
   color = gcolor_closest_opaque(color);

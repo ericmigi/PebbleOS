@@ -179,7 +179,88 @@ static int prv_cmd_tap(const struct pbl_shell *sh, size_t argc, char **argv) {
   return -EINPROGRESS;
 }
 
+#ifdef CONFIG_READER_GREY
+// Send the samples locally so serial backpressure cannot split a swipe.
+static struct {
+  const struct pbl_shell *shell;
+  uint16_t x, start, end;
+  uint32_t began, duration;
+  uint8_t remaining;
+  bool between;
+} s_swipe;
+
+static void prv_swipe_step(struct pbl_work *work);
+static PBL_WORK_DEFINE(s_swipe_sample, prv_swipe_step);
+
+// Match the GT911 IRQ path even when an app draw occupies the CPU.
+static void prv_swipe_tick(struct pbl_work *work) {
+  pbl_work_submit_boosted(&pbl_sys_workq, &s_swipe_sample);
+}
+
+static PBL_DELAYED_WORK_DEFINE(s_swipe_work, prv_swipe_tick);
+
+static void prv_swipe_step(struct pbl_work *work) {
+  if (s_swipe.between) {
+    s_swipe.between = false;
+    s_swipe.began = (uint32_t)pbl_uptime_ms();
+  }
+  uint32_t elapsed = (uint32_t)pbl_uptime_ms() - s_swipe.began;
+  if (elapsed >= s_swipe.duration) {
+    pbl_touch_report(TOUCH, true, s_swipe.x, s_swipe.end);
+    pbl_touch_report(TOUCH, false, s_swipe.x, s_swipe.end);
+    if (--s_swipe.remaining) {
+      // Reverse while the previous swipe is still coasting.
+      uint16_t start = s_swipe.start;
+      s_swipe.start = s_swipe.end;
+      s_swipe.end = start;
+      s_swipe.between = true;
+      pbl_delayed_work_reschedule(&pbl_sys_workq_high, &s_swipe_work, PBL_MSEC(180));
+      return;
+    }
+    const struct pbl_shell *shell = s_swipe.shell;
+    s_swipe.shell = nullptr;
+    pbl_shell_cmd_done(shell, 0);
+    return;
+  }
+  int y = s_swipe.start + (s_swipe.end - s_swipe.start) * (int)elapsed / (int)s_swipe.duration;
+  pbl_touch_report(TOUCH, true, s_swipe.x, y);
+  pbl_delayed_work_reschedule(&pbl_sys_workq_high, &s_swipe_work, PBL_MSEC(20));
+}
+
+static int prv_cmd_swipe(const struct pbl_shell *sh, size_t argc, char **argv) {
+  if (!pbl_device_is_ready(&TOUCH->dev)) {
+    return -ENODEV;
+  }
+  if (s_swipe.shell) {
+    return -EBUSY;
+  }
+  char *end;
+  long duration = strtol(argv[4], &end, 10);
+  if (*end || duration < 40 || duration > 5000 ||
+      prv_parse_xy(sh, argv[1], argv[2], &s_swipe.x, &s_swipe.start) ||
+      prv_parse_xy(sh, argv[1], argv[3], &s_swipe.x, &s_swipe.end)) {
+    return -EINVAL;
+  }
+  long count = argc == 6 ? strtol(argv[5], &end, 10) : 1;
+  if (*end || count < 1 || count > 12) {
+    return -EINVAL;
+  }
+  s_swipe.remaining = count;
+  s_swipe.shell = sh;
+  s_swipe.began = (uint32_t)pbl_uptime_ms();
+  s_swipe.duration = duration;
+  pbl_touch_report(TOUCH, true, s_swipe.x, s_swipe.start);
+  pbl_delayed_work_schedule(&pbl_sys_workq_high, &s_swipe_work, PBL_MSEC(20));
+  return -EINPROGRESS;
+}
+#endif
+
 PBL_SHELL_SUBCMD_SET_CREATE(sub_touch);
+#ifdef CONFIG_READER_GREY
+PBL_SHELL_SUBCMD_ADD(sub_touch, swipe, nullptr,
+                     "Vertical swipe: touch swipe <x> <y0> <y1> <ms> [alternating count]",
+                     prv_cmd_swipe, 5, 1);
+#endif
 PBL_SHELL_CMD_REGISTER(touch, sub_touch, "Touchscreen", nullptr);
 
 PBL_SHELL_SUBCMD_ADD(sub_touch, info, nullptr, "Show the touchscreen properties and users",

@@ -105,6 +105,9 @@ struct pbl_display_props {
  * fills @p cells with 2 bits per pixel, four pixels a byte, the leftmost in the lowest bits: 1
  * light grey, 2 dark grey, 0 none. Every pixel it gives a level is black in the frame shown, so
  * the grey pass only lightens. It is called during the update, for its rows.
+ *
+ * Native reader displays use the same packed row at scale 1. The fast planner takes
+ * detail alongside the binary frame and drives intermediate levels in either direction.
  */
 struct pbl_display_detail {
   /**

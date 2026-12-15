@@ -482,6 +482,42 @@ static inline bool prv_mono_row_is_set(const struct epd_fast_plan *p, uint16_t y
   return (p->mono_row_active[y >> 5] & (1U << (y & 31U))) != 0U;
 }
 
+void epd_fast_plan_begin_motion(struct epd_fast_plan *p) {
+  const uint32_t bytes = (uint32_t)p->row_bytes * p->height;
+  p->mode = EPD_FAST_PLAN_MONO_FULL;
+  p->pending = 0;
+  p->hold_end_pending = false;
+  p->mono_y0 = p->height;
+  p->mono_y1 = 0;
+  p->mono_plane3_used = false;
+  memset(p->mono_row_active, 0, sizeof(p->mono_row_active));
+  memset(p->mem.mono_counts + bytes, 0, 3 * bytes);
+  // Read two packed bytes before writing one, so the target can shrink in place.
+  // Unequal shade bits (01 or 10) need one pulse back to the nearest binary rail.
+  uint8_t *target = p->mem.target;
+  for (uint16_t y = 0; y < p->height; y++) {
+    uint32_t before = p->pending;
+    for (uint16_t x = 0; x < p->row_bytes; x++) {
+      const uint32_t i = (uint32_t)y * p->row_bytes + x;
+      const uint8_t a = target[2 * i], b = target[2 * i + 1];
+      target[i] = (s_spill_lut[a] & 0xf0) | (s_spill_lut[b] >> 4);
+      const uint8_t mask = (s_spill_lut[(uint8_t)(a ^ (a << 1))] & 0xf0) |
+                           (s_spill_lut[(uint8_t)(b ^ (b << 1))] >> 4);
+      p->mem.mono_counts[i] = mask;
+      if (mask) {
+        p->pending += __builtin_popcount(mask);
+      }
+    }
+    if (before != p->pending) {
+      prv_mono_row_set(p, y);
+      if (y < p->mono_y0) {
+        p->mono_y0 = y;
+      }
+      p->mono_y1 = y;
+    }
+  }
+}
+
 static uint32_t prv_mono_submit_row(struct epd_fast_plan *p, uint16_t y, const uint8_t *row_1bpp) {
   const uint32_t row_off = (uint32_t)y * p->row_bytes;
   uint8_t *dst = p->mem.target + row_off;
@@ -747,6 +783,14 @@ uint32_t epd_fast_plan_submit_row_2bpp(struct epd_fast_plan *p, uint16_t y,
   return changed_px;
 }
 
+void epd_fast_plan_expand_row(const uint8_t *row_1bpp, uint8_t *row_2bpp, uint16_t bytes) {
+  for (uint16_t bx = 0; bx < bytes; ++bx) {
+    const uint8_t v = row_1bpp[bx];
+    row_2bpp[bx * 2U] = s_nibble_to_2bpp[v >> 4];
+    row_2bpp[bx * 2U + 1U] = s_nibble_to_2bpp[v & 0x0FU];
+  }
+}
+
 uint32_t epd_fast_plan_submit_row_1bpp(struct epd_fast_plan *p, uint16_t y,
                                        const uint8_t *row_1bpp) {
   if (!p->seeded || y >= p->height) {
@@ -762,11 +806,7 @@ uint32_t epd_fast_plan_submit_row_1bpp(struct epd_fast_plan *p, uint16_t y,
   if ((uint32_t)p->width / 4U > sizeof(row_2bpp)) {
     return 0U;
   }
-  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
-    const uint8_t v = row_1bpp[bx];
-    row_2bpp[bx * 2U] = s_nibble_to_2bpp[v >> 4];
-    row_2bpp[bx * 2U + 1U] = s_nibble_to_2bpp[v & 0x0FU];
-  }
+  epd_fast_plan_expand_row(row_1bpp, row_2bpp, p->row_bytes);
   return epd_fast_plan_submit_row_2bpp(p, y, row_2bpp);
 }
 
@@ -1720,11 +1760,7 @@ void epd_fast_plan_store_row_1bpp(struct epd_fast_plan *p, uint16_t y, const uin
   }
   const uint32_t row_stride = (uint32_t)p->width / 4U;
   uint8_t *dst = p->mem.target + (uint32_t)y * row_stride;
-  for (uint16_t bx = 0; bx < p->row_bytes; ++bx) {
-    const uint8_t v = row_1bpp[bx];
-    dst[bx * 2U] = s_nibble_to_2bpp[v >> 4];
-    dst[bx * 2U + 1U] = s_nibble_to_2bpp[v & 0x0FU];
-  }
+  epd_fast_plan_expand_row(row_1bpp, dst, p->row_bytes);
 }
 
 void epd_fast_plan_store_row_argb2222(struct epd_fast_plan *p, uint16_t y, const uint8_t *argb_row,

@@ -157,6 +157,18 @@ class TestHeightMovedWarning(unittest.TestCase):
 
 
 class TestBuildFontData(unittest.TestCase):
+    def test_reader_line_height_preserves_native_glyph_metrics(self):
+        native = font_definition("UI_18", render_height=26, bits=2)
+        native.line_height = 36
+        reference = font_definition("UI_36", render_height=26, bits=2)
+        build = FontResourceGenerator.build_font_data
+        data = build(TTF_PATH, native)
+        self.assertEqual(data[1], 36)
+        self.assertEqual(data, build(TTF_PATH, reference))
+        native.line_height = 0
+        with self.assertRaisesRegex(ValueError, "lineHeight"):
+            build(TTF_PATH, native)
+
     def test_stores_the_name_height_and_warns(self):
         height, out = build_font("FONT_PIXEL8BIT_24")
         self.assertEqual(height, 24)

@@ -5,3 +5,6 @@ console_uart: usb_serial_jtag
 display: display
 flash: flash0
 rtc: board_rtc
+accel: board_accel
+backlight: frontlight
+touch: touchscreen

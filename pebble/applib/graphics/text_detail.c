@@ -3,7 +3,8 @@
 
 #include "text_detail.h"
 
-#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2)
+#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2) && \
+    !defined(CONFIG_READER_GREY)
 
 #include <string.h>
 

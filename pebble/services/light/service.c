@@ -467,13 +467,29 @@ static void prv_change_brightness(uint8_t new_brightness) {
   if (turning_on) {
     pbl_als_suspend(ALS);
   }
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && defined(CONFIG_BACKLIGHT_HAS_COLOR)
+  // Set the blend before waking the emitters. Otherwise Picco briefly shows the previous
+  // temperature and pays for a second full register sequence on every wake.
+  int ret = turning_on ? prv_apply_rgb_color() : 0;
+  if (!ret) {
+    ret = pbl_backlight_set_brightness(BACKLIGHT, scaled_brightness);
+  }
+  if (ret) {
+    if (turning_on) {
+      pbl_als_resume(ALS);
+    }
+    PBL_LOG_WRN("Could not update the frontlight (%d)", ret);
+    return;
+  }
+#else
   int ret = pbl_backlight_set_brightness(BACKLIGHT, scaled_brightness);
+#endif
   if (turning_off) {
     pbl_als_resume(ALS);
   }
   s_current_brightness = new_brightness;
 
-#ifdef CONFIG_BACKLIGHT_HAS_COLOR
+#if defined(CONFIG_BACKLIGHT_HAS_COLOR) && !defined(CONFIG_PLATFORM_XTEINKX4PRO)
   // pbl_backlight_set_brightness() re-applies the last RGB color at the new
   // intensity; follow up with the app override (or default white) so the
   // LED reflects the current color request for this state change.
@@ -521,6 +537,14 @@ static uint8_t prv_build_fade_ladder(uint8_t from, uint8_t *levels) {
 }
 
 static void prv_change_state(BacklightState new_state) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // E-readers retain the user's choice across touch, app teardown and timed wakes.
+  // The power manager can still force the light off during sleep.
+  new_state = (s_backlight_allowed && backlight_is_enabled()) ? LIGHT_STATE_ON : LIGHT_STATE_OFF;
+  if (new_state == LIGHT_STATE_OFF && s_light_state == LIGHT_STATE_OFF) {
+    return;
+  }
+#endif
   BacklightState old_state = s_light_state;
   s_light_state = new_state;
 
@@ -572,6 +596,13 @@ static void prv_change_state(BacklightState new_state) {
 
   if (s_current_brightness != new_brightness) {
     prv_change_brightness(new_brightness);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    // Failed I2C writes leave the previous driver state in effect. Retry on the next input.
+    if (s_current_brightness != new_brightness) {
+      s_light_state = old_state;
+      return;
+    }
+#endif
   } else if (new_state == LIGHT_STATE_ON || new_state == LIGHT_STATE_ON_TIMED) {
     // A user-initiated wake with unchanged brightness would otherwise
     // short-circuit. Re-apply the driver state so the hardware is brought back
@@ -897,11 +928,26 @@ void light_set_dynamic_mode(BacklightDynamicMode mode) {
 }
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+void light_apply_frontlight_settings(void) {
+  pbl_mutex_lock(&s_mutex, PBL_FOREVER);
+  prv_change_state(s_light_state);
+  pbl_mutex_unlock(&s_mutex);
+}
+#endif
+
 void light_allow(bool allowed) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_mutex_lock(&s_mutex, PBL_FOREVER);
+  s_backlight_allowed = allowed;
+  prv_change_state(s_light_state);
+  pbl_mutex_unlock(&s_mutex);
+#else
   if (s_backlight_allowed && !allowed) {
     prv_change_state(LIGHT_STATE_OFF);
   }
   s_backlight_allowed = allowed;
+#endif
 }
 
 PBL_SYSCALL(bool, sys_light_is_on) {

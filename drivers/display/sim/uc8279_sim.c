@@ -107,7 +107,9 @@ static void prv_show(void) {
   for (unsigned y = 0; y < VIEW_HEIGHT; y++) {
     for (unsigned x = 0; x < VIEW_WIDTH; x++) {
       int ink = s_ink[(VISIBLE_GATES - 1U - x) * SOURCES + y];
-      s_view[y * VIEW_WIDTH + x] = tones[(ink * 3 + INK_FULL / 2) / INK_FULL];
+      // Round half steps toward the middle so equal pulses off either rail yield grey.
+      const int bias = ink > INK_FULL / 2 ? INK_FULL / 2 - 1 : INK_FULL / 2;
+      s_view[y * VIEW_WIDTH + x] = tones[(ink * 3 + bias) / INK_FULL];
     }
   }
   display_sdl_bottom_update(s_view);
@@ -375,18 +377,18 @@ static const struct pbl_spi_bus s_sim_spi =
     PBL_SPI_BUS_INIT(s_sim_spi, "epd-spi", nullptr, &s_spi_ops);
 PBL_DEVICE_REGISTER(s_sim_spi, &s_sim_spi.dev);
 
-// The X4 Pro's display node: 240 x 400 at scale 2 on the 480 x 800 panel, turned 270 degrees
+// The X4 Pro's display node: 480 x 800 at scale 1 on the 480 x 800 panel, turned 270 degrees
 PBL_DISPLAY_SSD1677_DEFINE(pbl_display_uc8279_sim, "display", &s_sim_spi, 0, 16000000, 0U,
                            PBL_GPIO(&s_sim_gpio, PIN_DC, 0),
                            PBL_GPIO(&s_sim_gpio, PIN_RESET, PBL_GPIO_ACTIVE_LOW),
-                           PBL_GPIO(&s_sim_gpio, PIN_BUSY, 0), 240, 400, 480, 800, 2, 270, 20, 3,
+                           PBL_GPIO(&s_sim_gpio, PIN_BUSY, 0), 480, 800, 480, 800, 1, 270, 20, 3,
                            true, 34, 65, 168, 50, 10, true, 150, 15000);
 PBL_DEVICE_DEPENDS(pbl_display_uc8279_sim, &pbl_display_uc8279_sim.dev, &s_sim_gpio.dev);
 
 // --- what the model saw --------------------------------------------------------------------
 
 // The reader's external RAM, for the code that takes its bulk state from it
-static uint8_t s_psram[1U << 20];
+static uint8_t s_psram[8U << 20];
 static size_t s_psram_taken;
 
 size_t pbl_psram_size(void) {

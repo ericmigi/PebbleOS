@@ -23,6 +23,9 @@ void compositor_display_init(void);
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
 //! A button edge postpones an already scheduled low-priority text refinement.
 void compositor_display_note_input(void);
+#ifdef CONFIG_READER_GREY
+void compositor_display_note_scroll(void);
+#endif
 //! Flush the current built-in menu selection with the panel's navigation waveform.
 void compositor_display_update_menu(void (*complete)(bool success));
 #ifdef CONFIG_SHELL

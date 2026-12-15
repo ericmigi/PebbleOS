@@ -263,7 +263,8 @@ static PBL_NOINLINE void prv_render_scale2_glyph(GContext *ctx, const GlyphData 
   const bool white = !gcolor_equal(ctx->draw_state.text_color, GColorBlack);
   const GlyphBlock *bits = (const GlyphBlock *)glyph->data;
   const bool aa2 = text_resources_glyph_is_aa2(location);
-#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2)
+#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2) && \
+    !defined(CONFIG_READER_GREY)
   const int owner = text_detail_glyph_begin(dest);
 #endif
   for (int cy = cells.origin.y; cy < cells.origin.y + cells.size.h; cy++) {
@@ -307,21 +308,24 @@ static PBL_NOINLINE void prv_render_scale2_glyph(GContext *ctx, const GlyphData 
           row.data[cx / 8] &= (uint8_t)~(1U << (cx % 8));
         }
       }
-#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2)
+#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2) && \
+    !defined(CONFIG_READER_GREY)
       if (levels != 0xFF && owner >= 0) {
         text_detail_add(owner, cx, cy, levels, white);
       }
 #endif
     }
   }
-#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2)
+#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2) && \
+    !defined(CONFIG_READER_GREY)
   text_detail_glyph_end(owner);
 #endif
   graphics_context_mark_dirty_rect(ctx, cells);
 }
 #endif
 
-#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2)
+#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2) && \
+    !defined(CONFIG_READER_GREY)
 // Records the edges a glyph of a FEATURE_EDGES font carries after its bitmap, those in the clip
 static PBL_NOINLINE void prv_record_edges(GContext *ctx, const GlyphData *glyph,
                                           const GRect *target) {
@@ -483,6 +487,44 @@ static SCALE2_HOT PBL_NOINLINE void prv_render_glyph_scaled2(GContext *ctx, cons
 }
 #endif
 
+#ifdef CONFIG_READER_GREY
+static void prv_render_reader_glyph(GContext *ctx, const GlyphData *glyph, GRect target,
+                                    GRect clip) {
+  const uint8_t *bits = (const uint8_t *)glyph->data;
+  const unsigned fg = reader_grey_ink(ctx->draw_state.text_color);
+  GBitmap *dest = graphics_context_get_bitmap(ctx);
+  grect_clip(&clip, &dest->bounds);
+  for (int y = clip.origin.y; y < grect_get_max_y(&clip); ++y) {
+    const GBitmapDataRowInfo row = gbitmap_get_data_row_info(dest, y);
+    uint8_t *levels = reader_grey_row(dest, y, true);
+    const int start = PBL_MAX(clip.origin.x, row.min_x);
+    const int end = PBL_MIN(grect_get_max_x(&clip), row.max_x + 1);
+    for (int x = start; x < end; ++x) {
+      const int i = (y - target.origin.y) * target.size.w + x - target.origin.x;
+      const unsigned alpha = (bits[i / 4] >> (2 * (i % 4))) & 3U;
+      if (!alpha) {
+        continue;
+      }
+      const uint8_t bit = 1U << (x % 8);
+      const bool paper = (row.data[x / 8] & bit) != 0;
+      unsigned bg = paper ? 0 : 3;
+      if (levels && levels[x] && (levels[x] == 1) == paper) {
+        bg = levels[x];
+      }
+      const unsigned ink = (fg * alpha + bg * (3 - alpha) + 1) / 3;
+      if (levels) {
+        levels[x] = ink == 1 || ink == 2 ? ink : 0;
+      }
+      if (ink >= 2) {
+        row.data[x / 8] &= (uint8_t)~bit;
+      } else {
+        row.data[x / 8] |= bit;
+      }
+    }
+  }
+}
+#endif
+
 // PRO TIP: if you have to modify this function, expect to waste the rest of your day on it
 void render_glyph(GContext *const ctx, const uint32_t codepoint, FontInfo *const font,
                   const GRect cursor) {
@@ -532,6 +574,16 @@ void render_glyph(GContext *const ctx, const uint32_t codepoint, FontInfo *const
   }
 #endif
 
+#ifdef CONFIG_READER_GREY
+  if (text_resources_glyph_is_aa2(&location) && !text_resources_glyph_is_scale2(&location)) {
+    if (!grect_is_empty(&clipped_glyph_target)) {
+      prv_render_reader_glyph(ctx, glyph, glyph_target, clipped_glyph_target);
+      graphics_context_mark_dirty_rect(ctx, clipped_glyph_target);
+    }
+    return;
+  }
+#endif
+
 #ifdef CONFIG_FRAMEBUFFER_SCALE2
   if (gbitmap_is_scaled2(dest_bitmap)) {
     if (!text_resources_glyph_is_scale2(&location) && clipped_glyph_target.size.w > 0 &&
@@ -559,7 +611,8 @@ void render_glyph(GContext *const ctx, const uint32_t codepoint, FontInfo *const
   }
 #endif
 
-#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2)
+#if defined(CONFIG_TEXT_DETAIL) && !defined(CONFIG_FRAMEBUFFER_SCALE2) && \
+    !defined(CONFIG_READER_GREY)
   // An empty glyph (a space) has no body to carry edges
   if (text_resources_glyph_has_edges(&location) && glyph_target.size.w && glyph_target.size.h) {
     prv_record_edges(ctx, glyph, &glyph_target);
@@ -729,7 +782,11 @@ void render_glyph(GContext *const ctx, const uint32_t codepoint, FontInfo *const
         }
       }
 #else
+#ifdef CONFIG_READER_GREY
+      if (reader_grey_ink(ctx->draw_state.text_color) >= 2) {
+#else
       if (gcolor_equal(ctx->draw_state.text_color, GColorBlack)) {
+#endif
         *(dest_block) &= ~(mask & src);
       } else {
         *(dest_block) |= mask & src;
