@@ -43,6 +43,15 @@ config ACCEL_LSM6DSO
     help
       Support for the ST LSM6DSO accelerometer/gyroscope.
 
+config ACCEL_QMI8658
+    bool "QST QMI8658"
+    default y
+    depends on DT_HAS_QST_QMI8658_ENABLED
+    select I2C
+    help
+      Read the QMI8658 accelerometer on demand. No streaming, gyroscope
+      or gesture detection. The sensor powers down between reads.
+
 config ACCEL_SIM
     bool "Simulator"
     default y if SOC_QEMU_PEBBLE || SOC_POSIX

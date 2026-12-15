@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+compatible: qst,qmi8658
+config: ACCEL_QMI8658
+class: accel
+define: QMI8658_DEFINE
+args:
+  - parent: i2c
+  - reg: 0

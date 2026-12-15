@@ -33,6 +33,12 @@ config TOUCH_CST816
     help
       Support for the Hynitron CST816 touch controller.
 
+config TOUCH_TMA525C
+    bool "Cypress TMA525C"
+    default y
+    depends on DT_HAS_CYPRESS_TMA525C_ENABLED
+    select I2C
+
 config TOUCH_GT911
     bool "Goodix GT911"
     default y

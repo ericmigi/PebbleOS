@@ -37,6 +37,7 @@ static int prv_info(const struct pbl_shell *sh, size_t argc, char **argv) {
     pbl_shell_print(sh, "CID %08" PRIx32 "%08" PRIx32 "%08" PRIx32 "%08" PRIx32, c->cid[3],
                     c->cid[2], c->cid[1], c->cid[0]);
   }
+  sd_card_release();
   pbl_mutex_unlock(&s_lock);
   return ret;
 }
@@ -72,6 +73,7 @@ static int prv_ls(const struct pbl_shell *sh, size_t argc, char **argv) {
       ret = -EIO;
     }
   }
+  sd_card_release();
   pbl_mutex_unlock(&s_lock);
   return ret;
 }
@@ -101,6 +103,7 @@ static int prv_head(const struct pbl_shell *sh, size_t argc, char **argv) {
       ret = -EIO;
     }
   }
+  sd_card_release();
   pbl_mutex_unlock(&s_lock);
   return ret;
 }
@@ -137,6 +140,7 @@ static int prv_show(const struct pbl_shell *sh, size_t argc, char **argv) {
       pbl_shell_error(sh, "Cannot display X4P image (%d)", ret);
     }
   }
+  sd_card_release();
   pbl_mutex_unlock(&s_lock);
   return ret;
 }

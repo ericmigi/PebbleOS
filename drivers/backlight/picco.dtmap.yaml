@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+compatible: boox,picco-frontlight
+config: BACKLIGHT_PICCO
+class: backlight
+define: PICCO_LIGHT_DEFINE
+args:
+  - parent: i2c
+  - reg: 0

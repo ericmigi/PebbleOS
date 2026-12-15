@@ -109,6 +109,22 @@ static int prv_cmd(uint8_t cmd, uint32_t arg, uint32_t flags) {
   return (s_card.last_status & ERRORS) ? -EIO : 0;
 }
 
+static void prv_host_enable(bool enable) {
+  const uintptr_t clk = PBL_DT_REG_SYSTEM + ESP32S3_SYSTEM_PERIP_CLK_EN1_OFFSET;
+  const uintptr_t rst = PBL_DT_REG_SYSTEM + ESP32S3_SYSTEM_PERIP_RST_EN1_OFFSET;
+  const uint32_t sdmmc = PBL_BIT(7);
+  pbl_irq_lock();
+  if (enable) {
+    pbl_modifyl(0, sdmmc, clk);
+    pbl_modifyl(0, sdmmc, rst);
+    pbl_modifyl(sdmmc, 0, rst);
+  } else {
+    pbl_modifyl(0, sdmmc, rst);
+    pbl_modifyl(sdmmc, 0, clk);
+  }
+  pbl_irq_unlock();
+}
+
 static int prv_reset(void) {
   // Gate card power only on an explicit probe. No storage activity runs during boot.
   int ret;
@@ -126,13 +142,7 @@ static int prv_reset(void) {
   if (ret != 0)
     return ret;
 
-  const uintptr_t clk = PBL_DT_REG_SYSTEM + ESP32S3_SYSTEM_PERIP_CLK_EN1_OFFSET;
-  const uintptr_t rst = PBL_DT_REG_SYSTEM + ESP32S3_SYSTEM_PERIP_RST_EN1_OFFSET;
-  pbl_irq_lock();
-  pbl_modifyl(0, PBL_BIT(7), clk);
-  pbl_modifyl(0, PBL_BIT(7), rst);
-  pbl_modifyl(PBL_BIT(7), 0, rst);
-  pbl_irq_unlock();
+  prv_host_enable(true);
   // Probe card presence using command responses. Keep WP asserted for this read-only host.
   pbl_writel(GPIO_FUNC_IN_SEL | 0x3cU, PBL_DT_REG_GPIO + ESP32C3_GPIO_FUNC_IN_SEL_CFG_OFFSET(195));
   pbl_writel(GPIO_FUNC_IN_SEL | 0x38U, PBL_DT_REG_GPIO + ESP32C3_GPIO_FUNC_IN_SEL_CFG_OFFSET(197));
@@ -295,6 +305,16 @@ int sd_card_probe(void) {
     }
   }
   return ret;
+}
+
+void sd_card_release(void) {
+  if (s_host == nullptr || !pbl_device_is_ready(&s_host->dev))
+    return;
+  s_ready = false;
+  s_cache_valid = false;
+  // Each command reinitializes the host. Stop its clock even after a failed probe.
+  // Picco shares its supply with the display and sensors.
+  prv_host_enable(false);
 }
 
 const struct sd_card *sd_card_info(void) {

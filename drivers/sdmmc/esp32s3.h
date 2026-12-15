@@ -12,4 +12,5 @@ struct sd_card {
 };
 
 int sd_card_probe(void);
+void sd_card_release(void);
 const struct sd_card *sd_card_info(void);

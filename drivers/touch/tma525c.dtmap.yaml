@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+compatible: cypress,tma525c
+config: TOUCH_TMA525C
+class: touch
+define: PBL_TMA525C_DEFINE
+args:
+  - parent: i2c
+  - reg: 0
+  - irq: 0
+  - gpio: irq
+  - gpio: reset
+  - prop: touchscreen-size-x
+  - prop: touchscreen-size-y

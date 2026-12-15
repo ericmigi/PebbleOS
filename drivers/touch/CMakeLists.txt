@@ -3,6 +3,7 @@
 
 pbl_library()
 pbl_library_sources(touch.c)
+pbl_library_sources_ifdef(CONFIG_TOUCH_TMA525C tma525c.c)
 pbl_library_sources_ifdef(CONFIG_TOUCH_CST328 cst328.c)
 pbl_library_sources_ifdef(CONFIG_TOUCH_GT911 gt911.c)
 pbl_library_sources_ifdef(CONFIG_TOUCH_CST816 cst816/cst816.c)

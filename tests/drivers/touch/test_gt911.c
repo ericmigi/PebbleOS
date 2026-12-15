@@ -11,7 +11,7 @@
 #include <pbl/input/input.h>
 
 #include <clar.h>
-#include <fake_work.h>
+#include <fake_touch_work.h>
 
 extern const struct pbl_touch test_panel;
 static pbl_intc_handler_t s_irq;
@@ -46,8 +46,8 @@ int pbl_i2c_transfer(const struct pbl_i2c_dev *dev, struct pbl_i2c_msg *msgs, ui
       cl_assert_equal_i(msgs[1].len, 1);
       msgs[1].buf[0] = s_status;
       break;
-    case 0x8150: {
-      const uint8_t coords[] = {0x2c, 0x01, 0x08, 0x02};
+    case 0x814f: {
+      const uint8_t coords[] = {0, 0x2c, 0x01, 0x08, 0x02, 0, 0, 0};
       cl_assert_equal_i(msgs[1].len, sizeof(coords));
       memcpy(msgs[1].buf, coords, sizeof(coords));
       break;
@@ -118,7 +118,6 @@ void test_gt911__irq_before_ready(void) {
   prv_drain_idle();
 
   s_irq(s_irq_arg);
-  prv_fire_next();
   cl_assert_equal_i(s_samples, 0);
   cl_assert_equal_i(s_acks, 0);
 
@@ -134,7 +133,6 @@ void test_gt911__irq_before_ready(void) {
 
   s_status = 0x80;
   s_irq(s_irq_arg);
-  prv_fire_next();
   cl_assert_equal_i(s_samples, 2);
   cl_assert(!s_last.down);
   cl_assert(!s_home);
