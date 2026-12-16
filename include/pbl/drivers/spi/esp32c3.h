@@ -15,8 +15,9 @@
  * @brief @ref drivers_spi driver for GPSPI2, the general purpose SPI controller of the ESP32-C3.
  *
  * The controller runs from the APB clock, given as its clock, divided down to the highest rate
- * up to the device's. Transfers are moved through its 64-byte buffer by the CPU, polled, so they
- * complete before the transfer call returns. Chip selects are GPIOs; all of them are driven
+ * up to the device's. The CPU moves data through a 64-byte FIFO. With SPI_ESP32S3_TX_DMA,
+ * aligned long writes from internal SRAM use GDMA. Both paths poll for completion before
+ * returning. Chip selects are GPIOs; all of them are driven
  * inactive, high, when the bus comes up, so a device sharing the bus without a driver stays
  * deselected. SCLK, MOSI and MISO are routed through the GPIO matrix by the pin states.
  *
@@ -31,6 +32,9 @@
 struct pbl_spi_esp32c3_state {
   uint32_t max_hz;
   uint32_t fifo_timeout_us;
+#ifdef CONFIG_SPI_ESP32S3_TX_DMA
+  bool dma_failed;
+#endif
   uint32_t hz;
   uint32_t clock;
 };

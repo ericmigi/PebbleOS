@@ -25,6 +25,14 @@ config SPI_ESP32C3
       Support for GPSPI2, the general purpose SPI controller of the
       ESP32-C3, polled.
 
+config SPI_ESP32S3_TX_DMA
+    bool "ESP32-S3 SPI2 transmit DMA"
+    depends on SPI_ESP32C3 && SOC_ESP32S3
+    default y if BOARD_XTEINK_X4_PRO
+    help
+      Reserve GDMA transmit channel 0 for long writes from internal SRAM.
+      Short commands and full-duplex transfers still use the SPI FIFO.
+
 config SPI_NRF5
     bool "Nordic nRF5 SPI Controller"
     default y

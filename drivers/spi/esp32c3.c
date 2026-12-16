@@ -22,6 +22,13 @@
 // The register sync to the controller's clock domain takes a few of its cycles
 #define UPDATE_TIMEOUT_US 100U
 
+#ifdef CONFIG_SPI_ESP32S3_TX_DMA
+#define SYSTEM_SPI2_DMA PBL_BIT(22)
+#define SYSTEM_GDMA     PBL_BIT(6)
+#define SYSTEM_CLK1     (PBL_DT_REG_SYSTEM + 0x1cU)
+#define SYSTEM_RESET1   (PBL_DT_REG_SYSTEM + 0x24U)
+#endif
+
 // Clock divider: a prescaler of 1 to 16 and a counter of 2 to 64
 #define PRE_MAX 16U
 #define N_MIN   2U
@@ -105,6 +112,14 @@ static int prv_init(const struct pbl_spi_bus *bus) {
     }
   }
 
+#ifdef CONFIG_SPI_ESP32S3_TX_DMA
+  pbl_irq_lock();
+  pbl_modifyl(0, SYSTEM_SPI2_DMA, SYSTEM(PERIP_CLK_EN0));
+  pbl_modifyl(SYSTEM_SPI2_DMA, 0, SYSTEM(PERIP_RST_EN0));
+  pbl_modifyl(0, SYSTEM_GDMA, SYSTEM_CLK1);
+  pbl_modifyl(SYSTEM_GDMA, 0, SYSTEM_RESET1);
+  pbl_irq_unlock();
+#endif
   spi->state->max_hz = 0U;
 
   return pbl_pinctrl_select_state(&spi->pinctrl, PBL_PINCTRL_STATE_DEFAULT);
@@ -257,13 +272,101 @@ static int prv_chunk(const struct pbl_spi_esp32c3 *spi, const uint8_t *tx, uint8
   return 0;
 }
 
+#ifdef CONFIG_SPI_ESP32S3_TX_DMA
+// Only the TX half of channel 0 belongs to SPI2. RX is reserved for I2S0.
+#define GDMA_TX_EOF_MODE   PBL_BIT(3)
+#define SPI_DMA_UNDERRUN   PBL_BIT(1)
+#define DMA_RAM_START      0x3fc88000U
+#define DMA_RAM_END        0x3fd00000U
+#define GDMA_TX_CONF       (PBL_DT_REG_GDMA + 0x60U)
+#define GDMA_TX_INT_RAW    (PBL_DT_REG_GDMA + 0x68U)
+#define GDMA_TX_INT_CLEAR  (PBL_DT_REG_GDMA + 0x74U)
+#define GDMA_TX_LINK       (PBL_DT_REG_GDMA + 0x80U)
+#define GDMA_TX_PERIPH     (PBL_DT_REG_GDMA + 0xa8U)
+#define GDMA_TX_START      PBL_BIT(21)
+#define GDMA_TX_STOP       PBL_BIT(20)
+#define GDMA_TX_RESET      PBL_BIT(0)
+#define GDMA_TX_DESC_ERR   PBL_BIT(2)
+#define GDMA_TX_EOF        PBL_BIT(3)
+#define GDMA_TX_MAX        4092U
+#define SPI_DMA_TX         PBL_BIT(28)
+#define SPI_DMA_FIFO_RESET PBL_BIT(31)
+
+static int prv_dma_write(const struct pbl_spi_esp32c3 *spi, const uint8_t *src, uint32_t len) {
+  // SPI2 owns TX0 exclusively. Keep its descriptor in SRAM even for callers with PSRAM stacks.
+  static volatile struct {
+    uint32_t control;
+    const uint8_t *data;
+    void *next;
+  } desc;
+  desc.data = src;
+  desc.next = nullptr;
+  desc.control = PBL_BIT(31) | PBL_BIT(30) | (len << 12) | len; // DMA owner, EOF, length and size
+  const uint32_t user = prv_getreg(spi, ESP32C3_SPI_USER_OFFSET);
+  prv_putreg(spi, ESP32C3_SPI_USER_OFFSET, user & ~(SPI_USER_USR_MISO | SPI_USER_DOUTDIN));
+  prv_putreg(spi, ESP32C3_SPI_DMA_CONF_OFFSET, SPI_DMA_FIFO_RESET);
+  prv_putreg(spi, ESP32C3_SPI_DMA_CONF_OFFSET, SPI_DMA_TX);
+  prv_putreg(spi, ESP32C3_SPI_MS_DLEN_OFFSET, len * 8U - 1U);
+  prv_putreg(spi, ESP32C3_SPI_CMD_OFFSET, SPI_CMD_UPDATE);
+  int ret = PBL_POLL_BUSY_US(!(prv_getreg(spi, ESP32C3_SPI_CMD_OFFSET) & SPI_CMD_UPDATE), 0U,
+                             UPDATE_TIMEOUT_US);
+  if (!ret) {
+    pbl_writel(GDMA_TX_RESET, GDMA_TX_CONF);
+    pbl_writel(GDMA_TX_EOF_MODE, GDMA_TX_CONF);
+    pbl_writel(0, GDMA_TX_PERIPH); // SPI2
+    pbl_writel(UINT32_MAX, GDMA_TX_INT_CLEAR);
+    prv_putreg(spi, ESP32C3_SPI_DMA_INT_CLR_OFFSET, UINT32_MAX);
+    __asm__ volatile("memw" ::: "memory");
+    pbl_writel(((uintptr_t)&desc & 0xfffffU) | GDMA_TX_START, GDMA_TX_LINK);
+    // Give the FIFO time to fill before starting SPI2 at 40 MHz.
+    pbl_busy_wait_us(2);
+    prv_putreg(spi, ESP32C3_SPI_CMD_OFFSET, SPI_CMD_USR);
+    const uint32_t timeout = 200U + (uint64_t)len * 16000000U / spi->state->hz;
+    ret = PBL_POLL_BUSY_US(prv_getreg(spi, ESP32C3_SPI_DMA_INT_RAW_OFFSET) & SPI_INT_TRANS_DONE, 0U,
+                           timeout);
+    uint32_t status = pbl_readl(GDMA_TX_INT_RAW);
+    if (!ret && ((status & (GDMA_TX_EOF | GDMA_TX_DESC_ERR)) != GDMA_TX_EOF ||
+                 (prv_getreg(spi, ESP32C3_SPI_DMA_INT_RAW_OFFSET) & SPI_DMA_UNDERRUN))) {
+      ret = -EIO;
+    }
+    if (ret) {
+      pbl_writel(GDMA_TX_STOP, GDMA_TX_LINK);
+    }
+    pbl_writel(GDMA_TX_RESET, GDMA_TX_CONF);
+    pbl_writel(0, GDMA_TX_CONF);
+    pbl_writel(UINT32_MAX, GDMA_TX_INT_CLEAR);
+  }
+  prv_putreg(spi, ESP32C3_SPI_DMA_CONF_OFFSET, 0);
+  prv_putreg(spi, ESP32C3_SPI_USER_OFFSET, user);
+  return ret;
+}
+#endif
+
 // Polled: the transfer is over, and reported, before this returns
 static int prv_start(const struct pbl_spi_bus *bus, const struct pbl_spi_xfer *xfer) {
   const struct pbl_spi_esp32c3 *spi = prv_spi(bus);
   const uint8_t *tx = xfer->tx_buf;
   uint8_t *rx = xfer->rx_buf;
 
-  for (uint32_t pos = 0U; pos < xfer->len; pos += ESP32C3_SPI_BUF_LEN) {
+  uint32_t pos = 0;
+#ifdef CONFIG_SPI_ESP32S3_TX_DMA
+  const uintptr_t addr = (uintptr_t)tx;
+  if (!spi->state->dma_failed && !rx && addr >= DMA_RAM_START && addr < DMA_RAM_END &&
+      !(addr & 3U) && xfer->len <= DMA_RAM_END - addr && spi->state->hz >= 1000000U) {
+    while (xfer->len - pos >= 256U) {
+      const uint32_t len = PBL_MIN((xfer->len - pos) & ~3U, GDMA_TX_MAX);
+      int ret = prv_dma_write(spi, tx + pos, len);
+      if (ret) {
+        // The device may already have consumed a prefix. Only fall back on later transfers.
+        spi->state->dma_failed = true;
+        prv_reset(spi);
+        return ret;
+      }
+      pos += len;
+    }
+  }
+#endif
+  for (; pos < xfer->len; pos += ESP32C3_SPI_BUF_LEN) {
     uint32_t len = PBL_MIN(xfer->len - pos, ESP32C3_SPI_BUF_LEN);
     int ret;
 
