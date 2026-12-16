@@ -113,8 +113,29 @@ void event_service_subscribe_from_kernel_main(PebbleSubscriptionEvent *subscript
   prv_event_service_subscribe(subscription);
 }
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+static bool prv_same_move(const void *last, const void *next) {
+  const PebbleEvent *prev = last;
+  const PebbleEvent *move = next;
+  return prev->type == PEBBLE_TOUCH_EVENT && prev->touch.event.type == TouchEvent_PositionUpdate &&
+         prev->touch.event.non_navigational == move->touch.event.non_navigational;
+}
+#endif
+
 static bool prv_event_service_send_event(struct pbl_msgq *queue, PebbleEvent *e) {
   PBL_ASSERTN(queue != nullptr);
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  // Keep the newest velocity samples when the app is busy. Interleaved
+  // phone callbacks can prevent merging, so reserve half the queue for
+  // non-replaceable events including touchdown and liftoff.
+  if (e->type == PEBBLE_TOUCH_EVENT && e->touch.event.type == TouchEvent_PositionUpdate &&
+      pbl_msgq_num_used(queue) >= 8) {
+    if (pbl_msgq_coalesce_tail(queue, e, prv_same_move) ||
+        pbl_msgq_num_free(queue) <= queue->max_msgs / 2) {
+      return true;
+    }
+  }
+#endif
   bool success = (pbl_msgq_put(queue, e, PBL_NO_WAIT) == 0);
   return success;
 }

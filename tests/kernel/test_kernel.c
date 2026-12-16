@@ -560,6 +560,29 @@ void test_kernel__msgq_blocks_full_and_empty(void) {
   cl_assert_equal_s(s_trace, "12abc3d4");
 }
 
+static bool prv_newer_int(const void *last, const void *next) {
+  return *(const int *)next > *(const int *)last;
+}
+
+void test_kernel__msgq_coalesce_tail_preserves_order(void) {
+  int buf[2];
+  struct pbl_msgq q;
+  pbl_msgq_init(&q, buf, sizeof(int), 2);
+  int v = 1;
+  cl_assert(!pbl_msgq_coalesce_tail(&q, &v, prv_newer_int));
+  cl_assert_equal_i(pbl_msgq_put(&q, &v, PBL_NO_WAIT), 0);
+  v = 2;
+  cl_assert_equal_i(pbl_msgq_put(&q, &v, PBL_NO_WAIT), 0);
+  cl_assert(!pbl_msgq_coalesce_tail(&q, &v, prv_newer_int));
+  v = 3;
+  cl_assert(pbl_msgq_coalesce_tail(&q, &v, prv_newer_int));
+  cl_assert_equal_i(pbl_msgq_num_used(&q), 2);
+  cl_assert_equal_i(pbl_msgq_get(&q, &v, PBL_NO_WAIT), 0);
+  cl_assert_equal_i(v, 2);
+  cl_assert_equal_i(pbl_msgq_get(&q, &v, PBL_NO_WAIT), 0);
+  cl_assert_equal_i(v, 3);
+}
+
 void test_kernel__msgq_front_peek_purge(void) {
   int buf[3];
   struct pbl_msgq q;

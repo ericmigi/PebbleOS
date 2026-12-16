@@ -158,6 +158,11 @@ int pbl_msgq_get(struct pbl_msgq *q, void *msg, pbl_timeout_t timeout);
  * @retval -EBUSY Empty.
  */
 int pbl_msgq_peek(struct pbl_msgq *q, void *msg);
+
+/** If the last two messages match the incoming message, retain the newest pair.
+ * The predicate runs with IRQs locked. */
+bool pbl_msgq_coalesce_tail(struct pbl_msgq *q, const void *msg,
+                            bool (*matches)(const void *last, const void *msg));
 /**
  * @brief Discard every message.
  *

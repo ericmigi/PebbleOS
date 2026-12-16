@@ -106,6 +106,24 @@ int pbl_msgq_peek(struct pbl_msgq *q, void *msg) {
   return rc;
 }
 
+bool pbl_msgq_coalesce_tail(struct pbl_msgq *q, const void *msg,
+                            bool (*matches)(const void *last, const void *msg)) {
+  unsigned int key = arch_irq_lock();
+  bool replaced = false;
+  if (q->backend.count >= 2) {
+    uint32_t index = q->backend.tail ? q->backend.tail - 1 : q->max_msgs - 1;
+    void *last = prv_slot(q, index);
+    void *prev = prv_slot(q, index ? index - 1 : q->max_msgs - 1);
+    if (matches(last, msg) && matches(prev, msg)) {
+      memcpy(prev, last, q->msg_size);
+      memcpy(last, msg, q->msg_size);
+      replaced = true;
+    }
+  }
+  arch_irq_unlock(key);
+  return replaced;
+}
+
 void pbl_msgq_purge(struct pbl_msgq *q) {
   unsigned int key = arch_irq_lock();
   q->backend.head = q->backend.tail = q->backend.count = 0;
