@@ -65,6 +65,7 @@ struct epd_fast_gray_config {
   /* Mono-mode parameters (used in EPD_FAST_PLAN_MONO_FULL and EPD_FAST_PLAN_MONO_TILED). */
   uint8_t mono_black_pulses;
   uint8_t mono_white_pulses;
+  uint8_t video_pulses; // Optional split drive for continuous video.
 };
 
 #define EPD_FAST_GRAY_CONFIG_DEFAULT                                  \
@@ -151,6 +152,8 @@ struct epd_fast_plan {
   uint16_t mono_y1;
   uint32_t mono_row_active[EPD_FAST_MONO_ROW_WORDS];
   bool mono_plane3_used;
+  bool mono_multi_pulse;
+  bool scrolling;
   uint32_t pending;
   bool hold_end_pending;
   bool seeded;

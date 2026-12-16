@@ -97,6 +97,9 @@ void test_epd_fast_plan__reader_motion_drives_only_gray_or_changed_pixels(void) 
   cfg.mono_black_pulses = cfg.mono_white_pulses = 1;
   cfg.pair_hold = false;
   cfg.no_trailing_hold = true;
+  cfg.video_pulses = 16;
+  cl_assert(!epd_fast_plan_init(&p, EPD_FAST_PLAN_GRAY_FULL, TW, TH, 0, &cfg, &mem));
+  cfg.video_pulses = 7;
   cl_assert(epd_fast_plan_init(&p, EPD_FAST_PLAN_GRAY_FULL, TW, TH, 0, &cfg, &mem));
 
   // Exercise every packed shade combination, including both nibbles of the output byte.
@@ -313,6 +316,76 @@ void test_epd_fast_plan__seed_from_target_refines_gray(void) {
   cl_assert_equal_i(p.pending, 2);
   prv_drive_until_idle(&p, nullptr, nullptr);
   cl_assert_equal_i(p.slots_free, 4);
+}
+
+void test_epd_fast_plan__scroll_source_survives_reversals_and_skipped_rows(void) {
+  alignas(4) uint8_t target[EPD_FAST_MONO_BYTES(TW, TH)];
+  alignas(4) uint8_t counts[4U * EPD_FAST_MONO_BYTES(TW, TH)];
+  const struct epd_fast_plan_buffers mem = {.target = target, .mono_counts = counts};
+  struct epd_fast_plan p;
+  cl_assert(epd_fast_plan_init(&p, EPD_FAST_PLAN_MONO_FULL, TW, TH, 0, nullptr, &mem));
+  p.cfg.mono_black_pulses = p.cfg.mono_white_pulses = 1;
+  p.cfg.no_trailing_hold = true;
+  p.cfg.pair_hold = false;
+  uint8_t source[sizeof(target)], black[sizeof(target)], white[sizeof(target)];
+  for (unsigned i = 0; i < sizeof(source); i++) {
+    source[i] = (uint8_t)(i * 37);
+  }
+  epd_fast_plan_seed_binary(&p, source);
+  for (int frame = 0; frame < 32; frame++) {
+    // Revisit a band after intervening frames with no changes to it.
+    for (int y = frame % 3; y < TH; y += 3) {
+      alignas(4) uint8_t row[TW / 8];
+      memcpy(row, source + y * sizeof(row), sizeof(row));
+      row[y % sizeof(row)] ^= 0x99;
+      cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&p, y, row), 4);
+    }
+    epd_fast_plan_emit_band(&p, 0, TH, false, black, white);
+    for (unsigned i = 0; i < sizeof(target); i++) {
+      // The first scroll scan reconstructs its source from the target and drive masks.
+      cl_assert_equal_i(target[i] ^ (black[i] | white[i]), source[i]);
+      cl_assert_equal_i(black[i], source[i] & ~target[i]);
+      cl_assert_equal_i(white[i], ~source[i] & target[i]);
+    }
+    epd_fast_plan_commit(&p, true, false);
+    cl_assert(!epd_fast_plan_busy(&p));
+    memcpy(source, target, sizeof(source));
+  }
+}
+
+void test_epd_fast_plan__one_pulse_reuses_rows_and_changes_dose(void) {
+  uint8_t target[EPD_FAST_MONO_BYTES(TW, TH)];
+  uint8_t counts[4U * EPD_FAST_MONO_BYTES(TW, TH)];
+  struct epd_fast_plan p;
+  const struct epd_fast_plan_buffers mem = {.target = target, .mono_counts = counts};
+  cl_assert(epd_fast_plan_init(&p, EPD_FAST_PLAN_MONO_FULL, TW, TH, 0U, nullptr, &mem));
+  uint8_t bin[EPD_FAST_MONO_BYTES(TW, TH)];
+  memset(bin, 0xff, sizeof(bin));
+  epd_fast_plan_seed_binary(&p, bin);
+  p.cfg.mono_black_pulses = p.cfg.mono_white_pulses = 1;
+  uint8_t row[TW / 8], blk[TW / 8], wht[TW / 8];
+  memset(row, 0xff, sizeof(row));
+  row[0] = 0;
+  cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&p, 1, row), 8);
+  epd_fast_plan_commit(&p, true, false);
+  cl_assert_equal_i(p.pending, 0);
+  row[0] = 0x80;
+  epd_fast_plan_submit_row_1bpp(&p, 1, row);
+  row[1] = 0xfe;
+  epd_fast_plan_submit_row_1bpp(&p, 1, row);
+  cl_assert_equal_i(p.pending, 2);
+  epd_fast_plan_emit_band(&p, 1, 1, false, blk, wht);
+  cl_assert_equal_i(wht[0], 0x80);
+  cl_assert_equal_i(blk[0], 0);
+  cl_assert_equal_i(blk[1], 1);
+  epd_fast_plan_commit(&p, true, false);
+  p.cfg.mono_black_pulses = 2;
+  row[2] = 0xfe;
+  epd_fast_plan_submit_row_1bpp(&p, 1, row);
+  epd_fast_plan_commit(&p, true, false);
+  cl_assert_equal_i(p.pending, 1);
+  epd_fast_plan_commit(&p, true, false);
+  cl_assert_equal_i(p.pending, 0);
 }
 
 void test_epd_fast_plan__mono_full_bit_sliced_and_reversal(void) {

@@ -165,7 +165,7 @@ bool epd_fast_gray_config_valid(const struct epd_fast_gray_config *cfg) {
     return false;
   }
   if (cfg->mono_black_pulses == 0U || cfg->mono_black_pulses > 15U ||
-      cfg->mono_white_pulses == 0U || cfg->mono_white_pulses > 15U) {
+      cfg->mono_white_pulses == 0U || cfg->mono_white_pulses > 15U || cfg->video_pulses > 15U) {
     return false;
   }
   for (unsigned a = 0; a < 4U; ++a) {
@@ -350,6 +350,7 @@ void epd_fast_plan_seed_binary(struct epd_fast_plan *p, const uint8_t *binary_1b
     p->mono_y0 = p->height;
     p->mono_y1 = 0U;
     p->mono_plane3_used = false;
+    p->mono_multi_pulse = p->height > EPD_FAST_MONO_ROW_BITS;
     p->seeded = true;
     return;
   }
@@ -490,6 +491,7 @@ void epd_fast_plan_begin_motion(struct epd_fast_plan *p) {
   p->mono_y0 = p->height;
   p->mono_y1 = 0;
   p->mono_plane3_used = false;
+  p->mono_multi_pulse = p->height > EPD_FAST_MONO_ROW_BITS;
   memset(p->mono_row_active, 0, sizeof(p->mono_row_active));
   memset(p->mem.mono_counts + bytes, 0, 3 * bytes);
   // Read two packed bytes before writing one, so the target can shrink in place.
@@ -526,6 +528,55 @@ static uint32_t prv_mono_submit_row(struct epd_fast_plan *p, uint16_t y, const u
   }
   const uint8_t bp = p->cfg.mono_black_pulses;
   const uint8_t wp = p->cfg.mono_white_pulses;
+  // A one-pulse transition needs only a dirty bit. Keep the general counters until
+  // every pending multi-pulse transition has drained, even after a dose change.
+  const bool fresh = !prv_mono_row_is_set(p, y);
+  if (bp != 1U || wp != 1U) {
+    p->mono_multi_pulse = true;
+  }
+  if (!p->mono_multi_pulse &&
+      (((uintptr_t)dst | (uintptr_t)row_1bpp | (uintptr_t)p->mem.mono_counts | p->row_bytes) &
+       3U) == 0) {
+    uint8_t *bits = __builtin_assume_aligned(p->mem.mono_counts + row_off, 4);
+    dst = __builtin_assume_aligned(dst, 4);
+    row_1bpp = __builtin_assume_aligned(row_1bpp, 4);
+    uint32_t changed = 0;
+    for (unsigned i = 0; i < p->row_bytes; i += 4) {
+      uint32_t old, next, active;
+      memcpy(&old, dst + i, 4);
+      memcpy(&next, row_1bpp + i, 4);
+      uint32_t diff = old ^ next;
+      if (fresh) {
+        memcpy(bits + i, &diff, 4);
+        if (diff) {
+          changed += __builtin_popcount(diff);
+        }
+        continue;
+      }
+      if (!diff) {
+        continue;
+      }
+      memcpy(&active, bits + i, 4);
+      unsigned n = __builtin_popcount(diff);
+      changed += n;
+      p->pending += active ? __builtin_popcount(diff & ~active) : n;
+      active |= diff;
+      memcpy(bits + i, &active, 4);
+      memcpy(dst + i, &next, 4);
+    }
+    if (fresh) {
+      memcpy(dst, row_1bpp, p->row_bytes);
+      p->pending += changed;
+    }
+    p->stats.retargets += changed;
+    prv_mono_row_set(p, y);
+    p->mono_y0 = p->mono_y0 < y ? p->mono_y0 : y;
+    p->mono_y1 = p->mono_y1 > y ? p->mono_y1 : y;
+    return changed;
+  }
+  if (fresh) {
+    memset(p->mem.mono_counts + row_off, 0, p->row_bytes);
+  }
   if (bp > 7U || wp > 7U) {
     p->mono_plane3_used = true;
   }
@@ -1050,6 +1101,23 @@ static inline uint32_t prv_emit_row_mono(const struct epd_fast_plan *p, uint16_t
   const uint8_t *c2 = c1 + plane_sz;
   const uint8_t *c3 = c2 + plane_sz;
   const uint8_t *tgt = p->mem.target + row_off;
+  if (!p->mono_multi_pulse && !follow && blk && wht &&
+      (((uintptr_t)c0 | (uintptr_t)tgt | (uintptr_t)blk | (uintptr_t)wht | p->row_bytes) & 3U) ==
+          0) {
+    c0 = __builtin_assume_aligned(c0, 4);
+    tgt = __builtin_assume_aligned(tgt, 4);
+    blk = __builtin_assume_aligned(blk, 4);
+    wht = __builtin_assume_aligned(wht, 4);
+    for (unsigned i = 0; i < p->row_bytes; i += 4) {
+      uint32_t active, value;
+      memcpy(&active, c0 + i, 4);
+      memcpy(&value, tgt + i, 4);
+      uint32_t b = active & ~value, w = active & value;
+      memcpy(blk + i, &b, 4);
+      memcpy(wht + i, &w, 4);
+    }
+    return 0;
+  }
   /* For MONO, K->W is bit 3 and W->K is bit 12 in hold_mask. */
   const bool allow_w_follow = (p->cfg.hold_mask & (1U << 3)) == 0U;
   const bool allow_b_follow = (p->cfg.hold_mask & (1U << 12)) == 0U;
@@ -1544,6 +1612,12 @@ void epd_fast_plan_commit(struct epd_fast_plan *p, bool had_primary_drive, bool 
         }
       }
     }
+  } else if (!p->mono_multi_pulse) {
+    // The next submit overwrites every byte of a newly active row.
+    memset(p->mono_row_active, 0, sizeof(p->mono_row_active));
+    p->pending = 0;
+    p->mono_y0 = p->height;
+    p->mono_y1 = 0;
   } else {
     /* EPD_FAST_PLAN_MONO_FULL: 32-pixel word bit-sliced decrement across active rows only. */
     const uint32_t plane_sz = (uint32_t)p->row_bytes * p->height;
@@ -1695,6 +1769,9 @@ void epd_fast_plan_commit(struct epd_fast_plan *p, bool had_primary_drive, bool 
         }
       }
     }
+    if (!new_pending) {
+      p->mono_multi_pulse = p->height > EPD_FAST_MONO_ROW_BITS;
+    }
     if (use_p3 && any_c3 == 0U) {
       p->mono_plane3_used = false;
     }
@@ -1816,6 +1893,7 @@ void epd_fast_plan_seed_from_target(struct epd_fast_plan *p) {
     p->mono_y0 = p->height;
     p->mono_y1 = 0U;
     p->mono_plane3_used = false;
+    p->mono_multi_pulse = p->height > EPD_FAST_MONO_ROW_BITS;
     p->seeded = true;
     return;
   }

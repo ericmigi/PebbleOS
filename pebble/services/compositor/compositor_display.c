@@ -511,12 +511,22 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
 #ifdef CONFIG_READER_GREY
   // The panel planner seeds a binary image and refines the same target automatically.
   bool scrolling = false;
+#ifdef CONFIG_DISPLAY_UC8279_X4
+  const bool video = !prv_system_ui() && app_manager_is_watchface_running();
+#endif
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
   // Keep the fling on the same fast path after the finger lifts.
   const uint64_t now = pbl_uptime_ms();
   scrolling = !grey && (navigation || now < s_scroll_until);
 #ifdef CONFIG_TOUCH
   scrolling |= !grey && s_detail_frame.app && reader_menu_in_motion();
+#endif
+#ifdef CONFIG_DISPLAY_UC8279_X4
+  // A watchface launched during a fling must still get its stock entry frame.
+  if (video) {
+    scrolling = false;
+    s_scroll_until = 0;
+  }
 #endif
   if (scrolling) {
     s_scroll_until = now + 300;
@@ -546,6 +556,10 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
 #ifdef WATCHFACE_FRAMES
 #ifdef CONFIG_READER_GREY
     .continuous = scrolling || prv_frame_continuous(grey),
+#ifdef CONFIG_DISPLAY_UC8279_X4
+    .video = video,
+    .scrolling = scrolling && !prv_app_fast_active(),
+#endif
 #else
     .continuous = prv_frame_continuous(grey),
 #endif

@@ -13,6 +13,7 @@
 #include <applib/app_malloc.h>
 #include <applib/app_timer.h>
 #include <applib/graphics/graphics.h>
+#include <applib/graphics/graphics_private.h>
 #include <applib/graphics/gtypes.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/window.h>
@@ -92,6 +93,49 @@ static void prv_schedule_next(WaterfallData *data) {
   data->timer = app_timer_register(FRAME_MS, prv_frame, nullptr);
 }
 
+#ifdef CONFIG_READER_GREY
+// Each four-pixel stream occupies half a byte. Write in display row order so
+// advancing all 120 streams takes a single sequential pass through PSRAM.
+static bool prv_render_streams(GContext *ctx, WaterfallData *ws, uint32_t clear_base,
+                               uint32_t new_base) {
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) {
+    return false;
+  }
+  const GRect bounds = gbitmap_get_bounds(fb);
+  if (gbitmap_get_format(fb) != GBitmapFormat1Bit || bounds.size.w != 480 || bounds.size.h != 800) {
+    graphics_release_frame_buffer(ctx, fb);
+    return false;
+  }
+  uint16_t clear[MAX_FALL_COLS], pour[MAX_FALL_COLS];
+  for (int i = 0; i < MAX_FALL_COLS; i++) {
+    clear[i] = (clear_base * ws->clear_speed[i] * 800U) >> 16;
+    pour[i] = PBL_MIN(clear[i], (new_base * ws->new_speed[i] * 800U) >> 16);
+  }
+  for (int y = 0; y < 800; y++) {
+    uint8_t *row = gbitmap_get_data_row_info(fb, y).data;
+    if (y >= 398 && y < 402) {
+      memset(row, 0, 60);
+      continue;
+    }
+    const int gr = y / 80;
+    for (int gc = 0; gc < 12; gc++) {
+      uint8_t old = ws->old_grid[gc][gr] ? 0xff : 0;
+      uint8_t next = ws->new_grid[gc][gr] ? 0xff : 0;
+      for (int k = 0; k < 5; k++) {
+        int i = gc * 10 + k * 2;
+        uint8_t lo = y < pour[i] ? next : (y >= clear[i] ? old : 0);
+        uint8_t hi = y < pour[i + 1] ? next : (y >= clear[i + 1] ? old : 0);
+        row[i / 2] = (lo & 0x0f) | (hi & 0xf0);
+      }
+      row[gc * 5] &= (gc && gc % 3 == 0) ? 0xf0 : 0xfe;
+    }
+  }
+  graphics_release_frame_buffer(ctx, fb);
+  return true;
+}
+#endif
+
 static void prv_update(Layer *layer, GContext *ctx) {
   WaterfallData *ws = app_state_get_user_data();
   const GRect bounds = layer->bounds;
@@ -133,6 +177,12 @@ static void prv_update(Layer *layer, GContext *ctx) {
   const uint32_t clear_base = clear_p >> 2;
   const uint32_t new_base = new_p >> 2;
 
+#ifdef CONFIG_READER_GREY
+  if (w == 480 && h == 800 && prv_render_streams(ctx, ws, clear_base, new_base)) {
+    prv_schedule_next(ws);
+    return;
+  }
+#endif
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, &bounds);
   graphics_context_set_fill_color(ctx, GColorWhite);

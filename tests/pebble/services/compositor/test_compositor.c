@@ -436,6 +436,13 @@ void test_compositor__watchface_render_busy(void) {
   s_display_update_in_progress = false;
   prv_handle_display_update_complete(true /* success */);
 #ifdef CONFIG_SERVICE_COMPOSITOR_COALESCE_FRAMES
+#ifdef CONFIG_READER_GREY
+  cl_assert_equal_i(s_last_event.type, PEBBLE_RENDER_REQUEST_EVENT);
+  cl_assert(s_last_event.render.reuse_frame);
+  cl_assert(!s_last_event.render.coalesced);
+  compositor_app_render_ready();
+  cl_assert_equal_i(s_framebuffer_data[0], 7);
+#else
   // Coalesced watchfaces request a fresh VSYNC redraw guarded by the coalesced flag.
   cl_assert_equal_i(s_count_display_update, 0);
   cl_assert_equal_i(s_last_event.type, PEBBLE_RENDER_REQUEST_EVENT);
@@ -444,6 +451,7 @@ void test_compositor__watchface_render_busy(void) {
   s_app_framebuffer_data[0] = 8;
   compositor_app_render_ready();
   cl_assert_equal_i(s_framebuffer_data[0], 8);
+#endif
 #endif
   cl_assert_equal_i(s_count_display_update, 1);
 }

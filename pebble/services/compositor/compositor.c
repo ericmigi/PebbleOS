@@ -448,9 +448,14 @@ PBL_T_STATIC void prv_handle_display_update_complete(bool success) {
 #ifdef CONFIG_SERVICE_COMPOSITOR_COALESCE_FRAMES
   if (s_app_redraw_after_flush && !compositor_display_update_in_progress()) {
     s_app_redraw_after_flush = false;
+#ifdef CONFIG_READER_GREY
+    // Use the latest completed frame while the next scan is underway.
+    prv_send_app_render_request(true, false);
+#else
     /* Re-render animated watchfaces at VSYNC with fresh timestamps; reuse static app frames. */
     const bool watchface = app_manager_is_watchface_running();
     prv_send_app_render_request(!watchface, watchface);
+#endif
   }
 #endif
   prv_notify_frozen();

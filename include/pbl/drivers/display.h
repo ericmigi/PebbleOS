@@ -132,6 +132,10 @@ struct pbl_display_buffer {
   const struct pbl_display_detail *detail;
   /** Keep a live monochrome image visible during maintenance when the controller permits it. */
   bool continuous;
+  /** Animated content whose pixels may settle over successive short scans. */
+  bool video;
+  /** A touch drag or fling that can reuse the previous binary frame. */
+  bool scrolling;
   /** Built-in interactive app or launcher, excluding watchfaces and diagnostic draws. */
   bool system_ui;
   /** A built-in menu drew a new cursor position in response to navigation input. */

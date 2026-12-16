@@ -409,7 +409,7 @@ static uint32_t prv_ingest_buffer(struct epd_fast *eng, const struct pbl_display
   }
 
   /* PBL_DISPLAY_FORMAT_MONO (with optional 4-level text detail overlay in 4-shade modes). */
-  uint8_t msb_row[128];
+  alignas(4) uint8_t msb_row[128];
   uint8_t detail_row[256];
   uint8_t row_2bpp[256];
   const bool mono_plan =
@@ -1310,13 +1310,24 @@ enum epd_fast_submit_result epd_fast_submit(struct epd_fast *eng,
     need_clean = true;
   }
   if (plan->mem.pixels && plan->mem.mono_counts && eng->du_enabled) {
-    if (!need_clean && buf->continuous && plan->mode == EPD_FAST_PLAN_GRAY_FULL && !eng->du_pending) {
+    const uint8_t pulses = buf->video ? plan->cfg.video_pulses : 1U;
+    const bool change_drive = plan->scrolling != buf->scrolling ||
+                              (plan->cfg.video_pulses && (plan->cfg.mono_white_pulses != pulses ||
+                                                          plan->cfg.mono_black_pulses != pulses));
+    if (!need_clean && buf->continuous && plan->mode == EPD_FAST_PLAN_GRAY_FULL &&
+        !eng->du_pending) {
+      if (plan->cfg.video_pulses) {
+        plan->cfg.mono_white_pulses = plan->cfg.mono_black_pulses = pulses;
+      }
+      plan->scrolling = buf->scrolling;
       epd_fast_plan_begin_motion(plan);
       erase_grey = plan->pending != 0;
       eng->fast_dirty = true;
-    } else if (!buf->continuous && plan->mode == EPD_FAST_PLAN_MONO_FULL) {
-      // Both a full clean and a DU replace the entire target after motion.
+    } else if (plan->mode == EPD_FAST_PLAN_MONO_FULL && (!buf->continuous || change_drive)) {
+      // A swipe can replace a watchface without an idle frame. Reset both
+      // controller planes before switching between images and pulse masks.
       plan->mode = EPD_FAST_PLAN_GRAY_FULL;
+      plan->scrolling = false;
       if (!need_clean) {
         eng->du_force_clear = true;
         eng->du_pending = true;

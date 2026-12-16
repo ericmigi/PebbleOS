@@ -8,6 +8,9 @@
 
 #include <pbl/kernel/time.h>
 #include <pbl/services/clock.h>
+#ifdef CONFIG_READER_GREY
+#include <pbl/services/compositor/compositor_private.h>
+#endif
 #include <pbl/util/math.h>
 #include <pbl/util/trig.h>
 
@@ -289,7 +292,14 @@ static void prv_main(void) {
   layer_set_update_proc(&window->layer, prv_update);
   app_window_stack_push(window, false /* animated */);
 
+#ifdef CONFIG_READER_GREY
+  // Keep the clock text on the same binary scan as the moving graphics.
+  compositor_display_set_app_fast(true);
+#endif
   app_event_loop();
+#ifdef CONFIG_READER_GREY
+  compositor_display_set_app_fast(false);
+#endif
 }
 
 const PebbleProcessMd *vortex_face_get_app_info(void) {
