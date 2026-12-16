@@ -418,12 +418,13 @@ static bool search_forward(struct pbl_settings_raw_iter *iter, const uint8_t *ke
 }
 
 static int cleanup_partial_transactions(struct pbl_settings_file *file) {
+  // Recovery runs before compute_stats. Preserve the allocation until live bytes are known.
   for (pbl_settings__raw_iter_begin(&file->iter); !pbl_settings__raw_iter_end(&file->iter);
        pbl_settings__raw_iter_next(&file->iter)) {
     if (partially_written(&file->iter.hdr)) {
       // Compact will remove partially written records. We could be smarter,
       // but this is something of an edge case.
-      return pbl_settings_compact(file);
+      return pbl_settings_rewrite_filtered(file, nullptr, nullptr);
     }
 
     if (!partially_overwritten(&file->iter.hdr)) {
@@ -435,7 +436,7 @@ static int cleanup_partial_transactions(struct pbl_settings_file *file) {
     uint8_t key[file->iter.hdr.key_len];
     pbl_settings__raw_iter_read_key(&file->iter, key);
     pbl_settings__raw_iter_next(&file->iter); // Skip the current record
-    bool found_another = search_forward(&file->iter, key, file->iter.hdr.key_len);
+    bool found_another = search_forward(&file->iter, key, sizeof(key));
 
     if (!found_another) {
       // No other file->iter.hdr found, we must have rebooted in the middle of
@@ -443,7 +444,7 @@ static int cleanup_partial_transactions(struct pbl_settings_file *file) {
       // previous record while clearing the overwrite bits for us, so that we
       // can still find the previous record. We could be smarter here, but
       // this should happen pretty rarely.
-      return pbl_settings_compact(file);
+      return pbl_settings_rewrite_filtered(file, nullptr, nullptr);
     }
 
     // The overwrite completed, we just rebooted before getting a chance

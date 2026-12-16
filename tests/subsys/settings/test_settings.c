@@ -680,6 +680,29 @@ void test_settings__growable_enforces_cap(void) {
 }
 
 // Test that closing and reopening a grown file preserves its size and data.
+void test_settings__growable_recovery_preserves_records(void) {
+  struct pbl_settings_file file;
+  cl_must_pass(pbl_settings_open_growable(&file, "/recover", 32768, 2048));
+  uint8_t value[256] = {0};
+  for (uint8_t i = 0; i < 48; i++) {
+    value[0] = i;
+    cl_must_pass(pbl_settings_set(&file, &i, 1, value, sizeof(value)));
+  }
+
+  // Simulate a reset between marking the old record and writing its replacement.
+  pbl_settings__raw_iter_begin(&file.iter);
+  file.iter.hdr.flags &= ~SETTINGS_FLAG_OVERWRITE_STARTED;
+  pbl_settings__raw_iter_write_header(&file.iter, &file.iter.hdr);
+  pbl_settings_close(&file);
+
+  cl_must_pass(pbl_settings_open_growable(&file, "/recover", 32768, 2048));
+  for (uint8_t i = 0; i < 48; i++) {
+    value[0] = i;
+    verify(&file, &i, 1, value, sizeof(value));
+  }
+  pbl_settings_close(&file);
+}
+
 void test_settings__growable_reopen(void) {
   printf("\nTesting growable file reopen after growth...\n");
 
