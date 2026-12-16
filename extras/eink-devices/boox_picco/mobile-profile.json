@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "displayName": "BOOX Picco",
+  "board": "picco",
+  "protocolNumber": 15,
+  "nativePlatform": "boox_picco",
+  "compatiblePlatforms": ["flint", "diorite", "aplite"],
+  "storePlatform": "flint"
+}

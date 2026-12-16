@@ -10,7 +10,7 @@ config FLASH_BASE
 
 # The Pro's two system-resource banks end at 6 MiB.
 config FLASH_SIZE
-    default 0x600000 if (BOARD_XTEINK_X4_PRO || BOARD_QEMU_ESP32S3) && MMAP_RESOURCES
+    default 0x600000 if (BOARD_XTEINK_X4_PRO || BOARD_BOOX_PICCO || BOARD_QEMU_ESP32S3) && MMAP_RESOURCES
     default 0x400000
 
 config XTENSA_CODE_ALIAS_OFFSET

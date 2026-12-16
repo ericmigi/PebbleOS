@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Core Devices LLC
 # SPDX-License-Identifier: Apache-2.0
 
-# Simulated roles for peripherals awaiting ESP32-S3 hardware drivers
+# Board-specific peripheral roles
 als:
   symbol: SIM_ALS
   include: pbl/drivers/als/sim.h
@@ -15,5 +15,5 @@ die_temp:
   symbol: SIM_TEMP
   include: pbl/drivers/temp/sim.h
 charger:
-  symbol: SIM_CHARGER
-  include: pbl/drivers/charger/sim.h
+  symbol: PICCO_CHARGER
+  include: pbl/drivers/charger/picco.h

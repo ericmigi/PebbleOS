@@ -232,7 +232,16 @@ pbl configure --board boox_picco -b build-picco
 pbl build -b build-picco
 ```
 
-Picco is outside the prerelease build matrix and hardware testing is still open.
+For the dual-runtime build, follow the [Reader instructions](../xteink/reader/README.md).
+The PebbleOS boot stub sets up SRAM2 and maps both resource banks. Update
+it together with the firmware when upgrading from a build without those settings.
+
+Import the [BOOX Picco profile](boox_picco/mobile-profile.json) in CoreApp,
+then select Add Watch while PebbleOS is running. The BLE advertisement uses
+board marker `picco` and protocol 15. CoreApp reserves `xteinkx4pro` for its
+built-in X4 Pro profile, so Picco uses a distinct phone-side `boox_picco` target.
+For existing PBWs, include a Flint, Diorite or Aplite variant for Samsa.
+CrossPoint stops Bluetooth until you return to PebbleOS.
 
 Run `imu accel read` for a single QMI8658 sample in milli-g, in sensor
 coordinates. The normal firmware also supports `accel_service_peek()`.
@@ -241,20 +250,14 @@ the sensor. There is no streaming, gesture detection or gyroscope sampling.
 The mounting orientation still needs hardware verification.
 
 Run `sgm41562` in the Picco shell to check external power and charge phase.
-It reads status register `0x08` at I²C address `0x03` once per command, following
-CrossPoint’s FreeInk BatteryMonitor. It never changes charger settings. A failed
-read means the state is unknown.
+The driver reads the SGM41562 at 0x03 or checks the AW32001 chip ID at
+0x49 before reading its status. It leaves charger settings untouched.
 
-Run `picco_mv` for an experimental battery voltage in millivolts. It reads
-GPIO1 on demand using the ESP32-S3 ADC1 12 dB calibration in eFuse and the
-board’s 2× divider. The shell prints three raw samples and reports the median
-calibrated voltage. It rejects missing calibration, conversion timeouts and
-values outside FreeInk’s 2500–4500 mV range.
-
-**Picco’s battery service and `battery status` still use simulated data.**
-The launcher hides the simulated percentage and charging icon.
-The diagnostic does not update battery percentage, low-battery warnings or
-shutdown decisions. The voltage needs verification against a meter.
+Run `picco_mv` for three GPIO1 ADC samples and their median calibrated
+voltage. The battery service estimates percentage using the Picco charging
+and discharge curves from FreeInk. Check `battery status` for the current
+estimate. Voltage accuracy across a full discharge still needs validation
+against a meter. Battery current and temperature are unavailable.
 
 ## SQFMI Watchy v1.0
 

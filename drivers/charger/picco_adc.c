@@ -2,12 +2,13 @@
 /* SPDX-FileCopyrightText: 2019-2023 Espressif Systems (Shanghai) CO LTD */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-// Picco only. No boot-time initialization or connection to the charger service.
+// Picco battery voltage measurement.
 // FreeInk's Picco profile specifies GPIO1 (ADC1_CH0), 12 dB, a 2:1 divider and three samples.
 // ESP-IDF esp32s3: soc/{sens,efuse,rtc_io,io_mux}_reg.h, hal/{adc,sar_ctrl,regi2c_ctrl}_ll.h.
 #include <errno.h>
 #include <stdint.h>
 
+#include <pbl/drivers/charger/picco.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
@@ -102,9 +103,10 @@ static int prv_measure(uint16_t offset, uint16_t raw[3]) {
   if (!(pbl_readl(SENS_DATE) & 0x0fffffffU)) {
     return -ENODEV;
   }
+  // A completed conversion can leave START latched alongside DONE.
   const uint32_t meas = pbl_readl(MEAS);
   if ((pbl_readl(GPIO_ENABLE) & PBL_BIT(1)) || (pbl_readl(STATUS) & ADC_BUSY) ||
-      (pbl_readl(MUX) & PBL_BIT(31)) || (meas & ADC_START)) {
+      (pbl_readl(MUX) & PBL_BIT(31)) || ((meas & ADC_START) && !(meas & ADC_DONE))) {
     return -EBUSY;
   }
 
@@ -153,34 +155,48 @@ static int prv_measure(uint16_t offset, uint16_t raw[3]) {
   return ret;
 }
 
-static int prv_voltage_cmd(const struct pbl_shell *sh, size_t argc, char **argv) {
-  uint16_t offset, ref, raw[3];
-  int ret = prv_factory(&offset, &ref);
-  if (ret) {
-    pbl_shell_error(sh, "ADC1 factory calibration unavailable");
+static int prv_read_voltage(int32_t *result, uint16_t raw[3], uint16_t *ref) {
+  uint16_t offset;
+  int ret = prv_factory(&offset, ref);
+  if (ret)
     return ret;
-  }
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   ret = prv_measure(offset, raw);
   pbl_mutex_unlock(&s_lock);
-  if (ret) {
-    pbl_shell_error(sh, "ADC1 conversion unavailable (%d)", ret);
+  if (ret)
     return ret;
-  }
-  pbl_shell_print(sh, "ADC1_CH0 raw %u %u %u, calibration %u at 850 mV", (unsigned)raw[0],
-                  (unsigned)raw[1], (unsigned)raw[2], (unsigned)ref);
   int mv[3];
   for (int i = 0; i < 3; i++) {
-    mv[i] = prv_voltage(raw[i], ref);
+    mv[i] = prv_voltage(raw[i], *ref);
   }
   // Median of three calibrated readings. Reject an invalid median.
   int a = PBL_MIN(mv[0], mv[1]), b = PBL_MAX(mv[0], mv[1]);
   int median = PBL_MAX(a, PBL_MIN(b, mv[2]));
   if (median < 2500 || median > 4500) {
-    pbl_shell_error(sh, "Battery voltage outside Picco range");
     return -ERANGE;
   }
-  pbl_shell_print(sh, "Battery %d mV (diagnostic only)", median);
+  *result = median;
+  return 0;
+}
+
+int picco_read_battery_mv(int32_t *mv) {
+  uint16_t raw[3], ref;
+  return prv_read_voltage(mv, raw, &ref);
+}
+
+#ifdef CONFIG_SHELL
+static int prv_voltage_cmd(const struct pbl_shell *sh, size_t argc, char **argv) {
+  uint16_t raw[3], ref;
+  int32_t mv;
+  int ret = prv_read_voltage(&mv, raw, &ref);
+  if (ret) {
+    pbl_shell_error(sh, "Battery voltage unavailable (%d)", ret);
+    return ret;
+  }
+  pbl_shell_print(sh, "ADC1_CH0 raw %u %u %u, calibration %u at 850 mV", (unsigned)raw[0],
+                  (unsigned)raw[1], (unsigned)raw[2], (unsigned)ref);
+  pbl_shell_print(sh, "Battery %d mV", (int)mv);
   return 0;
 }
 PBL_SHELL_CMD_REGISTER(picco_mv, nullptr, "Read Picco battery voltage via ADC1", prv_voltage_cmd);
+#endif

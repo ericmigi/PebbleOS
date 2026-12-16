@@ -77,9 +77,9 @@ static int prv_measure(const struct pbl_i2c_dev *chip, struct pbl_accel_sample *
     return ret;
   }
 
-  // Allow a full conversion period before checking for new data.
+  // Allow the sensor to settle after power-down. The first ready sample can saturate.
   for (unsigned i = 0; i < 5; i++) {
-    pbl_sleep_ms(10);
+    pbl_sleep_ms(i == 0 ? 60 : 10);
     uint8_t status;
     ret = pbl_i2c_reg_read_byte(chip, STATUS0, &status);
     if (ret != 0) {

@@ -47,6 +47,11 @@ config CHARGER_X4_PRO
     depends on DT_HAS_XTEINK_X4_PRO_CHARGER_ENABLED && SOC_ESP32S3
     select I2C
 
+config CHARGER_PICCO
+    bool "BOOX Picco battery and charger monitor"
+    depends on BOARD_BOOX_PICCO
+    select I2C
+
 config CHARGER_SIM
     bool "Simulator"
     default y if SOC_QEMU_PEBBLE || SOC_POSIX

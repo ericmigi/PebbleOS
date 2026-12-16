@@ -89,13 +89,16 @@ static int prv_set_discovery_fields(void) {
     uint8_t fw_version[3];
     uint8_t flags;
 #if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO) || \
-    defined(CONFIG_BOARD_WATCHY_V3) || defined(CONFIG_BOARD_WATCHY_V1)
+    defined(CONFIG_BOARD_WATCHY_V3) || defined(CONFIG_BOARD_WATCHY_V1) ||      \
+    defined(CONFIG_BOARD_BOOX_PICCO)
     char board_revision[5];
 #endif
   } mfg_data = {
     .company_id = CONFIG_BT_VENDOR_ID,
 #if defined(CONFIG_BOARD_T_DECK_PRO)
     .board_revision = "tdeck",
+#elif defined(CONFIG_BOARD_BOOX_PICCO)
+    .board_revision = "picco",
 #elif defined(CONFIG_BOARD_WATCHY_V1)
     .board_revision = "wtyv1",
 #elif defined(CONFIG_BOARD_WATCHY_V3)
