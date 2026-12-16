@@ -84,22 +84,26 @@
  // Fonts
  EpdFont notosans14RegularFont(&notosans_14_regular);
  EpdFont notosans14BoldFont(&notosans_14_bold);
-@@ -191,6 +180,14 @@
+@@ -191,6 +180,18 @@
    silentRebootMagic = SILENT_REBOOT_MAGIC;
  }
 
-+static void restartReader() {
++static void requestReaderBoot() {
 +#ifndef SIMULATOR
 +  // Match the one-shot request in the PebbleOS ESP32-S3 boot trampoline.
 +  *reinterpret_cast<volatile uint32_t*>(0x50001ff0) = 0x43505244;
 +#endif
++}
++
++static void restartReader() {
++  requestReaderBoot();
 +  ESP.restart();
 +}
 +
  // Returns instead of rebooting when sleep supersedes the reboot; callers keep
  // running in that case.
  static void silentRestartTo(const uint32_t target, const char* targetName) {
-@@ -204,7 +201,7 @@
+@@ -204,7 +205,7 @@
    // to the reader they just exited.
    GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
    delay(50);
@@ -108,7 +112,7 @@
  }
 
  void silentRestart() { silentRestartTo(SILENT_REBOOT_TARGET_HOME, "home"); }
-@@ -213,20 +210,7 @@
+@@ -213,20 +214,7 @@
 
  void silentRestartToSettings() { silentRestartTo(SILENT_REBOOT_TARGET_SETTINGS, "settings"); }
 
@@ -130,7 +134,7 @@
 
  void restartToHomeAfterStorageHandoff() {
    if (deepSleepInProgress) return;  // sleeping supersedes the storage handoff reboot
-@@ -235,7 +219,7 @@
+@@ -235,7 +223,7 @@
    GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
    delay(50);
    handoffUsbOtgToSerialJtag();
@@ -139,7 +143,7 @@
  }
 
  void toggleFrontlight() {
-@@ -607,7 +591,7 @@
+@@ -607,7 +595,7 @@
    const bool bluetoothStopped = bleturner::beforeSleep(2000);
    if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
    sleepJoinFailed = false;
@@ -148,7 +152,7 @@
 
    const bool isQuickResumeSleep =
        SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
-@@ -628,8 +612,8 @@
+@@ -628,8 +616,8 @@
      Storage.remove(SLEEP_FRAME_FILE);
    }
 
@@ -158,7 +162,16 @@
    // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
    // Wake from deep sleep is effectively a chip reset, so no state needs to survive.
    if (WiFi.getMode() != WIFI_MODE_NULL) {
-@@ -695,7 +679,24 @@
+@@ -637,6 +625,8 @@
+     WiFi.mode(WIFI_OFF);
+   }
+
++  // Arm before USB standby, which can also end in a reset.
++  requestReaderBoot();
+ #if FREEINK_DEVICE_PICCO
+   const bool wakeOnHeldButton = holdSleepWhileUsbPowered();
+ #else
+@@ -695,7 +685,24 @@
 
    LOG_DBG("MAIN", "Fonts setup");
  }
@@ -183,7 +196,7 @@
  void setup() {
    BoardConfig::holdPowerRails();
 
-@@ -755,8 +756,7 @@
+@@ -755,8 +762,7 @@
    const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
                                                                                       : MappedInputManager::Button::Up;
    // The Picco has no second app slot to flash into (partitions_picco.csv).
@@ -193,7 +206,7 @@
 
    halTiltSensor.begin();
    halClock.begin();
-@@ -772,8 +772,10 @@
+@@ -772,8 +778,10 @@
    if (!Storage.begin()) {
      LOG_ERR("MAIN", "SD card initialization failed");
      setupDisplayAndFonts(isSilentReboot);
@@ -206,7 +219,7 @@
    }
 
    HalSystem::checkPanic();
-@@ -800,13 +802,10 @@
+@@ -800,13 +808,10 @@
    timezones::applyToClock();
    RECENT_BOOKS.loadFromFile();
    I18N.setLanguage(static_cast<Language>(SETTINGS.language));
@@ -221,7 +234,7 @@
    // Seed the system clock from the battery-backed RTC: on RTC boards it is the
    // only real clock across power-off, and time() is what plugin event
    // timestamps, TLS and file dates read. Placed before trustedtime::init(),
-@@ -822,8 +821,8 @@
+@@ -822,8 +827,8 @@
    // Restore the monotonic clock floor before anything reads time() (event
    // timestamps, loan-expiry checks).
    trustedtime::init();
@@ -231,7 +244,15 @@
    switch (wakeupReason) {
      case HalGPIO::WakeupReason::PowerButton:
        // With Short Power Button Press = Sleep, a single click wakes on any
-@@ -947,19 +946,12 @@
+@@ -833,6 +838,7 @@
+           !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
+         LOG_DBG("MAIN", "Power-button wake not held for %lu ms, sleeping", WAKE_HOLD_MS);
+         Storage.prepareForDeepSleep();
++        requestReaderBoot();
+         powerManager.startDeepSleep(gpio);
+       }
+       break;
+@@ -947,19 +953,12 @@
    } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
               !APP_STATE.openEpubPath.empty()) {
      activityManager.goToReader(APP_STATE.openEpubPath);
@@ -252,7 +273,7 @@
               (!isSharedBackPower && mappedInputManager.isPressed(MappedInputManager::Button::Back)) ||
               APP_STATE.readerActivityLoadCount > 0) {
      // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
-@@ -1145,67 +1137,18 @@
+@@ -1145,67 +1144,18 @@
          } else {
            logSerial.print("TAP_ERR\n");
          }

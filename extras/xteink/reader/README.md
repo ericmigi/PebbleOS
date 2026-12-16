@@ -3,7 +3,8 @@
 The `reader` board variant adds CrossPoint to Apps on X4 Pro and BOOX Picco.
 Open a book through Browse Files or Library. Back from the reader returns to
 CrossPoint Home. Back at Home or the PebbleOS row returns to Apps. Reader tries
-the previously open book on the next launch.
+the previously open book on the next launch. Sleeping while reading returns
+to the same book and position on wake. If the book is missing, Reader opens Home.
 
 ## Runtime
 
@@ -16,7 +17,8 @@ leaving that screen.
 
 The ROM loads a single image containing the Pebble trampoline and the IDF
 second stage. A one-shot request in RTC slow memory at 0x50001ff0 selects IDF.
-The trampoline consumes the request before transfer. Ordinary resets start
+The trampoline consumes the request before transfer. CrossPoint sets it again
+before sleep and after a rejected short wake press. Ordinary resets start
 PebbleOS. CrossPoint uses its own SdFat and native board profile, including the
 original filename hashes, timestamps, fonts, caches and /.crosspoint files.
 The original settings and cache migrations run when it opens an existing card.
