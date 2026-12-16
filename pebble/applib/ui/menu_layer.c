@@ -219,8 +219,13 @@ PBL_T_STATIC GRect prv_scrollbar_thumb_rect(MenuLayer *menu_layer, int16_t conte
   const int16_t progress_y = PBL_CLAMP(content_top_y, 0, scrollable_h);
   const int16_t thumb_y =
       MENU_LAYER_SCROLLBAR_MARGIN + (((int32_t)(track_h - thumb_h) * progress_y) / scrollable_h);
-  return GRect(frame_size.w - MENU_LAYER_SCROLLBAR_MARGIN - MENU_LAYER_SCROLLBAR_WIDTH,
-               content_top_y + thumb_y, MENU_LAYER_SCROLLBAR_WIDTH, thumb_h);
+#ifdef CONFIG_READER_GREY
+  // Keep the thumb near the icons so a moving list needs fewer e-paper gates.
+  const int16_t x = MENU_LAYER_SCROLLBAR_MARGIN;
+#else
+  const int16_t x = frame_size.w - MENU_LAYER_SCROLLBAR_MARGIN - MENU_LAYER_SCROLLBAR_WIDTH;
+#endif
+  return GRect(x, content_top_y + thumb_y, MENU_LAYER_SCROLLBAR_WIDTH, thumb_h);
 }
 
 static void prv_scrollbar_draw(MenuLayer *menu_layer, GContext *ctx, int16_t content_top_y) {
@@ -609,6 +614,33 @@ static void prv_prepare_row(GContext *ctx, MenuLayer *menu_layer, Layer *cell_la
 
 static void prv_prepare_and_draw_row(GContext *ctx, MenuLayer *menu_layer, Layer *cell_layer,
                                      MenuCellSpan *cursor, bool highlight) {
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  const bool cache =
+      !process_manager_compiled_with_legacy2_sdk() && !menu_layer->center_focused &&
+      !menu_layer->overscroll_stretched && !menu_layer->callbacks.draw_background &&
+      !menu_layer->scrollbar_hidden && !menu_layer->animation.cell_content_origin_offset_y &&
+      !gcolor_is_transparent((highlight ? menu_layer->highlight_colors
+                                        : menu_layer->normal_colors)[MenuLayerColorBackground]);
+  const uint32_t index = ((uint32_t)cursor->index.section << 16) | cursor->index.row;
+  const uint32_t key = index ^ (highlight ? 0x80000000U : 0);
+  const bool moving = cache && menu_layer->scrollbar_visible && menu_layer->scrollbar_hide_timer;
+  if (moving && reader_menu_row(ctx, menu_layer, key, true, false)) {
+    return;
+  }
+  // Rasterize an entering row once. Subsequent frames may reveal more of it.
+  uint8_t *bits = moving && ctx->draw_state.drawing_box.size.h == cursor->h &&
+                          ctx->draw_state.clip_box.size.h < cursor->h
+                      ? reader_menu_scratch(ctx, key)
+                      : nullptr;
+  GBitmap saved_bitmap = ctx->dest_bitmap;
+  GRect saved_box = ctx->draw_state.drawing_box;
+  GRect saved_clip = ctx->draw_state.clip_box;
+  if (bits) {
+    ctx->dest_bitmap.addr = bits;
+    ctx->dest_bitmap.bounds = GRect(0, 0, PBL_DISPLAY_WIDTH, cursor->h);
+    ctx->draw_state.drawing_box = ctx->draw_state.clip_box = ctx->dest_bitmap.bounds;
+  }
+#endif
   prv_prepare_row(ctx, menu_layer, cell_layer, highlight);
   const GRect prev_bounds = cell_layer->bounds;
 
@@ -616,25 +648,18 @@ static void prv_prepare_and_draw_row(GContext *ctx, MenuLayer *menu_layer, Layer
   // in practice once shouldn't trust the draw_row implementation
   const int16_t draw_box_origin_y = ctx->draw_state.drawing_box.origin.y;
   ctx->draw_state.drawing_box.origin.y += menu_layer->animation.cell_content_origin_offset_y;
-
-  // Call the client, to ask to draw the row:
+  menu_layer->callbacks.draw_row(ctx, cell_layer, &cursor->index, menu_layer->callback_context);
+  ctx->draw_state.drawing_box.origin.y = draw_box_origin_y;
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
-  const bool cache = !highlight && !menu_layer->center_focused &&
-                     !menu_layer->overscroll_stretched && !menu_layer->callbacks.draw_background &&
-                     !menu_layer->scrollbar_hidden;
-  const uint32_t index = ((uint32_t)cursor->index.section << 16) | cursor->index.row;
-  if (!cache || !menu_layer->scrollbar_visible || !menu_layer->scrollbar_hide_timer ||
-      !reader_menu_row(ctx, menu_layer, index, true)) {
-#endif
-    menu_layer->callbacks.draw_row(ctx, cell_layer, &cursor->index, menu_layer->callback_context);
-#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
-    if (cache) {
-      reader_menu_row(ctx, menu_layer, index, false);
-    }
+  if (bits) {
+    ctx->dest_bitmap = saved_bitmap;
+    ctx->draw_state.drawing_box = saved_box;
+    ctx->draw_state.clip_box = saved_clip;
+  }
+  if (cache) {
+    reader_menu_row(ctx, menu_layer, key, false, bits != nullptr);
   }
 #endif
-
-  ctx->draw_state.drawing_box.origin.y = draw_box_origin_y;
   cell_layer->bounds = prev_bounds;
 }
 

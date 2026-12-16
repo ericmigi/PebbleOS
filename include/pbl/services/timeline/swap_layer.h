@@ -166,6 +166,10 @@ typedef struct SwapLayer {
    * makes the init/focus re-registration idempotent).
    */
   bool touch_registered;
+#ifdef CONFIG_READER_GREY
+  /** A coast is interruptible even though ordinary swaps must finish. */
+  Animation *reader_fling;
+#endif
   /** @endcond */
 #endif
 } SwapLayer;

@@ -13,6 +13,7 @@
 
 #include <applib/graphics/framebuffer.h>
 #include <applib/graphics/gcontext.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <process_management/app_manager.h>
 #include <process_state/app_state/app_state.h>
 
@@ -32,7 +33,7 @@ static unsigned s_peak;
 // Keep only complete binary rows. Hiding the scrollbar draws a fresh antialiased frame.
 enum {
   CACHE_ROWS = 16,
-  MAX_HEIGHT = 112,
+  MAX_HEIGHT = 168,
   PITCH = PBL_DISPLAY_WIDTH / 8
 };
 typedef struct {
@@ -45,11 +46,58 @@ static RowImage *s_rows;
 static uint32_t s_generation;
 static bool s_moving;
 
+bool reader_apps_header(GContext *ctx, int light_level, bool restore) {
+  static uint8_t *bits;
+  static uint32_t generation;
+  static int cached_light_level;
+  const int bytes = READER_MENU_HEADER_HEIGHT * PITCH;
+  GBitmap *bitmap = graphics_context_get_bitmap(ctx);
+  if (!s_app.frame || bitmap->addr != s_app.frame || bitmap->row_size_bytes != PITCH ||
+      ctx->draw_state.drawing_box.origin.y || ctx->draw_state.clip_box.origin.y ||
+      ctx->draw_state.clip_box.size.h < READER_MENU_HEADER_HEIGHT ||
+      ctx->draw_state.clip_box.size.w != PBL_DISPLAY_WIDTH) {
+    return false;
+  }
+  if (restore) {
+    if (!bits || generation + 1 != s_generation || cached_light_level != light_level) {
+      return false;
+    }
+    memcpy(bitmap->addr, bits, bytes);
+  } else {
+    if (!bits) {
+      bits = pbl_psram_alloc(bytes);
+    }
+    if (!bits) {
+      return false;
+    }
+    memcpy(bits, bitmap->addr, bytes);
+    cached_light_level = light_level;
+  }
+  generation = s_generation;
+  return true;
+}
+
 bool reader_menu_in_motion(void) {
   return s_moving;
 }
 
-bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, bool restore) {
+uint8_t *reader_menu_scratch(GContext *ctx, uint32_t index) {
+  GBitmap *bitmap = graphics_context_get_bitmap(ctx);
+  GRect box = ctx->draw_state.drawing_box;
+  GRect clip = ctx->draw_state.clip_box;
+  if (!s_rows || !s_app.frame || bitmap->addr != s_app.frame || bitmap->row_size_bytes != PITCH ||
+      box.origin.x || box.size.w != PBL_DISPLAY_WIDTH || box.size.h > MAX_HEIGHT || clip.origin.x ||
+      clip.size.w != PBL_DISPLAY_WIDTH || clip.size.h <= 0 || clip.origin.y < 0 ||
+      grect_get_max_y(&clip) > PBL_DISPLAY_HEIGHT || clip.origin.y < box.origin.y ||
+      grect_get_max_y(&clip) > grect_get_max_y(&box)) {
+    return nullptr;
+  }
+  RowImage *row = &s_rows[index % CACHE_ROWS];
+  row->menu = nullptr;
+  return row->bits;
+}
+
+bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, bool restore, bool scratch) {
   GBitmap *bitmap = graphics_context_get_bitmap(ctx);
   GRect box = ctx->draw_state.drawing_box;
   GRect clip = ctx->draw_state.clip_box;
@@ -71,9 +119,14 @@ bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, bool resto
     s_moving = true;
   } else {
     if (clip.size.h != box.size.h) {
-      return false;
+      if (!scratch) {
+        return false;
+      }
+      memcpy(dest, row->bits + (clip.origin.y - box.origin.y) * PITCH, clip.size.h * PITCH);
+      graphics_context_mark_dirty_rect(ctx, clip);
+    } else {
+      memcpy(row->bits, dest, clip.size.h * PITCH);
     }
-    memcpy(row->bits, dest, clip.size.h * PITCH);
     row->menu = menu;
     row->index = index;
     row->height = box.size.h;

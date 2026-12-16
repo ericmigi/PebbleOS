@@ -300,6 +300,18 @@ void test_swap_layer_touch__scroll_1to1_and_next_peek(void) {
 // max_dy for a mid-length notification used across the liftoff tests.
 #define TEST_MAX_DY 200
 
+int16_t prv_swap_project(int16_t released, int16_t velocity, int16_t limit);
+
+void test_swap_layer_touch__fling_stays_inside_released_card(void) {
+  cl_assert_equal_i(prv_swap_project(120, 0, 700), 120);
+  cl_assert_equal_i(prv_swap_project(120, -100, 700), 120);
+  cl_assert(prv_swap_project(120, -500, 700) > 120);
+  cl_assert(prv_swap_project(300, 500, 700) < 300);
+  cl_assert_equal_i(prv_swap_project(120, INT16_MAX, 700), 0);
+  cl_assert_equal_i(prv_swap_project(120, INT16_MIN, 700), 700);
+  cl_assert_equal_i(prv_swap_project(0, INT16_MIN, 0), 0);
+}
+
 void test_swap_layer_touch__liftoff_drag_down_settles(void) {
   // Finger down (positive delta) from the middle, within the edges: a normal scroll -> settle.
   const int16_t base_offset = 100;

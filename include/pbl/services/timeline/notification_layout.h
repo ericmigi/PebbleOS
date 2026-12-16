@@ -149,6 +149,10 @@ typedef struct {
   GTextNode *view_node;
   /** Size of the card view. */
   GSize view_size;
+#ifdef CONFIG_READER_GREY
+  /** Identifies the last binary viewport drawn for this card. */
+  uint32_t reader_frame;
+#endif
 } NotificationLayout;
 
 /** @brief Default notification background color. */

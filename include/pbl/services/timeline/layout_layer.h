@@ -201,6 +201,10 @@ typedef struct LayoutLayer {
   AttributeList *attributes;
   /** Methods of the layout type. */
   const LayoutLayerImpl *impl;
+#ifdef CONFIG_READER_GREY
+  /** True while touch or inertia moves this card. */
+  bool reader_scrolling;
+#endif
 } LayoutLayer;
 
 /** @brief Configuration of a new LayoutLayer. */

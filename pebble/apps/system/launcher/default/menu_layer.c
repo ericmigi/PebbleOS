@@ -16,6 +16,7 @@
 #include <pbl/util/trig.h>
 
 #include <applib/graphics/gtypes.h>
+#include <applib/graphics/text_detail.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/content_indicator.h>
 #include <applib/ui/recognizer/recognizer_manager.h>
@@ -60,6 +61,21 @@ static bool prv_reader_header_tap(Window *window, GPoint point) {
 }
 
 static void prv_draw_apps_header(Layer *layer, GContext *ctx) {
+  const bool enabled = backlight_is_enabled();
+  const int light_level = enabled ? (int)backlight_get_intensity() : -1;
+#ifdef CONFIG_READER_GREY
+  LauncherMenuLayer *launcher = (LauncherMenuLayer *)layer;
+  const bool moving = launcher->menu_layer.scrollbar_visible;
+  if (moving && reader_apps_header(ctx, light_level, true)) {
+    Window *window = layer_get_window(layer);
+    RecognizerManager *manager = window_get_recognizer_manager(window);
+    if (manager && manager->window == window) {
+      manager->reader_header_tap = prv_reader_header_tap;
+      manager->reader_back = GRect(0, 0, READER_BACK_WIDTH, READER_MENU_HEADER_HEIGHT);
+    }
+    return;
+  }
+#endif
   menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, pbl_i18n_get("Apps", layer));
   Window *window = layer_get_window(layer);
   RecognizerManager *manager = window_get_recognizer_manager(window);
@@ -67,7 +83,6 @@ static void prv_draw_apps_header(Layer *layer, GContext *ctx) {
     manager->reader_header_tap = prv_reader_header_tap;
   }
   const GRect target = prv_light_target(layer->bounds.size.w);
-  const bool enabled = backlight_is_enabled();
   const GColor ink = enabled ? GColorWhite : GColorBlack;
   GRect button = grect_inset(target, GEdgeInsets(12, 3));
   graphics_context_set_fill_color(ctx, GColorBlack);
@@ -90,13 +105,16 @@ static void prv_draw_apps_header(Layer *layer, GContext *ctx) {
   }
   graphics_context_set_stroke_width(ctx, 1);
   char value[8];
-  snprintf(value, sizeof(value), "%u%%", (unsigned)backlight_get_intensity());
+  snprintf(value, sizeof(value), "%d%%", light_level);
   graphics_context_set_text_color(ctx, ink);
   graphics_draw_text(
       ctx, enabled ? value : pbl_i18n_get("Off", layer),
       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
       GRect(button.origin.x + 46, button.origin.y + 6, button.size.w - 50, button.size.h - 6),
       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+#ifdef CONFIG_READER_GREY
+  reader_apps_header(ctx, light_level, false);
+#endif
 }
 #endif
 

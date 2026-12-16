@@ -108,10 +108,19 @@ static void prv_draw_notification_icon(GContext *ctx, const Layer *cell_layer,
                                        GDrawCommandImage *icon, GPoint origin);
 
 static int16_t prv_reader_row_height(bool grouped) {
+  // The menu iterator asks for heights even for rows outside the viewport.
+  static PreferredContentSize last_size;
+  static int16_t heights[2];
+  const PreferredContentSize size = system_theme_get_content_size();
+  if (heights[0] && size == last_size) {
+    return heights[grouped];
+  }
   const int16_t metadata = fonts_get_font_height(system_theme_get_font(TextStyleFont_Caption));
   const int16_t title = fonts_get_font_height(system_theme_get_font(TextStyleFont_Header));
-  return PBL_MAX(grouped ? 92 : NOTIFICATIONS_ROW_HEIGHT,
-                 title + (grouped ? 1 : 2) * metadata + 16);
+  heights[0] = PBL_MAX(NOTIFICATIONS_ROW_HEIGHT, title + 2 * metadata + 16);
+  heights[1] = PBL_MAX(92, title + metadata + 16);
+  last_size = size;
+  return heights[grouped];
 }
 
 static void prv_draw_reader_row(GContext *ctx, const Layer *cell_layer, const char *title,
@@ -235,6 +244,14 @@ static PBL_NOINLINE LoadedNotificationNode *prv_loaded_notification_list_load_it
 
   LoadedNotificationNode *loaded_node = prv_find_loaded_notification(*loaded_list, (Uuid *)id);
   if (loaded_node) {
+#ifdef CONFIG_READER_GREY
+    // Keep recently drawn rows when reversing direction, including their decoded icons.
+    if (*loaded_list != loaded_node) {
+      list_remove(&loaded_node->node, (ListNode **)loaded_list, nullptr);
+      *loaded_list =
+          (LoadedNotificationNode *)list_prepend((ListNode *)*loaded_list, &loaded_node->node);
+    }
+#endif
     return loaded_node;
   }
 

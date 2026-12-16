@@ -23,6 +23,7 @@
 #include <pbl/util/testing.h>
 
 #include <applib/ui/recognizer/touch_nav.h>
+#include <applib/ui/scroll_layer_private.h>
 #include <kernel/pebble_tasks.h>
 #endif
 
@@ -97,7 +98,26 @@ static void prv_layout_set_frame(LayoutLayer *layout, const GRect *frame) {
   layer_set_frame((Layer *)layout, frame);
 }
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+static void prv_reader_stop(void *widget) {
+  SwapLayer *swap = widget;
+  if (swap->reader_fling) {
+    animation_unschedule(swap->reader_fling);
+    swap->reader_fling = nullptr;
+  }
+  if (swap->current && swap->current->reader_scrolling) {
+    swap->current->reader_scrolling = false;
+    layer_mark_dirty(&swap->current->layer);
+  }
+}
+#endif
+
 static void prv_finish_animation(SwapLayer *swap_layer) {
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  if (swap_layer->reader_fling) {
+    prv_reader_stop(swap_layer);
+  }
+#endif
   if (animation_is_scheduled(swap_layer->animation)) {
     animation_set_elapsed(swap_layer->animation,
                           animation_get_duration(swap_layer->animation, true, true));
@@ -863,16 +883,8 @@ bool swap_layer_touch_is_gesture_target(const SwapLayer *swap_layer) {
 // ---------------------------------------------------------------------------------------------
 // The scroll point and the two-threshold liftoff decision
 
-void swap_layer_touch_scroll_by(SwapLayer *swap_layer, int16_t dy) {
-  if (!swap_layer || !swap_layer->current) {
-    return;
-  }
-  prv_finish_animation(swap_layer);
-
-  const int16_t offset = prv_get_current_notification_offset(swap_layer); // >= 0
-  const int16_t max_dy = prv_get_max_scroll_dy(swap_layer);               // >= 0
-  // offset == -origin.y; dy is the requested change to origin.y, so the new offset is offset - dy.
-  const int16_t new_offset = PBL_CLAMP(offset - dy, 0, max_dy);
+static void prv_swap_set_offset(void *widget, int16_t new_offset) {
+  SwapLayer *swap_layer = widget;
 
   GRect current_frame = swap_layer->current->layer.frame;
   current_frame.origin.y = -new_offset;
@@ -884,6 +896,17 @@ void swap_layer_touch_scroll_by(SwapLayer *swap_layer, int16_t dy) {
     next_frame.origin.y = current_frame.origin.y + current_frame.size.h;
     prv_layout_set_frame(swap_layer->next, &next_frame);
   }
+}
+
+void swap_layer_touch_scroll_by(SwapLayer *swap_layer, int16_t dy) {
+  if (!swap_layer || !swap_layer->current) {
+    return;
+  }
+  prv_finish_animation(swap_layer);
+  const int16_t offset = prv_get_current_notification_offset(swap_layer);
+  const int16_t max_dy = prv_get_max_scroll_dy(swap_layer);
+  // offset == -origin.y; dy is the requested change to origin.y, so the new offset is offset - dy.
+  prv_swap_set_offset(swap_layer, PBL_CLAMP(offset - dy, 0, max_dy));
 
   // Refresh the auto-close timer: without this a long notification closes under the finger
   // mid-read.
@@ -932,16 +955,80 @@ static void prv_swap_touch_apply_drag(SwapLayer *swap_layer, int16_t base_offset
   const int16_t cur = prv_get_current_notification_offset(swap_layer);
   // dy is in origin.y units so the resulting offset lands on requested_offset (before the point's
   // own clamp handles an over-pull).
+#ifdef CONFIG_READER_GREY
+  swap_layer->current->reader_scrolling = true;
+#endif
   swap_layer_touch_scroll_by(swap_layer, cur - requested_offset);
 }
 
+#if defined(CONFIG_READER_GREY) || UNITTEST
+// Inertia may reach either edge but only physical over-pull changes cards.
+PBL_T_STATIC int16_t prv_swap_project(int16_t released, int16_t velocity, int16_t limit) {
+  const int32_t v =
+      PBL_CLAMP((int32_t)velocity, -TOUCH_FLING_MAX_VELOCITY_PX_S, TOUCH_FLING_MAX_VELOCITY_PX_S);
+  if (PBL_ABS(v) < TOUCH_FLING_MIN_VELOCITY_PX_S) {
+    return released;
+  }
+  return PBL_CLAMP(released - v * TOUCH_FLING_TAU_MS / 1000, 0, limit);
+}
+#endif
+
+#ifdef CONFIG_READER_GREY
+static void prv_reader_coast_stopped(Animation *animation, bool finished, void *context) {
+  SwapLayer *swap = context;
+  swap->reader_fling = nullptr;
+  prv_reader_stop(swap);
+}
+
+static int16_t prv_reader_offset(void *widget) {
+  return prv_get_current_notification_offset(widget);
+}
+
+static bool prv_reader_coast(SwapLayer *swap, int16_t released, int16_t velocity, int16_t limit) {
+  int16_t target = prv_swap_project(released, velocity, limit);
+  const int32_t distance = PBL_ABS(target - released);
+  if (distance < TOUCH_FLING_MIN_DISTANCE_PX) {
+    return false;
+  }
+  static const PropertyAnimationImplementation impl = {
+    .base.update = (AnimationUpdateImplementation)property_animation_update_int16,
+    .accessors.setter.int16 = prv_swap_set_offset,
+    .accessors.getter.int16 = prv_reader_offset,
+  };
+  PropertyAnimation *property = property_animation_create(&impl, swap, &released, &target);
+  if (!property) {
+    return false;
+  }
+  // Quadratic ease-out has initial slope two. Shorten a coast that hits the edge early.
+  const int32_t speed = PBL_MIN(PBL_ABS((int32_t)velocity), TOUCH_FLING_MAX_VELOCITY_PX_S);
+  Animation *animation = property_animation_get_animation(property);
+  animation_set_duration(animation, PBL_MAX(TOUCH_FLING_MIN_DURATION_MS, 2000 * distance / speed));
+  animation_set_curve(animation, AnimationCurveEaseOut);
+  animation_set_handlers(animation, (AnimationHandlers){.stopped = prv_reader_coast_stopped}, swap);
+  prv_swap_set_offset(swap, released);
+  swap->current->reader_scrolling = true;
+  swap->reader_fling = animation;
+  if (!animation_schedule(animation)) {
+    swap->reader_fling = nullptr;
+    prv_reader_stop(swap);
+    property_animation_destroy(property);
+    return false;
+  }
+  return true;
+}
+#endif
+
 // Liftoff: swap to a neighbour on over-pull (same path as the physical UP/DOWN buttons), otherwise
 // settle (animated) to the clamped offset.
-static void prv_swap_touch_liftoff(SwapLayer *swap_layer, int16_t base_offset, int16_t delta_y) {
+static void prv_swap_touch_liftoff(SwapLayer *swap_layer, int16_t base_offset, int16_t delta_y,
+                                   [[maybe_unused]] int16_t velocity_y) {
   if (!swap_layer->current) {
     return;
   }
   const int16_t max_dy = prv_get_max_scroll_dy(swap_layer);
+#ifdef CONFIG_READER_GREY
+  prv_reader_stop(swap_layer);
+#endif
   switch (swap_layer_touch_liftoff_action(base_offset, delta_y, max_dy)) {
     case SwapTouchLiftoff_SwapPrev:
       prv_handle_swap_attempt(swap_layer, ScrollDirectionUp, false /* is_repeating */);
@@ -955,6 +1042,11 @@ static void prv_swap_touch_liftoff(SwapLayer *swap_layer, int16_t base_offset, i
       // no longer match where the content actually sits on the circle. Rect settles freely.
       const int16_t target_offset = swap_layer_touch_settle_offset(
           base_offset, delta_y, max_dy, PBL_IF_RECT_ELSE(0, LAYOUT_HEIGHT));
+#ifdef CONFIG_READER_GREY
+      if (prv_reader_coast(swap_layer, target_offset, velocity_y, max_dy)) {
+        break;
+      }
+#endif
       const int16_t cur = prv_get_current_notification_offset(swap_layer);
       prv_scroll(swap_layer, cur - target_offset, AnimationCurveEaseOut);
       break;
@@ -1026,11 +1118,13 @@ static void prv_swap_ops_pan_update(void *w, GPoint base, GPoint delta) {
 
 static void prv_swap_ops_pan_snap(void *w, GPoint base, GPoint final_delta, GPoint velocity) {
   // The notification swap has page semantics; the liftoff decision is displacement-based.
-  (void)velocity;
-  prv_swap_touch_liftoff((SwapLayer *)w, base.y, final_delta.y);
+  prv_swap_touch_liftoff((SwapLayer *)w, base.y, final_delta.y, velocity.y);
 }
 
 static void prv_swap_ops_pan_cancel(void *w) {
+#ifdef CONFIG_READER_GREY
+  prv_reader_stop(w);
+#endif
   // Settle to the clamped offset with no swap (the live drag already left it clamped). Per the pan
   // engine this does not fire on pre-emption (the pan recognizer never emits Cancelled there),
   // which preserves the pre-refactor behaviour; it is reached only on an explicit mid-gesture
@@ -1085,6 +1179,9 @@ static void prv_swap_ops_swipe(void *w, SwipeDirection dir) {
 }
 
 static const TouchNavWidgetOps s_swap_touch_nav_ops = {
+#ifdef CONFIG_READER_GREY
+  .touchdown = prv_reader_stop,
+#endif
   .can_start = prv_swap_ops_can_start,
   .pan_started = prv_swap_ops_pan_started,
   .get_base_offset = prv_swap_ops_get_base_offset,
@@ -1119,6 +1216,11 @@ void swap_layer_touch_register(SwapLayer *swap_layer) {
 }
 
 void swap_layer_touch_deregister(SwapLayer *swap_layer) {
+#ifdef CONFIG_READER_GREY
+  if (swap_layer) {
+    prv_reader_stop(swap_layer);
+  }
+#endif
   if (!swap_layer || !swap_layer->touch_registered) {
     return;
   }

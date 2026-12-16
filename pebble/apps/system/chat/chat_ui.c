@@ -32,6 +32,9 @@
 #include <shell/system_theme.h>
 #include <applib/ui/action_menu_layer.h>  // its emoji at twice the size
 #ifdef CONFIG_TOUCH
+#ifdef CONFIG_READER_GREY
+#include <applib/ui/menu_layer_private.h>
+#endif
 #include <applib/ui/scroll_layer_private.h> // the system lists' rubber band and fling
 #endif
 
@@ -602,9 +605,21 @@ static MenuLayer *s_chat_menu;
 static Layer *s_header_layer;
 static uint8_t s_current_chat_flags;
 static Layer *s_messages_root;
+#if TOUCH_KEYBOARD_AVAILABLE
+// Only a keystroke or translation changed. Keep bubble geometry unless data also changed.
+static bool s_redraw_only;
+#ifdef CONFIG_READER_GREY
+static bool s_layout_pending;
+#endif
+#endif
 
 static __attribute__((noinline)) void mark_messages_dirty(void) {
   if (s_messages_root) {
+#if defined(CONFIG_READER_GREY) && TOUCH_KEYBOARD_AVAILABLE
+    // A later drag or keystroke in this batch must not hide a content change.
+    s_layout_pending = true;
+    s_redraw_only = false;
+#endif
     layer_mark_dirty(s_messages_root);
   }
 }
@@ -721,8 +736,6 @@ static bool s_touch_keyboard_open;
 #if TOUCH_KEYBOARD_AVAILABLE
 static bool s_touch_keyboard_symbols;
 static bool s_touch_keyboard_shift;
-// Set when only the keyboard changed, so the chat layout need not be redone.
-static bool s_kb_redraw_only;
 #endif
 static char s_current_chat_id[MAX_ID];
 static bool s_leave_pending;  // leave_chat waits for the outbox (a draft save is going out)
@@ -2575,6 +2588,14 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   }
 
   Chat *chat = &s_chats[cell_index->row];
+#if defined(CONFIG_DISPLAY_UC8279_X4) && defined(CONFIG_READER_GREY)
+  // Keep the selection visible without reversing the polarity of the whole row.
+  if (selected) {
+    graphics_context_set_fill_color(ctx, TG_TEXT);
+    graphics_fill_rect(ctx, GRect(7, 8, 5, bounds.size.h - 16), 0, GCornerNone);
+    selected = false;
+  }
+#endif
   GColor row_bg = selected ? TG_LIST_SELECTED : TG_LIST_BG;
   GColor on_selected = TG_ON_SELECTED;
   GColor title_color = selected ? on_selected : TG_TEXT;
@@ -3775,7 +3796,10 @@ static void recalc_message_layout(void) {
 
   GRect bounds = layer_get_bounds(s_messages_root);
 #if TOUCH_KEYBOARD_AVAILABLE
-  s_kb_redraw_only = false;
+  s_redraw_only = false;
+#ifdef CONFIG_READER_GREY
+  s_layout_pending = false;
+#endif
   int visible_h = s_touch_keyboard_open ? touch_keyboard_viewport_height(bounds) : bounds.size.h;
 #else
   int visible_h = bounds.size.h;
@@ -4338,8 +4362,13 @@ static void kb_update_auto_shift(void) {
 // Only the keyboard changed, so the chat layout is still valid.
 static void kb_dirty(void) {
   if (s_messages_root) {
-    s_kb_redraw_only = true;
+#ifdef CONFIG_READER_GREY
+    s_redraw_only = !s_layout_pending;
+    layer_mark_dirty(s_messages_root);
+#else
+    s_redraw_only = true;
     mark_messages_dirty();
+#endif
   }
 }
 
@@ -6215,10 +6244,10 @@ static void messages_root_update_proc(Layer *layer, GContext *ctx) {
   int visible_h = visible_message_height(bounds);
 #if TOUCH_KEYBOARD_AVAILABLE
   // Typing only redraws the keyboard, so skip re-measuring every message.
-  if (!s_kb_redraw_only) {
+  if (!s_redraw_only) {
     recalc_message_layout();
   }
-  s_kb_redraw_only = false;
+  s_redraw_only = false;
 #else
   recalc_message_layout();
 #endif
@@ -10102,7 +10131,7 @@ static void touch_chat_list_follow(void) {
   }
 }
 
-static int touch_lift_velocity(void);
+static int touch_lift_velocity(const TouchEvent *event);
 
 #ifdef CONFIG_TOUCH
 // Dragging scrolls the list with the finger, pixel for pixel, and pulls a little past either end
@@ -10112,6 +10141,9 @@ static int16_t s_list_drag_base;  // the list's offset when the finger came down
 static void touch_chat_list_down(void) {
   if (s_chat_menu) {
     ScrollLayer *scroll = menu_layer_get_scroll_layer(s_chat_menu);
+#ifdef CONFIG_READER_GREY
+    menu_layer_touch_handle_touchdown(s_chat_menu);
+#endif
     scroll_layer_touch_handle_touchdown(scroll);
     s_list_drag_base = scroll_layer_get_content_offset(scroll).y;
   }
@@ -10121,17 +10153,30 @@ static void touch_chat_list_drag(int dy_total) {
   if (s_chat_count == 0) {
     return;
   }
+#ifdef CONFIG_READER_GREY
+  // Keep MenuLayer's row cache active through both the drag and the coast.
+  menu_layer_touch_handle_pan_update(s_chat_menu, GPoint(0, s_list_drag_base), GPoint(0, dy_total));
+#else
   scroll_layer_touch_handle_pan_update(menu_layer_get_scroll_layer(s_chat_menu),
                                        GPoint(0, s_list_drag_base), GPoint(0, dy_total));
+#endif
   touch_chat_list_follow();
 }
 
-static void touch_chat_list_release(int dy_total) {
+static void touch_chat_list_release(int dy_total, const TouchEvent *event) {
   if (s_chat_count == 0) {
     return;
   }
-  scroll_layer_touch_handle_snap(menu_layer_get_scroll_layer(s_chat_menu), GPoint(0, s_list_drag_base),
-                                 GPoint(0, dy_total), GPoint(0, touch_lift_velocity()));
+#ifdef CONFIG_READER_GREY
+  int v = touch_lift_velocity(event);
+  v = PG_MAX(-TOUCH_FLING_MAX_VELOCITY_PX_S, PG_MIN(TOUCH_FLING_MAX_VELOCITY_PX_S, v));
+  menu_layer_touch_handle_snap(s_chat_menu, GPoint(0, s_list_drag_base), GPoint(0, dy_total),
+                               GPoint(0, v));
+#else
+  scroll_layer_touch_handle_snap(menu_layer_get_scroll_layer(s_chat_menu),
+                                 GPoint(0, s_list_drag_base), GPoint(0, dy_total),
+                                 GPoint(0, touch_lift_velocity(event)));
+#endif
 }
 #else
 static int s_list_drag_base;
@@ -10154,7 +10199,7 @@ static void touch_chat_list_drag(int dy_total) {
   touch_chat_list_follow();
 }
 
-static void touch_chat_list_release(int dy_total) {
+static void touch_chat_list_release(int dy_total, const TouchEvent *event) {
 }
 #endif
 
@@ -10294,7 +10339,15 @@ static void touch_chat_drag(int dy) {
     s_touch_paging = true;
     request_older_messages(false);
   }
+#if defined(CONFIG_READER_GREY) && TOUCH_KEYBOARD_AVAILABLE
+  // Scrolling only translates the existing bubbles. Reuse their geometry until content changes.
+  if (s_chat_scroll_offset != before) {
+    s_redraw_only = !s_layout_pending;
+    layer_mark_dirty(s_messages_root);
+  }
+#else
   mark_messages_dirty();
+#endif
 }
 
 static void touch_chat_drag_end(GRect bounds);
@@ -10307,11 +10360,23 @@ static void touch_chat_drag_end(GRect bounds);
 static int s_fling_v16;      // px per frame x16, the finger's direction (+ = content moves down)
 static uint32_t s_drag_ms;   // when the last drag sample came
 
-static uint32_t touch_now_ms(void) {
+#ifdef CONFIG_READER_GREY
+static uint32_t s_fling_step_ms;
+#endif
+
+static uint32_t touch_sample_ms(const TouchEvent *event) {
+#ifdef CONFIG_READER_GREY
+  // Reconstruct acquisition time across the 16-bit counter wrap.
+  const uint64_t now = pbl_uptime_ticks();
+  const uint64_t sample = now - (uint16_t)(now - event->sample_ticks);
+  return (uint32_t)(sample * 1000 / PBL_TICK_HZ);
+#else
+  (void)event;
   time_t seconds;
   uint16_t ms;
   time_ms(&seconds, &ms);
   return (uint32_t)seconds * 1000 + ms;
+#endif
 }
 
 // The finger's recent path. The throw's speed is measured across FLING_WINDOW_MS of it, not from
@@ -10321,13 +10386,13 @@ static uint32_t touch_now_ms(void) {
 static struct { uint32_t ms; int16_t y; } s_fling_path[FLING_SAMPLES];
 static int s_fling_path_n;
 
-static void fling_track(int y) {
+static void fling_track(const TouchEvent *event) {
   if (s_fling_path_n == FLING_SAMPLES) {
     memmove(s_fling_path, s_fling_path + 1, sizeof(s_fling_path[0]) * --s_fling_path_n);
   }
-  s_drag_ms = touch_now_ms();
+  s_drag_ms = touch_sample_ms(event);
   s_fling_path[s_fling_path_n].ms = s_drag_ms;
-  s_fling_path[s_fling_path_n++].y = y;
+  s_fling_path[s_fling_path_n++].y = event->y;
 }
 
 static void fling_stop(bool settle) {
@@ -10345,22 +10410,53 @@ static void fling_timer_callback(void *data) {
     return;
   }
   int before = s_chat_scroll_offset;
+#ifdef CONFIG_READER_GREY
+  // A panel draw can span several steps. Apply their combined displacement once.
+  const uint32_t now = (uint32_t)pbl_uptime_ms();
+  uint32_t steps = (now - s_fling_step_ms) / FLING_FRAME_MS;
+  if (!steps) {
+    const uint32_t wait = FLING_FRAME_MS - (now - s_fling_step_ms);
+    s_fling_timer = app_timer_register(wait, fling_timer_callback, NULL);
+    return;
+  }
+  s_fling_step_ms += steps * FLING_FRAME_MS;
+  int dy = 0;
+  while (steps && touch_abs(s_fling_v16) >= 16) {
+    dy += s_fling_v16 / 16;
+    s_fling_v16 = s_fling_v16 * FLING_FRICTION_NUM / 64;
+    steps--;
+  }
+  if (dy) {
+    touch_chat_drag(dy);
+  }
+#else
   touch_chat_drag(s_fling_v16 / 16);  // the same path as a finger: older messages load on the way up
   s_fling_v16 = s_fling_v16 * FLING_FRICTION_NUM / 64;
+#endif
   if (s_chat_scroll_offset == before || touch_abs(s_fling_v16) < 16) {
     fling_stop(true);  // at an end of the chat, or slowed to a stop
     return;
   }
-  s_fling_timer = app_timer_register(FLING_FRAME_MS, fling_timer_callback, NULL);
+#ifdef CONFIG_READER_GREY
+  const uint32_t delay = FLING_FRAME_MS - (now - s_fling_step_ms);
+#else
+  const uint32_t delay = FLING_FRAME_MS;
+#endif
+  s_fling_timer = app_timer_register(delay, fling_timer_callback, NULL);
 }
 
 // The finger's speed at lift-off in px/s (+ = down), 0 if it paused first: placed, not thrown.
-static int touch_lift_velocity(void) {
-  const uint32_t now = touch_now_ms();
+static int touch_lift_velocity(const TouchEvent *event) {
+  const uint32_t now = touch_sample_ms(event);
   if (s_fling_path_n < 2 || now - s_drag_ms > FLING_WINDOW_MS) {
     return 0;
   }
   int from = s_fling_path_n - 2;
+#ifdef CONFIG_READER_GREY
+  if (now - s_fling_path[from].ms > FLING_WINDOW_MS) {
+    return 0;
+  }
+#endif
   while (from > 0 && now - s_fling_path[from - 1].ms <= FLING_WINDOW_MS) {
     from--;
   }
@@ -10369,14 +10465,17 @@ static int touch_lift_velocity(void) {
 }
 
 // The finger left a dragged chat: throw it if it was moving, else settle where it is.
-static void fling_start(void) {
-  s_fling_v16 = PG_MAX(-FLING_MAX_V16,
-                       PG_MIN(FLING_MAX_V16, touch_lift_velocity() * 16 * FLING_FRAME_MS / 1000));
+static void fling_start(const TouchEvent *event) {
+  const int velocity = touch_lift_velocity(event) * 16 * FLING_FRAME_MS / 1000;
+  s_fling_v16 = PG_MAX(-FLING_MAX_V16, PG_MIN(FLING_MAX_V16, velocity));
   if (touch_abs(s_fling_v16) < FLING_MIN_V16) {
     fling_stop(true);
     return;
   }
   cancel_timer(&s_fling_timer);
+#ifdef CONFIG_READER_GREY
+  s_fling_step_ms = touch_sample_ms(event);
+#endif
   s_fling_timer = app_timer_register(FLING_FRAME_MS, fling_timer_callback, NULL);
 }
 
@@ -10539,7 +10638,7 @@ static void touch_handler(const TouchEvent *event, void *context) {
       touch_cancel_long_press();
       fling_stop(false);  // a touch catches a moving chat
       s_fling_path_n = 0;
-      fling_track(screen.y);
+      fling_track(event);
       if (!full_text && s_view_state == ViewStateChatList) {
         touch_chat_list_down();
       }
@@ -10564,10 +10663,10 @@ static void touch_handler(const TouchEvent *event, void *context) {
         if (full_text) {
           touch_full_text_drag(dy);
         } else if (s_view_state == ViewStateChat && s_messages_root) {
-          fling_track(screen.y);
+          fling_track(event);
           touch_chat_drag(dy);
         } else if (s_view_state == ViewStateChatList && s_chat_menu) {
-          fling_track(screen.y);
+          fling_track(event);
           touch_chat_list_drag(dy_total);
         }
       }
@@ -10601,9 +10700,9 @@ static void touch_handler(const TouchEvent *event, void *context) {
 
       if (gesture.dragging) {
         if (!full_text && s_view_state == ViewStateChat && s_messages_root) {
-          fling_start();
+          fling_start(event);
         } else if (!full_text && s_view_state == ViewStateChatList && s_chat_menu) {
-          touch_chat_list_release(dy);  // springs back from past an end, or coasts
+          touch_chat_list_release(dy, event); // springs back from past an end, or coasts
         }
         return;
       }
@@ -10628,6 +10727,11 @@ static void touch_handler(const TouchEvent *event, void *context) {
         return;
       }
       if (s_view_state == ViewStateChatList && s_chat_menu) {
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+        if (s_chat_menu->touch_tap_swallow) {
+          return; // Catching a coasting list must not open a conversation.
+        }
+#endif
         touch_chat_list_tap(touch_point_in_layer(event, menu_layer_get_layer(s_chat_menu)));
       } else if (s_view_state == ViewStateChat && s_messages_root) {
         touch_chat_tap(layer_get_bounds(s_messages_root), touch_point_in_layer(event, s_messages_root));

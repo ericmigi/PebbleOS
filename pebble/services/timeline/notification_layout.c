@@ -21,6 +21,15 @@
 #include <resource/timeline_resource_ids.auto.h>
 #include <shell/system_theme.h>
 
+#ifdef CONFIG_READER_GREY
+#include <string.h>
+
+#include <pbl/system/psram.h>
+
+#include <applib/graphics/gcontext.h>
+#include <kernel/pebble_tasks.h>
+#endif
+
 // NOTIFICATION
 // Title -> Sender/App
 // Subtitle -> Subject (Emails)
@@ -672,7 +681,10 @@ static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GC
     // work around the clip box and smaller layout_height for circular text paging
     ctx->draw_state.clip_box.size.h = PBL_MIN(ctx->draw_state.clip_box.size.h, LAYOUT_HEIGHT);
 #elif defined(CONFIG_PLATFORM_XTEINKX4PRO)
-    prv_draw_reader_header(layout, ctx);
+    if (ctx->draw_state.drawing_box.origin.y + LAYOUT_BANNER_HEIGHT_RECT >
+        ctx->draw_state.clip_box.origin.y) {
+      prv_draw_reader_header(layout, ctx);
+    }
 #else
     static const GRect banner_box = {.size = {PBL_DISPLAY_WIDTH, LAYOUT_BANNER_HEIGHT_RECT}};
     graphics_fill_rect(ctx, &banner_box);
@@ -725,10 +737,75 @@ static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GC
 #endif
 }
 
+#ifdef CONFIG_READER_GREY
+// During a pan the display needs only the binary image. Keep one viewport per drawing
+// task and redraw the exposed strip. Release and coast completion repaint every grey edge.
+typedef struct {
+  uint8_t *bits;
+  const NotificationLayout *owner;
+  GRect clip;
+  int16_t y;
+  uint32_t frame;
+} ReaderCard;
+
+static bool prv_scroll_card(NotificationLayout *layout, GContext *ctx) {
+  static ReaderCard frames[2];
+  enum {
+    PITCH = PBL_DISPLAY_WIDTH / 8
+  };
+  const GRect clip = ctx->draw_state.clip_box;
+  GBitmap *dest = graphics_context_get_bitmap(ctx);
+  if (!dest->addr || dest->row_size_bytes != PITCH || clip.origin.x != 0 ||
+      clip.size.w != PBL_DISPLAY_WIDTH || clip.origin.y < 0 || clip.size.h <= 0 ||
+      grect_get_max_y(&clip) > PBL_DISPLAY_HEIGHT || dest->bounds.size.h != PBL_DISPLAY_HEIGHT ||
+      ctx->draw_state.drawing_box.origin.x != 0) {
+    return false;
+  }
+  ReaderCard *cache = &frames[pebble_task_get_current() == PebbleTask_App];
+  if (!cache->bits) {
+    cache->bits = pbl_psram_alloc(PITCH * PBL_DISPLAY_HEIGHT);
+    if (!cache->bits) {
+      return false;
+    }
+  }
+  const int y = ctx->draw_state.drawing_box.origin.y;
+  const int dy = y - cache->y;
+  uint8_t *pixels = (uint8_t *)dest->addr + clip.origin.y * PITCH;
+  if (layout->reader_frame && layout->reader_frame == cache->frame && cache->owner == layout &&
+      grect_equal(&clip, &cache->clip) && PBL_ABS(dy) < clip.size.h) {
+    const int overlap = clip.size.h - PBL_ABS(dy);
+    memcpy(pixels + PBL_MAX(dy, 0) * PITCH, cache->bits + PBL_MAX(-dy, 0) * PITCH, overlap * PITCH);
+    graphics_context_mark_dirty_rect(ctx, clip);
+    if (!dy) {
+      return true;
+    }
+    if (dy < 0) {
+      ctx->draw_state.clip_box.origin.y += overlap;
+    }
+    ctx->draw_state.clip_box.size.h = PBL_ABS(dy);
+  }
+  prv_card_render_internal(layout, ctx, true);
+  ctx->draw_state.clip_box = clip;
+  memcpy(cache->bits, pixels, clip.size.h * PITCH);
+  cache->owner = layout;
+  cache->clip = clip;
+  cache->y = y;
+  layout->reader_frame = ++cache->frame;
+  return true;
+}
+#endif
+
 static void prv_card_render(NotificationLayout *layout, GContext *ctx, bool render) {
   if (!layout->view_node) {
     prv_init_view(layout);
   }
+#ifdef CONFIG_READER_GREY
+  if (render && layout->layout.reader_scrolling && !layout->detail_icon_layer &&
+      !prv_is_reminder(layout) && prv_scroll_card(layout, ctx)) {
+    return;
+  }
+  layout->reader_frame = 0;
+#endif
   prv_card_render_internal(layout, ctx, render);
 }
 
