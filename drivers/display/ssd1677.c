@@ -3,6 +3,9 @@
 
 #include "geometry.h"
 #include "ssd1677_fast.h"
+#ifdef CONFIG_BOARD_BOOX_PICCO
+#include "ssd2677.h"
+#endif
 
 #include <errno.h>
 #include <string.h>
@@ -860,6 +863,13 @@ static int prv_init(const struct pbl_display *disp) {
   }
 #endif
 
+#ifdef CONFIG_BOARD_BOOX_PICCO
+  ret = ssd2677_probe(epd);
+  if (ret || state->picco_frames) {
+    return ret;
+  }
+#endif
+
   // BUSY drops when a refresh ends
   edge = ((epd->busy.flags & PBL_GPIO_ACTIVE_LOW) != 0U) ? PBL_IRQ_TYPE_EDGE_RISING
                                                          : PBL_IRQ_TYPE_EDGE_FALLING;
@@ -928,6 +938,11 @@ static int prv_disable(const struct pbl_display *disp) {
   const struct pbl_display_ssd1677 *epd = prv_epd(disp);
   int ret;
 
+#ifdef CONFIG_BOARD_BOOX_PICCO
+  if (epd->state->picco_frames) {
+    return pbl_display_update_in_progress(disp) ? -EBUSY : 0;
+  }
+#endif
   ssd1677_fast_drain(3000U);
   ssd1677_fast_invalidate();
   (void)pbl_delayed_work_cancel(&epd->state->idle);
@@ -1982,6 +1997,28 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
   enum refresh_mode mode;
   int ret = 0;
 
+#ifdef CONFIG_BOARD_BOOX_PICCO
+  if (state->picco_frames) {
+    if (!buf->data || buf->pitch != pitch) {
+      return -EINVAL;
+    }
+    struct display_geometry g = prv_geometry(epd);
+    const struct plane_src src = {.frame = buf->data};
+    uint8_t *next = state->picco_frames + SSD2677_PLANE;
+    for (unsigned y = 0; y < 480; y += 8) {
+      int32_t cols[8];
+      for (unsigned j = 0; j < 8; ++j) {
+        cols[j] = display_geometry_across(&g, state->flip, y + j);
+      }
+      prv_map_block_quarter1(epd, &src, cols, 0, 100, next + y * 100);
+    }
+    ret = ssd2677_present(epd);
+    if (!ret) {
+      pbl_display_complete(disp, 0);
+    }
+    return ret;
+  }
+#endif
   int fast_rc = ssd1677_fast_submit(epd, buf, y0, y1);
   if (fast_rc != 0) {
     if (fast_rc == 1) {
@@ -2334,6 +2371,12 @@ static int prv_cmd_stat(const struct pbl_shell *sh, size_t argc, char **argv) {
   pbl_irq_unlock();
   pbl_shell_print(sh, "%u completed updates, first to last %u ms", (unsigned)completed,
                   (unsigned)elapsed);
+#ifdef CONFIG_BOARD_BOOX_PICCO
+  if (epd->state->picco_frames) {
+    pbl_shell_print(sh, "SSD2677 last changed bytes %u", (unsigned)epd->state->picco_changed);
+    return 0;
+  }
+#endif
   pbl_shell_print(sh, "fast %u frames, large +%u, top up %u, frame rate 0x%02x, motion %u",
                   epd->state->wave.phases[1], epd->state->wave.large_frames,
                   epd->state->wave.topup_frames, epd->state->wave.frame_rate,

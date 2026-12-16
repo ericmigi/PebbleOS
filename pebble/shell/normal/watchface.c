@@ -248,18 +248,23 @@ static void prv_launch_launcher_app(ClickRecognizerRef recognizer, void *data) {
       recognizer);
 }
 
-static void prv_dismiss_timeline_peek(ClickRecognizerRef recognizer, void *data) {
+static void prv_watchface_back(ClickRecognizerRef recognizer, void *data) {
   if (prv_is_any_combo_active()) {
     return;
   }
+#ifdef CONFIG_BOARD_BOOX_PICCO
+  // The Picco has no separate Select button next to its rocker.
+  prv_launch_launcher_app(recognizer, data);
+#else
   timeline_peek_dismiss();
+#endif
 }
 
 static void prv_watchface_configure_click_handlers(void) {
   prv_configure_click_handler(BUTTON_ID_UP, prv_launch_up_down);
   prv_configure_click_handler(BUTTON_ID_DOWN, prv_launch_up_down);
   prv_configure_click_handler(BUTTON_ID_SELECT, prv_launch_launcher_app);
-  prv_configure_click_handler(BUTTON_ID_BACK, prv_dismiss_timeline_peek);
+  prv_configure_click_handler(BUTTON_ID_BACK, prv_watchface_back);
 }
 
 void watchface_init(void) {

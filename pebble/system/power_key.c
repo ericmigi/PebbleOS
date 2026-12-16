@@ -31,7 +31,15 @@ static void prv_input_cb(const struct pbl_input_event *evt, void *user_data) {
   if (evt->value) {
     (void)pbl_delayed_work_reschedule(&pbl_sys_workq, &s_hold, PBL_MSEC(POWER_KEY_HOLD_MS));
   } else {
+#ifdef CONFIG_BOARD_BOOX_PICCO
+    // A release after shutdown has fired must not also navigate back.
+    if (pbl_delayed_work_cancel(&s_hold)) {
+      pbl_input_report_key(PBL_INPUT_KEY_BACK, true, true);
+      pbl_input_report_key(PBL_INPUT_KEY_BACK, false, true);
+    }
+#else
     (void)pbl_delayed_work_cancel(&s_hold);
+#endif
   }
 }
 

@@ -86,6 +86,10 @@ enum uc8279_drive {
 #define UC8279_PANEL_STACK 3072
 
 struct pbl_display_ssd1677_state {
+#ifdef CONFIG_BOARD_BOOX_PICCO
+  uint8_t *picco_frames;
+  uint32_t picco_changed;
+#endif
   const struct pbl_display *disp;
 #ifdef CONFIG_DISPLAY_UC8279_X4
   uint8_t panel_id[2][6];
@@ -207,7 +211,7 @@ struct pbl_display_ssd1677 {
   struct pbl_gpio reset;
   /** BUSY input. */
   struct pbl_gpio busy;
-#ifdef CONFIG_DISPLAY_UC8279_X4
+#if defined(CONFIG_DISPLAY_UC8279_X4) || defined(CONFIG_BOARD_BOOX_PICCO)
   struct pbl_gpio probe_clock;
   struct pbl_gpio probe_data;
   const struct pbl_pinctrl_state *probe_restore;
@@ -374,7 +378,7 @@ int pbl_display_uc8279_image(uc8279_image_read_fn read, void *ctx);
 
 // Width, height and scale as the devicetree describes them, before PBL_DISPLAY_FRAMEBUFFER_SCALE
 #define PBL_SSD1677_FB(_n) ((_n) * PBL_DISPLAY_FRAMEBUFFER_SCALE)
-#ifdef CONFIG_DISPLAY_UC8279_X4
+#if defined(CONFIG_DISPLAY_UC8279_X4) || defined(CONFIG_BOARD_BOOX_PICCO)
 #define SSD1677_PROBE_FIELDS(...) __VA_ARGS__
 #else
 #define SSD1677_PROBE_FIELDS(...)

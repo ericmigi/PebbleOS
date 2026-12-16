@@ -159,6 +159,10 @@
 		compatible = "solomon,ssd1677";
 		reg = <0>;
 		spi-max-frequency = <20000000>;
+		probe-data-gpios = <&gpio 47 GPIO_PULL_UP>;
+		probe-clock-gpios = <&gpio 48 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&spi2_default>;
+		pinctrl-names = "default";
 		dc-gpios = <&gpio 17 GPIO_ACTIVE_HIGH>;
 		reset-gpios = <&gpio 16 GPIO_ACTIVE_LOW>;
 		busy-gpios = <&gpio 15 GPIO_ACTIVE_HIGH>;
@@ -197,4 +201,12 @@
 		pinctrl-0 = <&sd_default>;
 		// Card power comes from the always-on shared peripheral rail.
 	};
+};
+
+&cpu0 {
+	clock-frequency = <240000000>;
+};
+
+&clk_apb {
+	clock-frequency = <80000000>;
 };

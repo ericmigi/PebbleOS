@@ -20,7 +20,8 @@
 #include <hardware/esp32s3_system.h>
 #include <hardware/esp32s3_wdt.h>
 
-#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO)
+#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO) || \
+    defined(CONFIG_BOARD_BOOX_PICCO)
 #include "cpu_pll.h"
 #define ESP32S3_IDLE_CLOCK (PBL_DT_PROP_CPU0_CLOCK_FREQUENCY == 240000000U)
 #else
@@ -58,7 +59,8 @@ static void prv_timg_wdt_disable(uintptr_t base) {
 
 static uint32_t prv_cpu_clock_set(void) {
 #if CPU_HZ == 240000000U
-#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO)
+#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO) || \
+    defined(CONFIG_BOARD_BOOX_PICCO)
   if (!esp32s3_prepare_cpu_pll()) {
     pbl_modifyl(
         ESP32S3_SYSTEM_SYSCLK_CONF_PRE_DIV_CNT_MASK | ESP32S3_SYSTEM_SYSCLK_CONF_SOC_CLK_SEL_MASK,
@@ -125,6 +127,26 @@ static void prv_drive_early_output(uint32_t pin, bool high) {
 }
 #endif
 
+#ifdef CONFIG_BOARD_BOOX_PICCO
+static void prv_picco_release_sleep_pins(void) {
+  // CrossPoint parks both RESET lines and the entire SD bus low for sleep.
+  // Restore the latch and peripheral supply before releasing the pad holds.
+  const uint32_t dig_iso = PBL_DT_REG_RTC_CNTL + 0x94U;
+  const uint32_t auto_hold = PBL_BIT(11);
+  const uint32_t clear_auto_hold = PBL_BIT(10);
+  const uint32_t force_unhold = PBL_BIT(14);
+  pbl_modifyl(auto_hold, clear_auto_hold | force_unhold, dig_iso);
+  pbl_modifyl(PBL_BIT(10) | PBL_BIT(16), 0U, RTC_CNTL(PAD_HOLD));
+  // SDMMC GPIO38..43 map to digital hold bits 17..22.
+  pbl_modifyl(PBL_GENMASK(22, 17), 0U, RTC_CNTL(DIG_PAD_HOLD));
+
+  // EXT1 routes the power key through RTC IO. Give GPIO2 back to gpio-keys.
+  pbl_modifyl(0U, PBL_BIT(31), 0x60008904U);
+  pbl_modifyl(PBL_BIT(19) | PBL_BIT(16), 0U, 0x6000848cU);
+  pbl_modifyl(PBL_BIT(2), 0U, RTC_CNTL(PAD_HOLD));
+}
+#endif
+
 #if ESP32S3_IDLE_CLOCK
 static void prv_idle_clock_set(uint32_t period, uint32_t mhz) {
   pbl_modifyl(ESP32S3_SYSTEM_CPU_PER_CONF_CPUPERIOD_SEL_MASK,
@@ -155,6 +177,7 @@ void pbl_soc_early_init(void) {
 #ifdef CONFIG_BOARD_BOOX_PICCO
   // GPIO0 supplies the panel, sensor bus and SD card together.
   prv_drive_early_output(PBL_DT_PROP_PERIPH_RAIL_GPIOS, false);
+  prv_picco_release_sleep_pins();
 #endif
 #ifdef CONFIG_BOARD_XTEINK_X4_PRO
   x4_pro_release_sleep_pins();
