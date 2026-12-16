@@ -5,6 +5,9 @@
 
 #include <pbl/fs/fs.h>
 #include <pbl/fs/pfs.h>
+#ifdef CONFIG_SDMMC_FATFS
+#include <pbl/fs/sdcard.h>
+#endif
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/time.h>
 #include <pbl/services/activity/activity.h>
@@ -85,6 +88,11 @@ static bool prv_is_time_valid_for_activity_init(void) {
 
 void services_normal_early_init(void) {
   static struct pbl_fs_mount s_pfs_mount = {.mnt_point = "/", .ops = &pbl_fs_pfs_ops};
+#ifdef CONFIG_SDMMC_FATFS
+  static struct pbl_fs_mount sd = {.mnt_point = "/sdcard", .ops = &pbl_sd_ops};
+  int sd_ret = pbl_fs_mount(&sd);
+  PBL_ASSERTN(sd_ret == 0);
+#endif
   int ret = pbl_fs_mount(&s_pfs_mount);
   PBL_ASSERTN(ret == 0);
 }

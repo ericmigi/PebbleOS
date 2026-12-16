@@ -8,6 +8,19 @@ esp32s3_boot_start:
     .balign 4
     .literal_position
 0:
+#ifdef CROSSPOINT_READER
+    /* Consume the request before IDF runs so a failed boot returns to PebbleOS. */
+    movi a2, 0x50001ff0
+    l32i a3, a2, 0
+    movi a4, 0x43505244
+    bne a3, a4, 2f
+    movi a3, 0
+    s32i a3, a2, 0
+    memw
+    movi a2, 0xdeadbeef /* IDF entry point supplied by boot.py */
+    jx a2
+2:
+#endif
     movi a2, 0x00040020
     wsr a2, ps
     movi a2, 0
@@ -73,5 +86,9 @@ esp32s3_boot_start:
     callx4 a4
     memw
     isync
+#ifdef CROSSPOINT_READER
+    movi a2, 0x42010000
+#else
     movi a2, 0x42001000
+#endif
     jx a2

@@ -11,6 +11,14 @@ if(CONFIG_ESP32S3_SAMSA_SRAM2)
   pbl_linker_sources(memory samsa_sram.ld)
   set(cache_flags -DESP32S3_USE_SRAM2)
 endif()
+if(CONFIG_CROSSPOINT_READER)
+  if(NOT EXISTS "${CROSSPOINT_DIR}/bootloader.bin" OR NOT EXISTS "${CROSSPOINT_DIR}/firmware.bin")
+    message(FATAL_ERROR "Build CrossPoint first and set CROSSPOINT_DIR to its PlatformIO output")
+  endif()
+  set(boot_packer ${PBL_BASE}/extras/xteink/reader/boot.py)
+  set(reader_loader ${CROSSPOINT_DIR}/bootloader.bin)
+  list(APPEND cache_flags -DCROSSPOINT_READER)
+endif()
 add_custom_command(
   OUTPUT ${boot_header}
   BYPRODUCTS ${boot_stub}.elf ${boot_stub}.bin
@@ -18,8 +26,8 @@ add_custom_command(
           -Wl,-Ttext=${boot_address},-e,esp32s3_boot_start,--build-id=none
           ${CMAKE_CURRENT_SOURCE_DIR}/boot_stub.S -o ${boot_stub}.elf
   COMMAND ${CMAKE_OBJCOPY} -O binary -j .text ${boot_stub}.elf ${boot_stub}.bin
-  COMMAND ${Python3_EXECUTABLE} ${boot_packer} ${boot_stub}.bin ${boot_header} ${boot_address}
-  DEPENDS boot_stub.S ${boot_packer}
+  COMMAND ${Python3_EXECUTABLE} ${boot_packer} ${boot_stub}.bin ${boot_header} ${boot_address} ${reader_loader}
+  DEPENDS boot_stub.S ${boot_packer} ${reader_loader}
   VERBATIM
 )
 

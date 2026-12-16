@@ -7,6 +7,9 @@ mainmenu "Pebble Firmware Configuration"
 # MFG), on what the architecture offers or on the devicetree, which a .conf
 # file cannot express. Anything else belongs in prj*.conf or boards/*.conf.
 
+config CROSSPOINT_READER
+    def_bool y if "$(BOARD_VARIANT)" = "reader" && SHELL_NORMAL
+
 choice FIRMWARE_AREA
     default FIRMWARE_AREA_RECOVERY if RECOVERY_FW && !MFG
 endchoice

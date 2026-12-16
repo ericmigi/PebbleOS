@@ -3510,6 +3510,12 @@
       "edges": true,
       "autohint": true,
       "config": "CONFIG_SYSTEM_UI_FONT_LOCAL_BOOKERLY"
+    },
+    {
+      "type": "pbi",
+      "name": "CROSSPOINT_BOOK",
+      "file": "../third_party/resources/iconography/icons/25px_About_Book.svg",
+      "config": "CONFIG_CROSSPOINT_READER"
     }
   ],
   "timeline": [

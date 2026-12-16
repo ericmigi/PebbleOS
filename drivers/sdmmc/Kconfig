@@ -2,8 +2,11 @@
 config SDMMC_ESP32S3
     bool "ESP32-S3 SD card reader"
     default y
-    depends on SHELL && DT_HAS_ESP_ESP32S3_SDMMC_ENABLED
+    depends on (SHELL || CROSSPOINT_READER) && DT_HAS_ESP_ESP32S3_SDMMC_ENABLED
     select PINCTRL
     select GPIO
     help
-      Native one-bit SDMMC card identification and read-only FAT access with the sd shell command.
+      Native one-bit SDMMC card identification and sector access.
+
+config SDMMC_FATFS
+    def_bool y if SDMMC_ESP32S3 && CROSSPOINT_READER && FS

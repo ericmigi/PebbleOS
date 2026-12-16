@@ -746,6 +746,14 @@
       "md_fn": "quick_launch_nothing_get_app_info"
     },
     {
+      "id": -107,
+      "enum": "CROSSPOINT",
+      "md_fn": "crosspoint_get_app_info",
+      "ifdefs": [
+        "CONFIG_CROSSPOINT_READER"
+      ]
+    },
+    {
       "id": -102,
       "enum": "TOUCH_TOGGLE",
       "md_fn": "touch_toggle_get_app_info",

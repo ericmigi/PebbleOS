@@ -1,0 +1,725 @@
+--- a/platformio.ini
++++ b/platformio.ini
+@@ -36,7 +36,6 @@
+ board_upload.offset_address = 0x10000
+
+ build_flags =
+-  ${ble_page_turner.build_flags}
+   -DARDUINO_USB_MODE=1
+   -DARDUINO_USB_CDC_ON_BOOT=1
+   -DEINK_DISPLAY_SINGLE_BUFFER_MODE=1
+@@ -143,7 +142,6 @@
+
+ extra_scripts =
+   pre:scripts/patch_pioarduino_cache.py
+-  pre:scripts/patch_arduino_dns.py
+   pre:scripts/patch_wolfssl.py
+   pre:lib/EpdFont/scripts/share_builtin_tables.py
+   pre:scripts/build_html.py
+@@ -476,14 +474,14 @@
+ ; firmware_tuned, whose custom SDK rebuild omits that component.
+ build_flags =
+   ${base.build_flags}
++  -DCROSSPOINT_SERIAL_TEST_HOOKS
++  -Wl,--wrap=esp_wifi_init,--wrap=esp_wifi_start
+   -DFREEINK_DEVICE_X4PRO=1
+   -DFREEINK_CAP_USB_MSC=1
+   -DBOARD_HAS_PSRAM
+   -DUSB_PRODUCT=\"CrossPoint_X4_Pro\"
+   -DUSB_MANUFACTURER=\"CrossPoint\"
+   -DENABLE_SERIAL_LOG
+-  -DCROSSPOINT_WAIT_FOR_USB_SERIAL
+-  -DCROSSPOINT_SERIAL_TEST_HOOKS
+   -DLOG_LEVEL=2
+   ; X4 Pro SD is native SDMMC (1-bit), mounted through SdFat's block-device API.
+   -DUSE_BLOCK_DEVICE_INTERFACE=1
+@@ -780,14 +778,14 @@
+   post:scripts/app_only_upload.py
+ build_flags =
+   ${base.build_flags}
++  -DCROSSPOINT_SERIAL_TEST_HOOKS
++  -Wl,--wrap=esp_wifi_init,--wrap=esp_wifi_start
+   -DFREEINK_DEVICE_PICCO=1
+   -DFREEINK_CAP_USB_MSC=1
+   -DBOARD_HAS_PSRAM
+   -DUSB_PRODUCT=\"CrossPoint_Picco\"
+   -DUSB_MANUFACTURER=\"CrossPoint\"
+   -DENABLE_SERIAL_LOG
+-  -DCROSSPOINT_WAIT_FOR_USB_SERIAL
+-  -DCROSSPOINT_SERIAL_TEST_HOOKS
+   -DLOG_LEVEL=2
+   ; Picco SD is native SDMMC (4-bit), mounted through SdFat's block-device API.
+   -DUSE_BLOCK_DEVICE_INTERFACE=1
+--- a/lib/GfxRenderer/GfxRenderer.cpp
++++ b/lib/GfxRenderer/GfxRenderer.cpp
+@@ -2026,7 +2026,11 @@
+     return;
+   }
+   const auto mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
++#ifdef SIMULATOR
++  if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h);
++#else
+   if (mem.valid) display.displayWindow(mem.x, mem.y, mem.w, mem.h, fadingFix);
++#endif
+ }
+
+ void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -85,17 +85,6 @@
+ FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
+ static unsigned long allowSleepAt = 0;
+
+-// Debug hook: CMD:WIFI:<ssid>:<password> over serial joins WiFi and starts
+-// the web server directly, bypassing on-device button navigation. Useful for
+-// exercising the web server (e.g. reproducing network-related bugs) without
+-// physical access to the device.
+-static bool debugWifiConnecting = false;
+-static unsigned long debugWifiStartedAt = 0;
+-// A join that has not finished by then is a bad network or credentials; the
+-// hook gives up so the device can return to its normal sleep behavior.
+-static constexpr unsigned long kWifiDebugConnectTimeoutMs = 30000;
+-static std::unique_ptr<CrossPointWebServer> debugWebServer;
+-
+ // Fonts
+ EpdFont notosans14RegularFont(&notosans_14_regular);
+ EpdFont notosans14BoldFont(&notosans_14_bold);
+@@ -191,6 +180,14 @@
+   silentRebootMagic = SILENT_REBOOT_MAGIC;
+ }
+
++static void restartReader() {
++#ifndef SIMULATOR
++  // Match the one-shot request in the PebbleOS ESP32-S3 boot trampoline.
++  *reinterpret_cast<volatile uint32_t*>(0x50001ff0) = 0x43505244;
++#endif
++  ESP.restart();
++}
++
+ // Returns instead of rebooting when sleep supersedes the reboot; callers keep
+ // running in that case.
+ static void silentRestartTo(const uint32_t target, const char* targetName) {
+@@ -204,7 +201,7 @@
+   // to the reader they just exited.
+   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+   delay(50);
+-  ESP.restart();
++  restartReader();
+ }
+
+ void silentRestart() { silentRestartTo(SILENT_REBOOT_TARGET_HOME, "home"); }
+@@ -213,20 +210,7 @@
+
+ void silentRestartToSettings() { silentRestartTo(SILENT_REBOOT_TARGET_SETTINGS, "settings"); }
+
+-void silentRestartToJoinNetwork() {
+-  if (deepSleepInProgress) return;
+-#if FREEINK_CAP_TOUCH
+-  // A software reset would cycle touch/frontlight rails; those boards proceed
+-  // into Join Network without the fresh-heap reboot (return, don't stop WiFi —
+-  // this runs on the way *in*, unlike the exit-time silentRestart()).
+-  if (BoardConfig::hasTouch()) return;
+-#endif
+-  armSilentReboot(SILENT_REBOOT_TARGET_JOIN_NETWORK);
+-  LOG_DBG("MAIN", "Silent restart (target=join-network)");
+-  GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+-  delay(50);
+-  ESP.restart();
+-}
++void silentRestartToJoinNetwork() {}
+
+ void restartToHomeAfterStorageHandoff() {
+   if (deepSleepInProgress) return;  // sleeping supersedes the storage handoff reboot
+@@ -235,7 +219,7 @@
+   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+   delay(50);
+   handoffUsbOtgToSerialJtag();
+-  ESP.restart();
++  restartReader();
+ }
+
+ void toggleFrontlight() {
+@@ -607,7 +591,7 @@
+   const bool bluetoothStopped = bleturner::beforeSleep(2000);
+   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
+   sleepJoinFailed = false;
+-  deliverSleepPluginEvents(bluetoothStopped);
++
+
+   const bool isQuickResumeSleep =
+       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
+@@ -628,8 +612,8 @@
+     Storage.remove(SLEEP_FRAME_FILE);
+   }
+
+-  syncBookOnSleep(bluetoothStopped);
+
++
+   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
+   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.
+   if (WiFi.getMode() != WIFI_MODE_NULL) {
+@@ -695,7 +679,24 @@
+
+   LOG_DBG("MAIN", "Fonts setup");
+ }
++
++#ifndef SIMULATOR
++// Fail closed even if a future upstream shortcut reaches network code.
++extern "C" esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t*) { return ESP_ERR_NOT_SUPPORTED; }
++extern "C" esp_err_t __wrap_esp_wifi_start() { return ESP_ERR_NOT_SUPPORTED; }
++#endif
+
++[[noreturn]] void exitToPebble() {
++#ifdef SIMULATOR
++  std::_Exit(0);
++#else
++  RenderLock lock;
++  Storage.prepareForDeepSleep();
++  ESP.restart();
++  for (;;) delay(100);
++#endif
++}
++
+ void setup() {
+   BoardConfig::holdPowerRails();
+
+@@ -755,8 +756,7 @@
+   const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
+                                                                                      : MappedInputManager::Button::Up;
+   // The Picco has no second app slot to flash into (partitions_picco.csv).
+-  const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
+-                                    !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
++  constexpr bool recoveryFirmwareMode = false;
+
+   halTiltSensor.begin();
+   halClock.begin();
+@@ -772,8 +772,10 @@
+   if (!Storage.begin()) {
+     LOG_ERR("MAIN", "SD card initialization failed");
+     setupDisplayAndFonts(isSilentReboot);
+-    activityManager.goToFullScreenMessage("SD card error", EpdFontFamily::BOLD);
+-    return;
++    activityManager.goToFullScreenMessage("Insert SD card and reopen Reader", EpdFontFamily::BOLD);
++    activityManager.requestUpdateAndWait();
++    delay(2500);
++    exitToPebble();
+   }
+
+   HalSystem::checkPanic();
+@@ -800,13 +802,10 @@
+   timezones::applyToClock();
+   RECENT_BOOKS.loadFromFile();
+   I18N.setLanguage(static_cast<Language>(SETTINGS.language));
+-  KOREADER_STORE.loadFromFile();
+-  OPDS_STORE.loadFromFile();
+-  OPDS_TOKENS.loadFromFile();
+   LCP_PASSPHRASES.loadFromFile();
+   UITheme::getInstance().reload();
+   ButtonNavigator::setMappedInputManager(mappedInputManager);
+-  pluginevents::refreshSubscriptions();
++
+   // Seed the system clock from the battery-backed RTC: on RTC boards it is the
+   // only real clock across power-off, and time() is what plugin event
+   // timestamps, TLS and file dates read. Placed before trustedtime::init(),
+@@ -822,8 +821,8 @@
+   // Restore the monotonic clock floor before anything reads time() (event
+   // timestamps, loan-expiry checks).
+   trustedtime::init();
+-  bleturner::begin(pageturner::host, SETTINGS.ble);
+
++
+   switch (wakeupReason) {
+     case HalGPIO::WakeupReason::PowerButton:
+       // With Short Power Button Press = Sleep, a single click wakes on any
+@@ -947,19 +946,12 @@
+   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
+              !APP_STATE.openEpubPath.empty()) {
+     activityManager.goToReader(APP_STATE.openEpubPath);
+-  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_JOIN_NETWORK) {
+-    // Rebooted on the way *into* File Transfer > Join Network for a fresh heap;
+-    // resume that flow directly instead of landing on home.
+-    activityManager.goToJoinNetwork();
+-  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_SETTINGS) {
+-    // Back out of the WiFi rows and the user is where they left off, not on Home.
+-    activityManager.goToSettings(SettingsSection::Network);
+   } else if (resume == BootResume::Silent) {
+     // target == home (or reader with no open book): land on home — don't fall
+     // through to the sleep-wake "resume reader" logic, which fires on stale
+     // openEpubPath + lastSleepFromReader from a prior session.
+     activityManager.goHome();
+-  } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
++  } else if (APP_STATE.openEpubPath.empty() || !Storage.exists(APP_STATE.openEpubPath.c_str()) ||
+              (!isSharedBackPower && mappedInputManager.isPressed(MappedInputManager::Button::Back)) ||
+              APP_STATE.readerActivityLoadCount > 0) {
+     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
+@@ -1145,67 +1137,18 @@
+         } else {
+           logSerial.print("TAP_ERR\n");
+         }
+-      } else if (cmd.startsWith("WIFI:")) {
+-        const String rest = cmd.substring(5);
+-        const int sep = rest.indexOf(':');
+-        if (sep < 0) {
+-          LOG_ERR("DEBUGHOOK", "Usage: CMD:WIFI:<ssid>:<password>");
+-        } else {
+-          const String ssid = rest.substring(0, sep);
+-          const String password = rest.substring(sep + 1);
+-          LOG_INF("DEBUGHOOK", "Connecting to WiFi SSID '%s'", ssid.c_str());
+-          powerManager.setPowerSaving(false);  // avoid WiFi init during clock-scaled low-power mode
+-          WiFi.mode(WIFI_STA);
+-          WiFi.begin(ssid.c_str(), password.c_str());
+-          debugWifiConnecting = true;
+-          debugWifiStartedAt = millis();
+-        }
+ #endif
+       }
+     }
+   }
+
+-  // Debug hook: poll WiFi connection state and start the web server once
+-  // joined, then pump handleClient() every loop tick.
+-  if (debugWifiConnecting) {
+-    if (WiFi.status() == WL_CONNECTED) {
+-      debugWifiConnecting = false;
+-      LOG_INF("DEBUGHOOK", "WiFi connected, IP=%s", WiFi.localIP().toString().c_str());
+-      debugWebServer.reset(new CrossPointWebServer());
+-      debugWebServer->begin(renderer);
+-      LOG_INF("DEBUGHOOK", "Web server running: %d", debugWebServer->isRunning());
+-    } else if (millis() - debugWifiStartedAt > kWifiDebugConnectTimeoutMs) {
+-      // Invalid credentials must not hold the device awake indefinitely.
+-      debugWifiConnecting = false;
+-      WiFi.mode(WIFI_OFF);
+-      LOG_ERR("DEBUGHOOK", "WiFi connect timed out after %lu ms", kWifiDebugConnectTimeoutMs);
+-    } else {
+-      static unsigned long lastWifiLog = 0;
+-      if (millis() - lastWifiLog > 2000) {
+-        lastWifiLog = millis();
+-        LOG_DBG("DEBUGHOOK", "WiFi status: %d", WiFi.status());
+-      }
+-    }
+-  }
+-  if (debugWebServer && debugWebServer->isRunning()) {
+-    // Mirror CrossPointWebServerActivity::loop()'s watchdog-safe burst
+-    // handling so this debug hook doesn't trip the watchdog on its own.
+-    resetTaskWatchdogIfSubscribed();
+-    for (int i = 0; i < 500 && debugWebServer->isRunning(); i++) {
+-      debugWebServer->handleClient();
+-      if ((i & 0x1F) == 0x1F) resetTaskWatchdogIfSubscribed();
+-      if ((i & 0x3F) == 0x3F) yield();
+-    }
+-  }
+-
+   // Check for any user activity (button press or release) or active background work
+   static unsigned long lastActivityTime = millis();
+   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
+                          halTiltSensor.hadActivity() || remoteActed;
+   if (userInput) lastInputTime = millis();
+   idleDisplayWhileAwake();
+-  if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
+-      (debugWebServer && debugWebServer->isRunning())) {
++  if (userInput || activityManager.preventAutoSleep()) {
+     lastActivityTime = millis();         // Reset inactivity timer
+     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
+   }
+--- a/src/activities/ActivityManager.h
++++ b/src/activities/ActivityManager.h
+@@ -18,7 +18,7 @@
+ class Activity;    // forward declaration
+ class RenderLock;  // forward declaration
+
+-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
++enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, USB_DRIVE };
+
+ /**
+  * ActivityManager
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -267,12 +267,6 @@
+ void HomeActivity::onEnter() {
+   Activity::onEnter();
+
+-  hasOpdsServers = OPDS_STORE.hasServers();
+-  // Plugin System is the global opt-in. Once enabled, expose the Plugins entry
+-  // even when no SD plugins are installed yet so Plugin Hub can be installed
+-  // from inside the Plugins screen (or users can sideload plugins manually).
+-  hasPlugins = SETTINGS.pluginsEnabled != 0;
+-
+   const auto& metrics = UITheme::getInstance().getMetrics();
+   if (UITheme::getInstance().hasCoverGridHome()) {
+     // Screen-lifetime interaction tables and component properties exceed the stack budget.
+@@ -287,7 +281,7 @@
+     const HomeMenuItem slot = slotItem();
+     coverGridUi->begin(recentBooks,
+                        slot == HomeMenuItem::PLUGINS        ? CoverGridHomeUi::SlotTab::PLUGINS
+-                       : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
++                       : slot == HomeMenuItem::USB_DRIVE ? CoverGridHomeUi::SlotTab::OPDS
+                                                             : CoverGridHomeUi::SlotTab::NONE,
+                        hasContinueReading);
+   } else if (hasContinueReading &&
+@@ -365,14 +359,11 @@
+       case HomeMenuItem::LIBRARY:
+         onLibraryOpen();
+         break;
+-      case HomeMenuItem::PLUGINS:
+-        onPluginsOpen();
++      case HomeMenuItem::USB_DRIVE:
++        activityManager.goToUsbDrive();
+         break;
+-      case HomeMenuItem::OPDS_BROWSER:
+-        onOpdsBrowserOpen();
+-        break;
+       case HomeMenuItem::FILE_TRANSFER:
+-        onFileTransferOpen();
++        exitReader();
+         break;
+       case HomeMenuItem::SETTINGS_MENU:
+         onSettingsOpen();
+@@ -408,11 +399,8 @@
+     return;
+   }
+
+-  // Back is otherwise unused on the home menu: open the most recently read
+-  // book directly (recentBooks is most-recent-first and already pruned of
+-  // files missing from the SD card).
+-  if (mappedInput.wasReleased(MappedInputManager::Button::Back) && hasContinueReading && !recentBooks.empty()) {
+-    onRecentBookSelected(recentBooks[0].path);
++  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++    exitReader();
+     return;
+   }
+
+@@ -580,13 +568,13 @@
+                           std::bind(&HomeActivity::storeCoverBuffer, this), continueReadingProgress);
+
+   // Build menu items dynamically
+-  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
++  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), "PebbleOS",
+                                         tr(STR_SETTINGS_TITLE)};
+   std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings};
+
+   if (slotItem() != HomeMenuItem::NONE) {
+-    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
+-    menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
++    menuItems.insert(menuItems.begin() + 2, tr(STR_USB_DRIVE));
++    menuIcons.insert(menuIcons.begin() + 2, UIIcon::Usb);
+   }
+
+   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+@@ -627,8 +615,5 @@
+
+ void HomeActivity::onSettingsOpen() { activityManager.goToSettings(); }
+
+-void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
+-
+-void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
+-
+-void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
++[[noreturn]] void exitToPebble();
++void HomeActivity::exitReader() { exitToPebble(); }
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -17,14 +17,12 @@
+   bool recentsLoading = false;
+   bool recentsLoaded = false;
+   bool firstRenderDone = false;
+-  bool hasOpdsServers = false;
+-  bool hasPlugins = false;
+-  // The home "library" slot (index 2) shows Plugins while the plugin system is
+-  // enabled, otherwise OPDS when a server is configured. NONE hides the slot.
+-  // NetworkModeSelectionActivity lists OPDS in exactly the other cases.
+   HomeMenuItem slotItem() const {
+-    if (hasPlugins) return HomeMenuItem::PLUGINS;
+-    return hasOpdsServers ? HomeMenuItem::OPDS_BROWSER : HomeMenuItem::NONE;
++#if FREEINK_CAP_USB_MSC
++    return HomeMenuItem::USB_DRIVE;
++#else
++    return HomeMenuItem::NONE;
++#endif
+   }
+   bool hasContinueReading = false;
+   int continueReadingProgress = -1;
+@@ -76,9 +74,7 @@
+   void onFileBrowserOpen();
+   void onLibraryOpen();
+   void onSettingsOpen();
+-  void onFileTransferOpen();
+-  void onOpdsBrowserOpen();
+-  void onPluginsOpen();
++  void exitReader();
+
+   int getMenuItemCount() const;
+   bool storeCoverBuffer();    // Store frame buffer for cover image
+--- a/src/activities/reader/EpubReaderMenuActivity.cpp
++++ b/src/activities/reader/EpubReaderMenuActivity.cpp
+@@ -95,13 +95,6 @@
+   items.push_back({MenuAction::SCREENSHOT, StrId::STR_SCREENSHOT_BUTTON});
+   items.push_back({MenuAction::DISPLAY_QR, StrId::STR_DISPLAY_QR});
+   items.push_back({MenuAction::GO_HOME, StrId::STR_GO_HOME_BUTTON});
+-  bool canSync = KOREADER_STORE.hasCredentials();
+-  for (size_t event = 0; !canSync && event < static_cast<size_t>(pluginevents::Event::COUNT); ++event) {
+-    canSync = pluginevents::anySubscriber(static_cast<pluginevents::Event>(event));
+-  }
+-  if (canSync) {
+-    items.push_back({MenuAction::SYNC, StrId::STR_SYNC_PROGRESS});
+-  }
+   items.push_back({MenuAction::DELETE_CACHE, StrId::STR_DELETE_CACHE});
+   items.push_back({MenuAction::TEXT_SETTINGS, StrId::STR_TEXT_SETTINGS});
+ }
+--- a/src/activities/reader/EpubReaderActivity.cpp
++++ b/src/activities/reader/EpubReaderActivity.cpp
+@@ -1459,66 +1459,7 @@
+ }
+
+ bool EpubReaderActivity::launchKOReaderSync() {
+-  flushReaderSession();
+-
+-  // Without a KOReader server the sync activity only brings the device online
+-  // and drains that outbox; a failed join exits back to the reader with the
+-  // events still queued.
+-  if (!KOREADER_STORE.hasCredentials()) {
+-    activityManager.replaceActivity(std::make_unique<KOReaderSyncActivity>(
+-        renderer, mappedInput, epub->getPath(), getCurrentPosition(), SavedProgressPosition{}, "",
+-        /*pluginEventsOnly=*/true));
+-    return true;
+-  }
+-
+-  RenderLock renderLock;
+-
+-  const int currentPage = section ? section->currentPage : nextPageNumber;
+-  const int totalPages = section ? section->estimatedTotalPages() : cachedChapterTotalPageCount;
+-
+-  CrossPointPosition localPos = getCurrentPosition();
+-  SavedProgressPosition localKoPos;
+-  const int tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex);
+-  std::string localChapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
+-  const std::string savedEpubPath = epub->getPath();
+-
+-  if (!saveProgress(currentSpineIndex, currentPage, totalPages)) {
+-    LOG_ERR("KOSync", "Aborting sync because current progress could not be saved");
+-    pendingSyncSaveError = true;
+-    requestUpdate();
+-    return true;
+-  }
+-
+-  LOG_DBG("KOSync", "Releasing epub for sync (heap before: %u)", (unsigned)ESP.getFreeHeap());
+-  {
+-    if (section) {
+-      nextPageNumber = section->currentPage;
+-    }
+-    discardOverlayPage();
+-    ImageBlock::releaseRenderCache();
+-    ImageBlock::setExtractor(nullptr, nullptr);
+-    section.reset();
+-    if (auto* fcm = renderer.getFontCacheManager()) {
+-      fcm->releaseSdFontCaches();
+-    }
+-    // No rendering may run while the chapter mapper borrows the framebuffer.
+-    {
+-      GfxRenderer::FrameBufferLoan loan(renderer);
+-      localKoPos = ProgressMapper::toSavedProgress(epub, localPos);
+-    }
+-    // The destructor can no longer save the back-stack once epub is gone.
+-    if (footnoteDepth > 0) saveLinkStack();
+-    rememberBookOnceRendered();
+-#if CROSSPOINT_VECTOR_FONTS
+-    bookFontSystem.close();
+-#endif
+-    epub.reset();
+-  }
+-  LOG_DBG("KOSync", "Epub released (heap after: %u)", (unsigned)ESP.getFreeHeap());
+-
+-  activityManager.replaceActivity(std::make_unique<KOReaderSyncActivity>(
+-      renderer, mappedInput, savedEpubPath, localPos, std::move(localKoPos), std::move(localChapterName)));
+-  return true;
++  return false;
+ }
+
+ void EpubReaderActivity::applyInitialOrientation() {
+@@ -1652,7 +1593,7 @@
+     msg = StrId::STR_LOAN_EXPIRED;
+   } else if (perr == "loan date unverified") {
+     msg = StrId::STR_LOAN_TIME_UNVERIFIED;
+-    offerSync = true;
++    offerSync = false;
+   }
+   const char* options[2] = {I18N.get(offerSync ? StrId::STR_CLOCK_SYNC_NOW : StrId::STR_OK_BUTTON),
+                             I18N.get(StrId::STR_OK_BUTTON)};
+--- a/src/activities/settings/SettingsSection.h
++++ b/src/activities/settings/SettingsSection.h
+@@ -7,11 +7,11 @@
+
+ // Top-level groups on the Settings screen, in display order. End doubles as
+ // "no section" where one is optional.
+-enum class SettingsSection : uint8_t { General, Display, Reader, Controls, Library, Network, End };
++enum class SettingsSection : uint8_t { General, Display, Reader, Controls, Library, End };
+
+ inline constexpr size_t SETTINGS_SECTION_COUNT = static_cast<size_t>(SettingsSection::End);
+
+ inline constexpr StrId SETTINGS_SECTION_TITLES[SETTINGS_SECTION_COUNT] = {
+     StrId::STR_SETTINGS_GENERAL, StrId::STR_CAT_DISPLAY, StrId::STR_CAT_READER,
+-    StrId::STR_CAT_CONTROLS,     StrId::STR_LIBRARY,     StrId::STR_SETTINGS_NETWORK,
++    StrId::STR_CAT_CONTROLS,     StrId::STR_LIBRARY,
+ };
+--- a/src/activities/settings/SettingsActivity.cpp
++++ b/src/activities/settings/SettingsActivity.cpp
+@@ -50,6 +50,7 @@
+ SettingsSection sectionFor(const SettingInfo& setting);
+
+ bool showOnDevice(const SettingInfo& setting) {
++  if (setting.valuePtr == &CrossPointSettings::pluginsEnabled) return false;
+   if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
+   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
+   // Merged into the Text Settings screen.
+@@ -133,7 +134,7 @@
+   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
+   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
+   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
+-  addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
++
+   if (section == SettingsSection::Controls) {
+     // Remapping assigns four roles to four distinct physical front keys.
+     const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
+@@ -196,22 +197,6 @@
+
+   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
+
+-  addAction(SettingsSection::Network, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
+-  if (bleturner::status().compiledIn) {
+-    addAction(SettingsSection::Network, StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth);
+-  }
+-  addAction(SettingsSection::Network, StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync);
+-  addAction(SettingsSection::Network, StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser);
+-  addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
+-
+-  // OTA fetches this board's own release asset (see OtaUpdater); boards whose
+-  // asset isn't published yet just report no update available. The Picco's
+-  // stock layout has one app slot (partitions_picco.csv), so it cannot update
+-  // itself either way.
+-  if (!BoardConfig::isPicco()) {
+-    addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
+-    addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
+-  }
+   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
+   rebuildRowItems();
+ }
+@@ -412,45 +397,8 @@
+           startActivityForResult(std::move(activity), resultHandler);
+         } else {
+           LOG_ERR("SETTINGS", "OOM: ClockSettingsActivity");
+-        }
+-        break;
+-      case SettingAction::KOReaderSync:
+-        startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
+-        break;
+-      case SettingAction::OPDSBrowser:
+-        startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
+-        break;
+-      case SettingAction::Network: {
+-        auto activity = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput, false);
+-        if (!activity) {
+-          LOG_ERR("SETTINGS", "OOM: WifiSelectionActivity");
+-          return;
+-        }
+-        startActivityForResult(std::move(activity), [](const ActivityResult&) {
+-          SETTINGS.saveToFile();
+-          // Every other WiFi consumer hands the radio to a session it owns;
+-          // these rows only save credentials, so nothing here would ever
+-          // release the driver's heap. The scan alone brings it up, so tear
+-          // down whether or not the user joined a network.
+-          if (WiFi.getMode() == WIFI_MODE_NULL) return;
+-          WiFi.disconnect(false);
+-          delay(30);
+-          // Unlike the onExit() teardowns, this runs from the loop task with
+-          // no lock held; the restart popup paints straight to the panel.
+-          RenderLock lock;
+-          silentRestartToSettings();
+-        });
+-        break;
+-      }
+-      case SettingAction::Bluetooth: {
+-        auto activity = makeUniqueNoThrow<BleSettingsActivity>(renderer, mappedInput);
+-        if (!activity) {
+-          LOG_ERR("SETTINGS", "OOM: BleSettingsActivity");
+-          return;
+         }
+-        startActivityForResult(std::move(activity), resultHandler);
+         break;
+-      }
+       case SettingAction::ClearCache:
+         startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
+         break;
+@@ -467,19 +415,6 @@
+         requestUpdate();
+         break;
+       }
+-      case SettingAction::CheckForUpdates:
+-        startActivityForResult(std::make_unique<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
+-        break;
+-      case SettingAction::SdFirmwareUpdate:
+-        startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
+-        break;
+-      case SettingAction::DownloadFonts:
+-        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
+-                               [this](const ActivityResult&) {
+-                                 SETTINGS.saveToFile();
+-                                 rebuildSettings();
+-                               });
+-        break;
+       case SettingAction::TextSettings:
+         startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
+                                                                       TextSettingsActivity::Tab::Family),
+@@ -558,21 +493,6 @@
+             snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "%s", name);
+             SETTINGS.saveToFile();
+           }
+-          rebuildSettings();
+-        });
+-        requestUpdate();
+-        return;
+-      }
+-      case SettingAction::Plugins: {
+-        static constexpr StrId OPTIONS[] = {StrId::STR_ENABLED, StrId::STR_DISABLED, StrId::STR_CANCEL};
+-        optionPopup.show(StrId::STR_PLUGINS, OPTIONS, 3, SETTINGS.pluginsEnabled ? 0 : 1, [this](const int idx) {
+-          if (idx == 2) return;
+-          SETTINGS.pluginsEnabled = idx == 0 ? 1 : 0;
+-          // Turning plugins on brings back a dismissed Plugin Hub install row.
+-          if (SETTINGS.pluginsEnabled) SETTINGS.pluginHubPromptHidden = 0;
+-          SETTINGS.saveToFile();
+-          // Applies to event delivery now, not after a reboot.
+-          pluginevents::refreshSubscriptions();
+           rebuildSettings();
+         });
+         requestUpdate();
+--- a/src/activities/settings/SettingsListActivity.cpp
++++ b/src/activities/settings/SettingsListActivity.cpp
+@@ -17,7 +17,7 @@
+ constexpr int16_t ICON_SIZE = 32;
+ // Row icons, indexed by SettingsSection.
+ constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
+-    &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32, &icon_wifi_32,
++    &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32,
+ };
+ }  // namespace
+
+--- a/src/activities/settings/ClockSettingsActivity.h
++++ b/src/activities/settings/ClockSettingsActivity.h
+@@ -8,7 +8,7 @@
+  public:
+   explicit ClockSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+
+-  static constexpr int ITEM_COUNT = 5;
++  static constexpr int ITEM_COUNT = 4;
+
+   void onEnter() override;
+
+--- a/src/activities/settings/ClockSettingsActivity.cpp
++++ b/src/activities/settings/ClockSettingsActivity.cpp
+@@ -28,7 +28,7 @@
+
+ const StrId menuNames[ClockSettingsActivity::ITEM_COUNT] = {
+     StrId::STR_TIMEZONE,        StrId::STR_CLOCK_DST,      StrId::STR_CLOCK_FORMAT,
+-    StrId::STR_CLOCK_IN_HEADER, StrId::STR_CLOCK_SYNC_NOW,
++    StrId::STR_CLOCK_IN_HEADER,
+ };
+
+ const StrId dstNames[CrossPointSettings::CLOCK_DST_MODE_COUNT] = {StrId::STR_CLOCK_DST_AUTO, StrId::STR_STATE_ON,

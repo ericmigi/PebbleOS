@@ -26,6 +26,9 @@ struct AppMenuDataSource;
 typedef enum AppMenuStorageOrder {
   AppMenuStorageOrder_NoOrder = 0,
   AppMenuStorageOrder_SettingsDefaultOrder,
+#ifdef CONFIG_CROSSPOINT_READER
+  AppMenuStorageOrder_ReaderDefaultOrder,
+#endif
 
   AppMenuStorageOrderGeneralOrderOffset
 } AppMenuStorageOrder;

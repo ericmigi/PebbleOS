@@ -3,6 +3,9 @@
 
 #include "esp32s3.h"
 
+#ifdef CONFIG_SDMMC_FATFS
+#include "ff.h"
+#endif
 #include "diskio.h"
 
 #include <errno.h>
@@ -143,9 +146,13 @@ static int prv_reset(void) {
     return ret;
 
   prv_host_enable(true);
-  // Probe card presence using command responses. Keep WP asserted for this read-only host.
+  // Probe card presence using command responses. WP is active high.
   pbl_writel(GPIO_FUNC_IN_SEL | 0x3cU, PBL_DT_REG_GPIO + ESP32C3_GPIO_FUNC_IN_SEL_CFG_OFFSET(195));
+#ifdef CONFIG_SDMMC_FATFS
+  pbl_writel(GPIO_FUNC_IN_SEL | 0x3cU, PBL_DT_REG_GPIO + ESP32C3_GPIO_FUNC_IN_SEL_CFG_OFFSET(197));
+#else
   pbl_writel(GPIO_FUNC_IN_SEL | 0x38U, PBL_DT_REG_GPIO + ESP32C3_GPIO_FUNC_IN_SEL_CFG_OFFSET(197));
+#endif
   pbl_writel(GPIO_FUNC_IN_SEL | 0x38U, PBL_DT_REG_GPIO + ESP32C3_GPIO_FUNC_IN_SEL_CFG_OFFSET(199));
   // 40 MHz crystal / 2. Core and input phase 0, output phase 90 degrees.
   wr(CLOCK, 1U | (1U << 13) | (1U << 17));
@@ -164,7 +171,7 @@ static int prv_reset(void) {
   return prv_clock(25);
 }
 
-static int prv_read_sector(uint32_t sector) {
+static int prv_sector(uint32_t sector, bool write) {
   if ((uint64_t)sector >= s_card.sectors)
     return -ERANGE;
   s_cache_valid = false;
@@ -181,7 +188,8 @@ static int prv_read_sector(uint32_t sector) {
   wr(CTRL, DMA_BITS);
   wr(BMOD, PBL_BIT(7) | PBL_BIT(1));
   wr(POLL, 1);
-  int ret = prv_cmd(17, s_card.block_addressed ? sector : sector * 512U, R1 | DATA);
+  int ret = prv_cmd(write ? 24 : 17, s_card.block_addressed ? sector : sector * 512U,
+                    R1 | DATA | (write ? PBL_BIT(10) : 0));
   if (ret == 0 && (rd(RESP) & R1_ERRORS))
     ret = -EIO;
   if (ret == 0) {
@@ -287,7 +295,7 @@ static int prv_identify(void) {
       return -EIO;
   }
   ret = prv_clock(2); // 5 MHz for the one-bit data path.
-  return ret ? ret : prv_read_sector(0);
+  return ret ? ret : prv_sector(0, false);
 }
 
 int sd_card_probe(void) {
@@ -321,6 +329,65 @@ const struct sd_card *sd_card_info(void) {
   return &s_card;
 }
 
+#ifdef CONFIG_SDMMC_FATFS
+DSTATUS disk_status(BYTE drive) {
+  return drive || !s_ready ? STA_NOINIT : 0;
+}
+
+DSTATUS disk_initialize(BYTE drive) {
+  return disk_status(drive);
+}
+
+DRESULT disk_ioctl(BYTE drive, BYTE cmd, void *buf) {
+  if (disk_status(drive))
+    return RES_NOTRDY;
+  return cmd == CTRL_SYNC ? RES_OK : RES_PARERR;
+}
+
+DRESULT disk_read(BYTE drive, BYTE *buf, LBA_t sector, UINT count) {
+  if (disk_status(drive))
+    return RES_NOTRDY;
+  if (!count || (uint64_t)sector + count > s_card.sectors)
+    return RES_PARERR;
+  while (count--) {
+    if (prv_sector(sector++, false) != 0) {
+      s_ready = false;
+      return RES_ERROR;
+    }
+    memcpy(buf, s_sector, sizeof(s_sector));
+    buf += sizeof(s_sector);
+  }
+  return RES_OK;
+}
+
+DRESULT disk_write(BYTE drive, const BYTE *buf, LBA_t sector, UINT count) {
+  if (disk_status(drive))
+    return RES_NOTRDY;
+  if (!count || (uint64_t)sector + count > s_card.sectors)
+    return RES_PARERR;
+  while (count--) {
+    memcpy(s_sector, buf, sizeof(s_sector));
+    if (prv_sector(sector++, true) != 0)
+      goto fail;
+    // CMD13 must report ready for data and TRAN before releasing the host.
+    uint64_t start = pbl_uptime_ms();
+    do {
+      if (prv_cmd(13, s_rca, R1) != 0 || (rd(RESP) & R1_ERRORS))
+        goto fail;
+      if ((rd(RESP) & 0x1f00) == 0x900)
+        break;
+      if (pbl_uptime_ms() - start >= 1000)
+        goto fail;
+      pbl_sleep_ms(1);
+    } while (true);
+    buf += sizeof(s_sector);
+  }
+  return RES_OK;
+fail:
+  s_ready = false;
+  return RES_ERROR;
+}
+#else
 DSTATUS disk_initialize(void) {
   return s_ready ? 0 : STA_NOINIT;
 }
@@ -330,13 +397,15 @@ DRESULT disk_readp(BYTE *buf, DWORD sector, UINT offset, UINT count) {
     return RES_NOTRDY;
   if (offset > 512 || count > 512 - offset || buf == nullptr)
     return RES_PARERR;
-  if ((!s_cache_valid || sector != s_cached) && prv_read_sector(sector) != 0) {
+  if ((!s_cache_valid || sector != s_cached) && prv_sector(sector, false) != 0) {
     s_ready = false;
     return RES_ERROR;
   }
   memcpy(buf, s_sector + offset, count);
   return RES_OK;
 }
+
+#endif
 
 static int prv_init(const struct pbl_device *dev) {
   s_host = (const struct sd_host *)dev;

@@ -154,6 +154,13 @@ static void prv_sorted_add(AppMenuDataSource *source, AppMenuNode *menu_node) {
     menu_node->storage_order = AppMenuStorageOrder_SettingsDefaultOrder;
   }
 
+#ifdef CONFIG_CROSSPOINT_READER
+  if (menu_node->install_id == APP_ID_CROSSPOINT &&
+      menu_node->storage_order == AppMenuStorageOrder_NoOrder) {
+    menu_node->storage_order = AppMenuStorageOrder_ReaderDefaultOrder;
+  }
+#endif
+
   source->list = (AppMenuNode *)list_sorted_add(&source->list->node, &menu_node->node,
                                                 prv_app_node_comparator, true /* ascending */);
 }
