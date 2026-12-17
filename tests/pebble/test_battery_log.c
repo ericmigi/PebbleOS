@@ -67,6 +67,24 @@ void test_battery_log__records_once_a_minute(void) {
   cl_assert_equal_i(r[1].flags, 0x01); // usb
 }
 
+void test_battery_log__keeps_short_usb_sessions(void) {
+  battery_log_sample(4000, 80, false);
+  s_now += 10;
+  battery_log_sample(4100, 81, true);
+  s_now += 5;
+  battery_log_sample(4100, 81, true);
+  s_now += 5;
+  battery_log_sample(4010, 81, false);
+  s_now += 59;
+  battery_log_sample(4000, 80, false);
+  Record r[4];
+  cl_assert_equal_i(prv_read("/batlog0", r, 4), 3);
+  cl_assert_equal_i(r[0].flags, 0x02);
+  cl_assert_equal_i(r[1].flags, 0x01);
+  cl_assert_equal_i(r[2].flags, 0);
+  cl_assert_equal_i(r[2].utc - r[1].utc, 10);
+}
+
 void test_battery_log__rotates_when_full(void) {
   // Two files' worth and two more: the first file's records are gone
   const int n = CONFIG_SERVICE_BATTERY_LOG_RECORDS;

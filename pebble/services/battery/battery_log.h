@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-//! Record a battery sample in the discharge log, at most once a minute.
+//! Record a battery sample in the discharge log, once a minute and on USB changes.
 void battery_log_sample(uint16_t millivolts, uint8_t percent, bool usb);
 
 #if UNITTEST

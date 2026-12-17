@@ -42,6 +42,7 @@ static PBL_MUTEX_DEFINE(s_lock);
 static int s_current = -1; // The file being filled; -1 until found after boot
 static int s_next;         // Its next record
 static uint32_t s_last_utc;
+static bool s_last_usb;
 static bool s_logged; // A record was taken since boot
 
 // A record never written reads as erased flash. The clock may read zero after a brown-out.
@@ -104,10 +105,10 @@ void battery_log_sample(uint16_t millivolts, uint8_t percent, bool usb) {
   (void)pbl_mutex_lock(&s_lock, PBL_FOREVER);
   const uint32_t utc = (uint32_t)sys_get_time();
   // A clock set back starts the interval over
-  if (s_logged && (utc >= s_last_utc) && (utc - s_last_utc < MIN_INTERVAL_S)) {
+  // Retain short charging intervals so separate discharges never merge.
+  if (s_logged && usb == s_last_usb && (utc >= s_last_utc) && (utc - s_last_utc < MIN_INTERVAL_S)) {
     goto out;
   }
-  s_last_utc = utc;
 
   if (s_current < 0) {
     prv_find_current();
@@ -133,6 +134,8 @@ void battery_log_sample(uint16_t millivolts, uint8_t percent, bool usb) {
   if ((pbl_fs_seek(&file, s_next * (off_t)sizeof(record), PBL_FS_SEEK_SET) >= 0) &&
       (pbl_fs_write(&file, &record, sizeof(record)) == sizeof(record))) {
     s_next++;
+    s_last_utc = utc;
+    s_last_usb = usb;
     s_logged = true;
   }
   pbl_fs_close(&file);
