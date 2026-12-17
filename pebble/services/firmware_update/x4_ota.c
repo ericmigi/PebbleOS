@@ -5,6 +5,15 @@
 #include <stddef.h>
 #include <string.h>
 
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#include <pbl/kernel/idle.h>
+#include <pbl/kernel/time.h>
+#include <pbl/logging/logging.h>
+#include <pbl/soc/esp32s3/idle.h>
+
+PBL_LOG_MODULE_DECLARE(service_firmware_update, CONFIG_SERVICE_FIRMWARE_UPDATE_LOG_LEVEL);
+#endif
+
 #include <pbl/crypto/sha256.h>
 #include <pbl/drivers/flash.h>
 #include <pbl/kernel/reboot.h>
@@ -255,6 +264,18 @@ static enum result prv_command(uint8_t op, const uint8_t *data, size_t len) {
   }
   switch (op) {
     case STATUS:
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+      if (len == 0 && pbl_uptime_ms() >= 60000) {
+        static bool reported;
+        if (!reported) {
+          reported = true;
+          PBL_LOG_INFO("Trial idle: xtal10 %u ms, wfi %u ms, uptime %u ms",
+                       (unsigned)(pbl_idle_residency_us(SOC_ESP32S3_IDLE_XTAL) / 1000),
+                       (unsigned)(pbl_idle_residency_us(SOC_ESP32S3_IDLE_WFI) / 1000),
+                       (unsigned)pbl_uptime_ms());
+        }
+      }
+#endif
       return len == 0 ? OK : INVALID;
     case BEGIN:
       return len == 100 ? prv_begin(data) : INVALID;

@@ -11,9 +11,13 @@
 #include <pbl/kernel/init.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#include <pbl/soc/esp32s3/idle.h>
+#endif
 #include <pbl/kernel/reboot.h>
 #include <pbl/kernel/section.h>
 #include <pbl/kernel/time.h>
+#include <pbl/util/size.h>
 
 #include <devicetree/regs.h>
 #include <hardware/esp32c3_gpio.h>
@@ -167,6 +171,39 @@ static void prv_idle_clock_exit(pbl_idle_state_id_t state, void *arg) {
 PBL_IDLE_HOOK_DEFINE(esp32s3_cpu_clock, prv_idle_clock_enter, prv_idle_clock_exit, nullptr);
 #endif
 
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+static_assert(ESP32S3_IDLE_CLOCK);
+// Both paths run with interrupts masked. Zero means the PLL is already selected.
+static volatile uint32_t s_pll_config;
+
+void esp32s3_idle_restore_apb(void) {
+  const uint32_t pll = s_pll_config;
+  if (pll) {
+    // Restore the undivided crystal before switching back to the 80 MHz PLL path.
+    pbl_writel(pll & ~ESP32S3_SYSTEM_SYSCLK_CONF_SOC_CLK_SEL_MASK, SYSTEM(SYSCLK_CONF));
+    pbl_writel(pll, SYSTEM(SYSCLK_CONF));
+    s_pll_config = 0;
+  }
+}
+
+static void prv_xtal_idle(void) {
+  // No delay loops or time conversions between the switch and WAITI. SYSTIMER stays at 16 MHz.
+  const uint32_t pll = pbl_readl(SYSTEM(SYSCLK_CONF));
+  const uint32_t divided = (pll & ~ESP32S3_SYSTEM_SYSCLK_CONF_PRE_DIV_CNT_MASK) | 3U;
+  s_pll_config = pll;
+  pbl_writel(divided, SYSTEM(SYSCLK_CONF));
+  pbl_writel(divided & ~ESP32S3_SYSTEM_SYSCLK_CONF_SOC_CLK_SEL_MASK, SYSTEM(SYSCLK_CONF));
+  pbl_cpu_idle();
+  esp32s3_idle_restore_apb();
+}
+
+const struct pbl_idle_state pbl_soc_idle_states[] = {
+  [SOC_ESP32S3_IDLE_WFI] = {.name = "wfi", .min_ticks = 1, .enter = pbl_cpu_idle},
+  [SOC_ESP32S3_IDLE_XTAL] = {.name = "xtal10", .min_ticks = 3, .enter = prv_xtal_idle},
+};
+const size_t pbl_soc_num_idle_states = PBL_ARRAY_SIZE(pbl_soc_idle_states);
+#endif
+
 void pbl_soc_early_init(void) {
 #ifdef CONFIG_ESP32S3_SAMSA_SRAM2
   extern uint8_t __samsa_sram_start[], __samsa_sram_end[];
@@ -215,6 +252,11 @@ void pbl_soc_early_init(void) {
   // The CPU divider changes without stopping the PLL or changing the 80 MHz APB.
   if (cpu_hz == 240000000U) {
     pbl_idle_hook_set_times(PBL_IDLE_HOOK(esp32s3_cpu_clock), 2000, 0);
+  }
+#endif
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+  if (cpu_hz != 240000000U) {
+    pbl_idle_state_block(SOC_ESP32S3_IDLE_XTAL);
   }
 #endif
   ROM_ETS_INSTALL_PUTC1(prv_rom_putc);

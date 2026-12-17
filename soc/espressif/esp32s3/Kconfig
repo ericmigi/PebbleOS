@@ -32,3 +32,12 @@ config ESP32S3_SAMSA_SRAM2
     help
       Use 32 KiB of SRAM2 for Samsa by configuring the data cache to
       use 32 KiB. The app arena and scratch space must fit in this bank.
+
+config SOC_ESP32S3_IDLE_XTAL
+    bool "Lower CPU and APB to 10 MHz during X4 Pro idle"
+    depends on BOARD_XTEINK_X4_PRO && CPU_IDLE && TIMER_ESP32C3_SYSTIMER
+    depends on ESP32S3_BT_MODEM_SLEEP
+    select SOC_HAS_IDLE_STATES
+    help
+      Use the divided crystal while the radio sleeps and SDMMC is off.
+      Keep the PLL running and switch back before dispatching interrupts.

@@ -15,8 +15,12 @@
 #include <pbl/drivers/gpio.h>
 #include <pbl/drivers/pinctrl.h>
 #include <pbl/kernel/delay.h>
+#include <pbl/kernel/idle.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#include <pbl/soc/esp32s3/idle.h>
+#endif
 #include <pbl/util/bits.h>
 
 #include <devicetree/regs.h>
@@ -117,6 +121,17 @@ static void prv_host_enable(bool enable) {
   const uintptr_t rst = PBL_DT_REG_SYSTEM + ESP32S3_SYSTEM_PERIP_RST_EN1_OFFSET;
   const uint32_t sdmmc = PBL_BIT(7);
   pbl_irq_lock();
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+  static bool blocked;
+  if (enable != blocked) {
+    if (enable) {
+      pbl_idle_state_block(SOC_ESP32S3_IDLE_XTAL);
+    } else {
+      pbl_idle_state_release(SOC_ESP32S3_IDLE_XTAL);
+    }
+    blocked = enable;
+  }
+#endif
   if (enable) {
     pbl_modifyl(0, sdmmc, clk);
     pbl_modifyl(0, sdmmc, rst);

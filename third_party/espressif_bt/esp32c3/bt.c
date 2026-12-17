@@ -28,6 +28,9 @@
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/mmio.h>
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#include <pbl/soc/esp32s3/idle.h>
+#endif
 #include <pbl/kernel/msgq.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/sem.h>
@@ -616,15 +619,23 @@ static bool btdm_sleep_check_duration(int32_t *half_slot_cnt) {
 static void btdm_sleep_enter_phase1_wrapper(uint32_t lpcycles) {
 }
 
+static void prv_light_sleep_set_blocked(bool block);
+
 static void btdm_sleep_enter_phase2_wrapper(void) {
 #ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
   esp_phy_disable(PHY_MODEM_BT);
   __atomic_add_fetch(&s_modem_sleeps, 1, __ATOMIC_RELAXED);
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+  prv_light_sleep_set_blocked(false);
+#endif
 #endif
 }
 
 static void btdm_sleep_exit_phase3_wrapper(void) {
 #ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+  prv_light_sleep_set_blocked(true);
+#endif
   esp_phy_enable(PHY_MODEM_BT);
   while (btdm_sleep_clock_sync()) {
   }
@@ -845,8 +856,6 @@ static int btdm_low_power_mode_init(esp_bt_controller_config_t *cfg) {
   return 0;
 }
 
-static void prv_light_sleep_set_blocked(bool block);
-
 int esp32c3_bt_controller_init(void) {
   esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
   int err;
@@ -917,18 +926,24 @@ int esp32c3_bt_controller_init(void) {
 }
 
 static void prv_light_sleep_set_blocked(bool block) {
-#ifdef CONFIG_SOC_ESP32C3_LIGHT_SLEEP
+#if defined(CONFIG_SOC_ESP32C3_LIGHT_SLEEP) || defined(CONFIG_SOC_ESP32S3_IDLE_XTAL)
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+  const pbl_idle_state_id_t state = SOC_ESP32S3_IDLE_XTAL;
+#else
+  const pbl_idle_state_id_t state = SOC_ESP32C3_IDLE_LIGHT_SLEEP;
+#endif
   static bool s_blocked;
 
-  if (block == s_blocked) {
-    return;
+  pbl_irq_lock();
+  if (block != s_blocked) {
+    if (block) {
+      pbl_idle_state_block(state);
+    } else {
+      pbl_idle_state_release(state);
+    }
+    s_blocked = block;
   }
-  if (block) {
-    pbl_idle_state_block(SOC_ESP32C3_IDLE_LIGHT_SLEEP);
-  } else {
-    pbl_idle_state_release(SOC_ESP32C3_IDLE_LIGHT_SLEEP);
-  }
-  s_blocked = block;
+  pbl_irq_unlock();
 #else
   (void)block;
 #endif

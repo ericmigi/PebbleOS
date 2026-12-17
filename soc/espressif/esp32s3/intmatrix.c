@@ -5,6 +5,9 @@
 
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#include <pbl/soc/esp32s3/idle.h>
+#endif
 #include <pbl/util/bits.h>
 
 #include <devicetree/regs.h>
@@ -87,6 +90,9 @@ void pbl_irq_clear_pending(pbl_irq_t irq) {
 }
 
 void xtensa_irq_dispatch(void) {
+#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+  esp32s3_idle_restore_apb();
+#endif
   uint32_t pending[SOURCE_WORDS];
 
   if ((pbl_readl(STATUS_REG(IRQ_WORD(PBL_SOC_IRQN_FROM_CPU0))) & IRQ_BIT(PBL_SOC_IRQN_FROM_CPU0)) !=
