@@ -228,6 +228,13 @@ void pbl_soc_early_init(void) {
 }
 
 PBL_SECTION_RAM void pbl_soc_reset(void) {
+#if defined(CONFIG_BOARD_XTEINK_X4_PRO) && defined(CONFIG_SOC_ESP32S3_POWER_LATCH)
+  // Retain the rail across a software reset. Early init drives it high before releasing the hold.
+  static_assert(PBL_DT_PROP_POWER_LATCH_GPIOS < 22U);
+  const uint32_t latch = PBL_BIT(PBL_DT_PROP_POWER_LATCH_GPIOS);
+  pbl_writel(latch, PBL_DT_REG_GPIO + ESP32C3_GPIO_OUT_W1TS_OFFSET);
+  pbl_writel(pbl_readl(RTC_CNTL(PAD_HOLD)) | latch, RTC_CNTL(PAD_HOLD));
+#endif
   pbl_writel(ESP32S3_RTC_CNTL_SW_SYS_RST, RTC_CNTL(OPTIONS0));
   for (;;) {
   }
