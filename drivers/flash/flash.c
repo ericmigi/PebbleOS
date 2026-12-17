@@ -3,6 +3,12 @@
 
 #include "flash_priv.h"
 
+#ifdef CONFIG_X4_READER_OTA
+#include "x4_ota_priv.h"
+
+#include <pbl/drivers/flash/esp32s3.h>
+#endif
+
 #include <errno.h>
 #include <inttypes.h>
 #include <stdint.h>
@@ -47,6 +53,11 @@ static PBL_ALWAYS_INLINE bool prv_in_range(const struct pbl_flash *flash, uint32
 static bool prv_is_protected(const struct pbl_flash *flash, uint32_t addr, size_t len) {
   const struct pbl_flash_state *st = flash->state;
 
+#ifdef CONFIG_X4_READER_OTA
+  if (flash->ops == &pbl_flash_esp32s3_ops && pbl_flash_x4_ota_protected(addr, len)) {
+    return true;
+  }
+#endif
   return st->protect.enabled && addr < st->protect.end && (addr + len) > st->protect.start;
 }
 
@@ -552,7 +563,13 @@ int pbl_flash_read(const struct pbl_flash *flash, uint32_t addr, void *buf, size
     prv_schedule_resume(flash, ERASE_RESUME_AFTER_READ_MS);
   }
 
-  if (addr < st->map_len && len <= st->map_len - addr) {
+  bool mapped = addr < st->map_len && len <= st->map_len - addr;
+#ifdef CONFIG_X4_READER_OTA
+  if (flash->ops == &pbl_flash_esp32s3_ops && pbl_flash_x4_ota_remapped(addr, len)) {
+    mapped = false;
+  }
+#endif
+  if (mapped) {
     prv_map_copy(buf, st->map + addr, len);
     ret = 0;
   } else {
@@ -629,6 +646,12 @@ int pbl_flash_erase(const struct pbl_flash *flash, uint32_t addr, size_t len) {
   }
 
   if (st->coredump) {
+#ifdef CONFIG_X4_READER_OTA
+    // Reject a crossing request before the first erase unit is touched.
+    if (prv_is_protected(flash, addr, len)) {
+      return -EACCES;
+    }
+#endif
     return prv_erase_coredump(flash, addr, len);
   }
 

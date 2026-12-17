@@ -427,3 +427,28 @@ void test_flash_api__erase_completed_by_driver(void) {
   cl_assert_equal_i(s_num_erases, 2);
   cl_assert_equal_i(s_status_calls, 0);
 }
+
+void test_flash_api__mapped_read_boundaries(void) {
+  static const uint32_t words[] = {
+    0x01020304, 0x55667788, 0x99887766, 0x55443322, 0x12345678, 0xabcdef01,
+  };
+  const uint8_t *bytes = (const uint8_t *)words;
+  uint8_t out[sizeof(words) + 2];
+  pbl_flash_set_map(&s_sync, words, sizeof(words));
+  for (size_t offset = 0; offset < sizeof(words); ++offset) {
+    const size_t len = sizeof(words) - offset;
+    memset(out, 0xa5, sizeof(out));
+    cl_assert_equal_i(0, pbl_flash_read(&s_sync, offset, out + 1, len));
+    cl_assert_equal_i(0, memcmp(out + 1, bytes + offset, len));
+    cl_assert_equal_i(0xa5, out[0]);
+    cl_assert_equal_i(0xa5, out[len + 1]);
+  }
+
+  // A request crossing the window must use the device for the entire read.
+  cl_assert_equal_i(0, pbl_flash_read(&s_sync, sizeof(words) - 1, out, 2));
+  cl_assert_equal_i(0, out[0]);
+  cl_assert_equal_i(0, out[1]);
+  pbl_flash_set_map(&s_sync, nullptr, sizeof(words));
+  cl_assert_equal_i(0, pbl_flash_read(&s_sync, 0, out, 1));
+  cl_assert_equal_i(0, out[0]);
+}

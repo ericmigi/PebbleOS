@@ -11,8 +11,15 @@
 #include <pbl/kernel/mmio.h>
 #include <pbl/kernel/section.h>
 #include <pbl/util/math.h>
+#include <pbl/util/units.h>
 
 #include <devicetree/partitions.h>
+
+#ifdef CONFIG_X4_READER_OTA
+#include "x4_ota_priv.h"
+
+#include <pbl/x4_ota.h>
+#endif
 
 // SPI1 flash and cache routines from the Espressif ROM linker maps.
 typedef int (*rom_fn_t)(uint32_t a0, uint32_t a1, uint32_t a2);
@@ -153,6 +160,63 @@ struct rom_spiflash_chip {
 #define MMU_INVALID (1U << 14)
 #define MMU_PAGE    0x10000U
 
+#ifdef CONFIG_X4_READER_OTA
+static_assert(X4_OTA_A + X4_OTA_SIZE <= X4_OTA_TAIL);
+static_assert(X4_OTA_TAIL + (X4_OTA_SIZE - X4_OTA_SPLIT) == CODE_END);
+static_assert(X4_OTA_B == PART_SCRATCH_OFFSET && X4_OTA_SPLIT == PART_SCRATCH_SIZE);
+
+static uint32_t prv_slot_page(void) {
+  return pbl_readl(MMU_TABLE + (X4_OTA_A / MMU_PAGE) * sizeof(uint32_t));
+}
+
+bool pbl_flash_x4_ota_remapped(uint32_t addr, size_t len) {
+  return addr < X4_OTA_A + X4_OTA_SIZE && addr + len > X4_OTA_A &&
+         prv_slot_page() != X4_OTA_A / MMU_PAGE;
+}
+
+// Only allow an entire request inside the inactive slot. An unexpected mapping
+// locks both slots. The bootloader, NVS and reserved code pages stay protected.
+bool pbl_flash_x4_ota_protected(uint32_t addr, size_t len) {
+  // Neither the updater nor the filesystem owns CrossPoint or the provisioning key.
+  if ((addr < PART_CROSSPOINT_OFFSET + PART_CROSSPOINT_SIZE &&
+       addr + len > PART_CROSSPOINT_OFFSET) ||
+      (addr < X4_OTA_KEY + X4_OTA_SECTOR && addr + len > X4_OTA_KEY)) {
+    return true;
+  }
+  if (addr < CODE_END) {
+    if (addr >= X4_OTA_TAIL && len <= CODE_END - addr) {
+      return prv_slot_page() != X4_OTA_A / MMU_PAGE;
+    }
+    return addr < X4_OTA_A || addr >= X4_OTA_A + X4_OTA_SIZE ||
+           len > X4_OTA_A + X4_OTA_SIZE - addr || prv_slot_page() != X4_OTA_B / MMU_PAGE;
+  }
+  if (addr < X4_OTA_B + X4_OTA_SPLIT && addr + len > X4_OTA_B) {
+    return addr < X4_OTA_B || len > X4_OTA_B + X4_OTA_SPLIT - addr ||
+           prv_slot_page() != X4_OTA_A / MMU_PAGE;
+  }
+  return false;
+}
+#endif
+
+static bool prv_code_protected(uint32_t addr, size_t len) {
+#ifdef CONFIG_X4_READER_OTA
+  return pbl_flash_x4_ota_protected(addr, len);
+#else
+  return addr < CODE_END;
+#endif
+}
+
+// Extend the boot mapping through PFS on the readers. The upper 256 MMU entries
+// belong to PSRAM. Keep write and erase invalidation in sync with the read window.
+#if (defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO)) && \
+    defined(PART_FILESYSTEM_OFFSET)
+#define FLASH_MAP_SIZE (PART_FILESYSTEM_OFFSET + PART_FILESYSTEM_SIZE)
+static_assert(FLASH_MAP_SIZE >= CONFIG_FLASH_SIZE && FLASH_MAP_SIZE <= 256U * MMU_PAGE);
+static_assert(FLASH_MAP_SIZE % MMU_PAGE == 0);
+#else
+#define FLASH_MAP_SIZE CONFIG_FLASH_SIZE
+#endif
+
 PBL_SECTION_RAM static int prv_rom_call(rom_fn_t fn, uint32_t a0, uint32_t a1, uint32_t a2,
                                         uint32_t addr, uint32_t len) {
 #ifdef CONFIG_SOC_ESP32
@@ -182,7 +246,7 @@ PBL_SECTION_RAM static int prv_rom_call(rom_fn_t fn, uint32_t a0, uint32_t a1, u
   int ret = fn(a0, a1, a2);
 
   for (uint32_t page = addr / MMU_PAGE;
-       len != 0U && page <= (addr + len - 1U) / MMU_PAGE && page < CONFIG_FLASH_SIZE / MMU_PAGE;
+       len != 0U && page <= (addr + len - 1U) / MMU_PAGE && page < FLASH_MAP_SIZE / MMU_PAGE;
        page++) {
     volatile uint32_t *entry = (volatile uint32_t *)MMU_TABLE + page;
     uint32_t value = *entry;
@@ -201,12 +265,19 @@ PBL_SECTION_RAM static int prv_rom_call(rom_fn_t fn, uint32_t a0, uint32_t a1, u
 static int prv_op(rom_fn_t fn, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t addr, uint32_t len) {
   int ret;
 
+#ifdef CONFIG_X4_READER_OTA
+  // Inactive A is not mapped. Invalidating this virtual range would touch the
+  // live B mapping instead. The flash operation itself uses a0, a1 and a2.
+  if (len && pbl_flash_x4_ota_remapped(addr, len)) {
+    len = 0;
+  }
+#endif
   pbl_irq_lock();
   ret = prv_rom_call(fn, a0, a1, a2, addr, len);
 
 #ifndef CONFIG_SOC_ESP32
-  if (len != 0U && addr < CONFIG_FLASH_SIZE) {
-    ROM_CACHE_INVALIDATE_ADDR(CONFIG_FLASH_BASE + addr, PBL_MIN(len, CONFIG_FLASH_SIZE - addr));
+  if (len != 0U && addr < FLASH_MAP_SIZE) {
+    ROM_CACHE_INVALIDATE_ADDR(CONFIG_FLASH_BASE + addr, PBL_MIN(len, FLASH_MAP_SIZE - addr));
   }
 #endif
   pbl_irq_unlock();
@@ -231,7 +302,17 @@ static int prv_init(const struct pbl_flash *flash) {
     return ret;
   }
 
-  pbl_flash_set_map(flash, (const void *)CONFIG_FLASH_BASE, CONFIG_FLASH_SIZE);
+#if FLASH_MAP_SIZE > CONFIG_FLASH_SIZE
+  if (flash->geometry->size < FLASH_MAP_SIZE) {
+    return -EINVAL;
+  }
+  // Populate unused entries only. Existing boot stubs map just code and resources.
+  for (uint32_t page = CONFIG_FLASH_SIZE / MMU_PAGE; page < FLASH_MAP_SIZE / MMU_PAGE; page++) {
+    pbl_writel(page, MMU_TABLE + page * sizeof(uint32_t));
+  }
+  __asm volatile("memw" ::: "memory");
+#endif
+  pbl_flash_set_map(flash, (const void *)CONFIG_FLASH_BASE, FLASH_MAP_SIZE);
 #endif
 
   return 0;
@@ -265,7 +346,7 @@ static int prv_write(const struct pbl_flash *flash, uint32_t addr, const void *b
   static uint32_t s_buf[CHUNK_SIZE / 4U];
   const uint8_t *src = buf;
 
-  if (addr < CODE_END) {
+  if (prv_code_protected(addr, len)) {
     return -EACCES;
   }
 
@@ -301,7 +382,7 @@ static int prv_erase(const struct pbl_flash *flash, uint32_t addr, uint32_t size
     return -EINVAL;
   }
 
-  if (addr < CODE_END) {
+  if (prv_code_protected(addr, size)) {
     return -EACCES;
   }
 

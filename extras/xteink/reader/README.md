@@ -64,9 +64,15 @@ python extras/xteink/reader/smoke.py /tmp/reader-sim /path/to/stock/program /tmp
 
 ## Flash layout
 
+For an X4 Pro with the optional [developer OTA build](ota.md), use its
+separate install and update procedure. The addresses and commands below
+apply to standard Reader builds.
+
 Only use this layout on a verified 16 MiB PebbleOS X4 Pro or Picco. It replaces
 the bootloader and partition table. A vendor Picco has a different recovery
-layout. Never use the stock CrossPoint uploader, or mix reader and normal
+layout. The standard flash runner refuses devices with a `safeboot` recovery
+partition or a PebbleOS `crosspoint` partition. Direct esptool commands
+bypass this check. Never use the stock CrossPoint uploader, or mix reader and normal
 PebbleOS images.
 
 | Offset | Contents |

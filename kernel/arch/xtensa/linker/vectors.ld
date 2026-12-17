@@ -12,6 +12,12 @@
 
     .code ORIGIN(FLASH) + CONFIG_XTENSA_CODE_ALIAS_OFFSET : {
         KEEP(*(.boot_header))
+#ifdef CONFIG_X4_READER_OTA
+        KEEP(*(.x4_entry))
+        KEEP(*x4_selector.c.obj(.literal* .text*))
+        . = 0x20000;
+        KEEP(*(.x4_marker))
+#endif
         KEEP(*(.reset))
         /* Not what .ramfunc takes, which comes later */
         *(PBL_RAMFUNC_EXCLUDE .literal PBL_RAMFUNC_EXCLUDE .literal.*

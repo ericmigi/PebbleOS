@@ -5,14 +5,24 @@
 
 #include <pbl/drivers/flash.h>
 #include <pbl/kernel/malloc.h>
+#ifdef CONFIG_X4_READER_OTA
+#include <pbl/x4_ota.h>
+#endif
 #include <pbl/services/get_bytes/get_bytes_storage.h>
 
 bool gb_storage_flash_setup(GetBytesStorage *storage, GetBytesObjectType object_type,
                             GetBytesStorageInfo *info) {
-  if (!info->flash_len ||
-      (info->flash_start_addr + info->flash_len) > pbl_flash_get_geometry(FLASH)->size) {
+  const uint32_t size = pbl_flash_get_geometry(FLASH)->size;
+  if (!info->flash_len || info->flash_start_addr >= size ||
+      info->flash_len > size - info->flash_start_addr) {
     return false;
   }
+#ifdef CONFIG_X4_READER_OTA
+  if (info->flash_start_addr < X4_OTA_KEY + X4_OTA_SECTOR &&
+      info->flash_start_addr + info->flash_len > X4_OTA_KEY) {
+    return false;
+  }
+#endif
   storage->impl_data = pbl_zalloc_check(sizeof(*info));
   memcpy(storage->impl_data, info, sizeof(*info));
 

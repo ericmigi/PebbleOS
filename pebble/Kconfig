@@ -10,6 +10,15 @@ mainmenu "Pebble Firmware Configuration"
 config CROSSPOINT_READER
     def_bool y if "$(BOARD_VARIANT)" = "reader" && SHELL_NORMAL
 
+config X4_READER_OTA
+    bool "X4 Pro developer OTA with trial boot"
+    depends on BOARD_XTEINK_X4_PRO && CROSSPOINT_READER && !RELEASE
+    depends on !FIRMWARE_UPDATE && !COREDUMP && SERVICE_FIRMWARE_UPDATE
+    select CRYPTO
+    help
+      Requires USB provisioning of both the PebbleOS slot selector and
+      a local update key. Never install a standard image over a slot.
+
 choice FIRMWARE_AREA
     default FIRMWARE_AREA_RECOVERY if RECOVERY_FW && !MFG
 endchoice

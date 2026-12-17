@@ -493,3 +493,9 @@ pbl_clar_test(test_voice_speex
   INCLUDES third_party/speex third_party/speex/speex/include
   OVERRIDES dummy_board
 )
+
+pbl_clar_test(test_x4_ota
+  SOURCES
+    pebble/services/firmware_update/x4_selector.c
+    subsys/crc/crc32.c
+)
