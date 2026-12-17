@@ -58,8 +58,25 @@ def main():
             if sums.get(path.name) != hashlib.sha256(data).hexdigest():
                 parser.error(f"no matching release checksum for {path}")
             command.extend((hex(offset), str(path)))
-    except (OSError, ValueError) as exc:
+        if chip == "esp32s3":
+            cli = Path(__file__).resolve().parent / "../../tools/libs/pbl-cli"
+            if not (cli / "pbl/reader_flash.py").is_file():
+                parser.error("Run flash.py from the matching PebbleOS source checkout")
+            sys.path.insert(0, str(cli.resolve()))
+            from pbl.reader_flash import check_standard_flash
+
+            check_standard_flash(
+                [sys.executable, "-m", "esptool"],
+                args.port,
+                args.assets / f"{args.board}-pebbleos.bin",
+                dry_run=args.dry_run,
+            )
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
+    if args.dry_run and chip == "esp32s3":
+        print(
+            "Preview only. Run flash.py without --dry-run to check the device before writing."
+        )
     print(shlex.join(command), flush=True)
     if not args.dry_run:
         subprocess.run(command, check=True)

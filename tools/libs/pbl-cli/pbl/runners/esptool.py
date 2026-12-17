@@ -14,6 +14,9 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
+
+from pbl.reader_flash import check_standard_flash
 
 from .core import Runner, RunnerCaps, RunnerError, UnsupportedOperation
 
@@ -71,12 +74,17 @@ class EsptoolRunner(Runner):
             )
         return port
 
+    def _reader(self):
+        return Path(self.cfg.board_dir).name in ("xteink_x4_pro", "boox_picco")
+
     def console_command(self):
         """Flash, then the console from the reset on, on stdout."""
         argv = [
             sys.executable, "-c", "from pbl.runners.esptool import main; main()",
             "--chip", self.cfg.soc, "--flash", self.cfg.bin_file, self._port(),
         ]  # fmt: skip
+        if self._reader():
+            argv.append("--reader")
         return argv, {}
 
     # Running on the chip is flashing it, as on any device; "run" is there for the console
@@ -88,6 +96,13 @@ class EsptoolRunner(Runner):
             self.cfg.bin_file,
             data_files=self.cfg.data_files,
         )
+        if self._reader():
+            try:
+                check_standard_flash(
+                    [argv[0]], self._port(), self.cfg.bin_file, dry_run=self.cfg.dry_run
+                )
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                raise RunnerError(str(exc)) from exc
         self.call(self.quote(*argv))
 
 
@@ -111,10 +126,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chip", required=True)
     parser.add_argument("--flash", metavar="IMAGE", help="flash this image first")
+    parser.add_argument("--reader", action="store_true")
     parser.add_argument("port")
     args = parser.parse_args()
     if args.flash:
-        subprocess.check_call(flash_argv(args.chip, args.port, args.flash, reset=False))
+        argv = flash_argv(args.chip, args.port, args.flash, reset=False)
+        if args.reader:
+            try:
+                check_standard_flash([argv[0]], args.port, args.flash)
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                parser.error(str(exc))
+        subprocess.check_call(argv)
     try:
         _monitor(args.port)
     except KeyboardInterrupt:
