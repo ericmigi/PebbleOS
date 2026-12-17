@@ -7,14 +7,13 @@ import socket
 import subprocess
 import time
 
-from harness.device import DeviceAdapter
-from harness.device.qemu_adapter import _free_port
+from harness.device.qemu_adapter import QemuSerialAdapter, _free_port
 from harness.errors import HarnessError
 
 FLASH_IMAGE = "native_flash.bin"
 
 
-class NativeAdapter(DeviceAdapter):
+class NativeAdapter(QemuSerialAdapter):
     """The firmware as a native host process, headless, on a fresh flash.
     It serves its console and the QEMU serial protocol on TCP ports, and
     connects its Bluetooth HCI UART to a controller."""

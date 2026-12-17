@@ -27,6 +27,9 @@
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/time.h>
+#ifdef CONFIG_X4_READER_OTA
+#include <pbl/x4_ota.h>
+#endif
 
 #include <applib/app_malloc.h>
 #include <applib/fonts/fonts.h>
@@ -52,12 +55,23 @@
 #include <system/version.h>
 
 enum {
-  SystemInformationItemBtAddress = 0,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  SystemInformationItemHardware,
+  SystemInformationItemDisplay,
+#endif
+  SystemInformationItemBtAddress,
   SystemInformationItemFirmware,
+#ifdef CONFIG_X4_READER_OTA
+  SystemInformationItemSlot,
+#endif
   SystemInformationItemLanguage,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  SystemInformationItemUpdates,
+#else
   SystemInformationItemRecovery,
   SystemInformationItemBootloader,
   SystemInformationItemHardware,
+#endif
   SystemInformationItemSerial,
   SystemInformationItemUptime,
   SystemInformationItemLegal,
@@ -122,10 +136,13 @@ typedef struct SystemCertificationData {
 } SystemCertificationData;
 
 typedef struct SystemInformationData {
-  FirmwareMetadata recovery_fw_metadata;
   char bt_mac_addr[PBL_BT_ADDR_FMT_BUFFER_SIZE];
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  char display_size[20];
+#else
   char boot_version_string[(sizeof(uint32_t) * 2) + 3];
   char recovery_version_string[sizeof(TINTIN_METADATA.version_tag)];
+#endif
   // Ensure that OTP values are null-terminated
   char serial_string[MFG_SERIAL_NUMBER_SIZE + 1];
   char hw_version_string[MFG_HW_VERSION_SIZE + 1];
@@ -213,9 +230,17 @@ static ConfirmationDialog *prv_settings_confirm(const char *title, const char *t
 static const char *s_information_titles[SystemInformationItem_Count] = {
   [SystemInformationItemBtAddress] = pbl_i18n_noop("BT Address"),
   [SystemInformationItemFirmware] = pbl_i18n_noop("Firmware"),
+#ifdef CONFIG_X4_READER_OTA
+  [SystemInformationItemSlot] = pbl_i18n_noop("Firmware slot"),
+#endif
   [SystemInformationItemLanguage] = pbl_i18n_noop("Language"),
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  [SystemInformationItemDisplay] = pbl_i18n_noop("Display"),
+  [SystemInformationItemUpdates] = pbl_i18n_noop("Updates"),
+#else
   [SystemInformationItemRecovery] = pbl_i18n_noop("Recovery"),
   [SystemInformationItemBootloader] = pbl_i18n_noop("Bootloader"),
+#endif
   [SystemInformationItemHardware] = pbl_i18n_noop("Hardware"),
   [SystemInformationItemSerial] = pbl_i18n_noop("Serial"),
   [SystemInformationItemUptime] = pbl_i18n_noop("Uptime"),
@@ -300,6 +325,7 @@ static void prv_information_window_push(SettingsSystemData *data) {
   SystemInformationData *info = &data->information_data;
   *info = (SystemInformationData){};
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   bool success = version_copy_recovery_fw_version(info->recovery_version_string,
                                                   PBL_ARRAY_SIZE(info->recovery_version_string));
   if (success == false) {
@@ -308,6 +334,7 @@ static void prv_information_window_push(SettingsSystemData *data) {
 
   snprintf(info->boot_version_string, sizeof(info->boot_version_string), "0x%08" PRIx32,
            boot_version_read());
+#endif
   bt_local_id_copy_address_mac_string(info->bt_mac_addr);
 
   // Ensure OTP strings are null-terminated
@@ -322,11 +349,39 @@ static void prv_information_window_push(SettingsSystemData *data) {
   info->subtitle_text[SystemInformationItemFirmware] =
       (char *)(strlen(TINTIN_METADATA.version_tag) >= 2 ? TINTIN_METADATA.version_tag
                                                         : TINTIN_METADATA.version_short);
+#ifdef CONFIG_X4_READER_OTA
+  info->subtitle_text[SystemInformationItemSlot] = x4_ota_slot_label();
+#endif
   info->subtitle_text[SystemInformationItemLanguage] = info->language_string;
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   info->subtitle_text[SystemInformationItemRecovery] = info->recovery_version_string;
   info->subtitle_text[SystemInformationItemBootloader] = info->boot_version_string;
   info->subtitle_text[SystemInformationItemHardware] = info->hw_version_string;
+#endif
   info->subtitle_text[SystemInformationItemSerial] = info->serial_string;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // The phone protocol duplicates the running version for readers without PRF.
+  // Show the actual update path and panel dimensions here.
+  snprintf(info->display_size, sizeof(info->display_size), "%d x %d", PBL_DISPLAY_WIDTH,
+           PBL_DISPLAY_HEIGHT);
+  info->subtitle_text[SystemInformationItemDisplay] = info->display_size;
+#if defined(CONFIG_BOARD_BOOX_PICCO) || \
+    (defined(CONFIG_BOARD_NATIVE_XTEINKX4PRO) && defined(CONFIG_READER_THREE_BUTTON))
+  info->subtitle_text[SystemInformationItemHardware] = "BOOX Picco";
+#else
+  info->subtitle_text[SystemInformationItemHardware] = "Xteink X4 Pro";
+#endif
+#if defined(CONFIG_SOC_POSIX)
+  info->subtitle_text[SystemInformationItemUpdates] = pbl_i18n_get("Simulator", data);
+#elif defined(CONFIG_X4_READER_OTA)
+  info->subtitle_text[SystemInformationItemUpdates] = "USB + developer OTA";
+#else
+  info->subtitle_text[SystemInformationItemUpdates] = "USB";
+#endif
+  if (!info->serial_string[0]) {
+    info->subtitle_text[SystemInformationItemSerial] = pbl_i18n_get("Unknown", data);
+  }
+#endif
   info->subtitle_text[SystemInformationItemUptime] = info->uptime_string;
   info->subtitle_text[SystemInformationItemLegal] = "repebble.com/terms";
 

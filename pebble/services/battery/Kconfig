@@ -81,6 +81,7 @@ config SERVICE_BATTERY_CAPACITY_HOURS
 config BATTERY_WARNING_FIRST_PERCENT
     int "First battery warning threshold (%)"
     range 0 100
+    default 10 if PLATFORM_XTEINKX4PRO
     default 0
     help
       Battery percentage for the first warning. A value of 0 uses the
@@ -89,6 +90,7 @@ config BATTERY_WARNING_FIRST_PERCENT
 config BATTERY_WARNING_SECOND_PERCENT
     int "Second battery warning threshold (%)"
     range 0 100
+    default 5 if PLATFORM_XTEINKX4PRO
     default 0
     help
       Battery percentage for the second warning. A value of 0 uses the

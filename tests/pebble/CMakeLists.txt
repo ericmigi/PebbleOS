@@ -108,6 +108,17 @@ pbl_clar_test(test_battery_monitor
   OVERRIDES dummy_board
 )
 
+pbl_clar_test(test_reader_battery
+  SOURCES
+    pebble/services/battery/voltage/battery_state.c
+    pebble/services/battery/voltage/battery_curve.c
+    pebble/services/battery/battery_monitor.c
+    tests/fakes/fake_rtc.c
+  DEFINES CONFIG_CHARGER_X4_PRO=1 CONFIG_SERVICE_BATTERY_LOW_POWER_PERCENT=2
+          CONFIG_SERVICE_BATTERY_CAPACITY_HOURS=144 CONFIG_SERVICE_BATTERY_CRITICAL_POWER_OFF=1
+  OVERRIDES dummy_board
+)
+
 pbl_clar_test(test_battery_curve_xteinkx4
   SOURCES
     pebble/services/battery/voltage/battery_curve.c

@@ -74,14 +74,9 @@ static uint32_t s_analytics_last_cpct = 0;
 static void prv_schedule_update(uint32_t delay, bool force_update);
 PreciseBatteryChargeState prv_get_precise_charge_state(const BatteryState *state);
 
-static uint16_t prv_get_millivolts(void) {
-  struct pbl_charger_measurements meas;
-
-  if (pbl_charger_get_measurements(CHARGER, &meas) != 0) {
-    return 0;
-  }
-
-  return (uint16_t)meas.voltage_mv;
+static uint32_t prv_soc_ratio(int percent) {
+  // The ratio helper adds one for round trips. Critical standby requires an exact zero.
+  return percent <= 0 ? 0 : PBL_MIN(pbl_ratio32_from_percent(percent), PBL_RATIO32_MAX);
 }
 
 static void prv_transition(BatteryState *state, ConnectionStateID next_state) {
@@ -132,12 +127,24 @@ static void battery_state_put_change_event(PreciseBatteryChargeState state) {
 }
 
 void battery_state_reset_filter(void) {
-  s_last_battery_state.voltage = prv_get_millivolts();
+  struct pbl_charger_measurements sample = {.soc_percent = -1};
+  if (pbl_charger_get_measurements(CHARGER, &sample) == 0) {
+    s_last_battery_state.voltage = sample.voltage_mv;
+#if defined(CONFIG_CHARGER_X4_PRO) || defined(CONFIG_CHARGER_PICCO)
+    // The launcher can paint before the first scheduled update.
+    if (sample.soc_percent >= 0) {
+      s_last_battery_state.percent = prv_soc_ratio(sample.soc_percent);
+    }
+#endif
+  }
   // Reset the stabilization timer in case we encountered a current spike during the reset
   s_last_battery_state.init_time = pbl_uptime_ticks();
 }
 
 static uint32_t prv_filter_voltage(uint32_t avg_mv, uint32_t battery_mv) {
+  if (!avg_mv) {
+    return battery_mv;
+  }
   // Basic low-pass filter
   const uint8_t VOLTAGE_FILTER_BETA = 2;
   uint32_t avg = (avg_mv << VOLTAGE_FILTER_BETA);
@@ -183,12 +190,18 @@ static void prv_update_state(void *force_update) {
   bool state_changed = false;
   ConnectionStateID next_state = prv_get_connection_state();
   if (s_last_battery_state.connection != next_state) {
+#if defined(CONFIG_CHARGER_X4_PRO) || defined(CONFIG_CHARGER_PICCO)
+    // These controllers can resume charging while the cable stays connected.
+    prv_transition(&s_last_battery_state, next_state);
+    state_changed = true;
+#else
     // Do not allow DischargingPlugged -> ChargingPlugged state
     if ((s_last_battery_state.connection != ConnectionStateDischargingPlugged) ||
         (next_state != ConnectionStateChargingPlugged)) {
       prv_transition(&s_last_battery_state, next_state);
       state_changed = true;
     }
+#endif
   }
 
   struct pbl_charger_measurements sample = {.soc_percent = -1};
@@ -204,9 +217,13 @@ static void prv_update_state(void *force_update) {
   const uint32_t ALWAYS_UPDATE_THRESHOLD = pbl_ratio32_from_percent(10);
   bool likely_stable = prv_is_stable(&s_last_battery_state);
 
-  uint32_t new_charge_percent =
-      sample.soc_percent >= 0 ? pbl_ratio32_from_percent(sample.soc_percent) :
-      battery_curve_sample_ratio32_charge_percent(s_last_battery_state.voltage, charging);
+  uint32_t new_charge_percent;
+  if (sample.soc_percent >= 0) {
+    new_charge_percent = prv_soc_ratio(sample.soc_percent);
+  } else {
+    new_charge_percent =
+        battery_curve_sample_ratio32_charge_percent(s_last_battery_state.voltage, charging);
+  }
 #ifdef CONFIG_SERVICE_BATTERY_LOG
   battery_log_sample(s_last_battery_state.voltage, pbl_ratio32_to_percent(new_charge_percent),
                      s_last_battery_state.connection != ConnectionStateDischargingUnplugged);
@@ -295,6 +312,15 @@ PBL_SYSCALL(BatteryChargeState, sys_battery_get_charge_state) {
 }
 
 BatteryChargeState battery_get_charge_state(void) {
+#if defined(CONFIG_CHARGER_X4_PRO) || defined(CONFIG_CHARGER_PICCO)
+  // Show the same percentage as the reader's charging dialog and battery log.
+  const PreciseBatteryChargeState state = prv_get_precise_charge_state(&s_last_battery_state);
+  return (BatteryChargeState){
+    .charge_percent = state.pct,
+    .is_charging = state.is_charging && state.pct < 100,
+    .is_plugged = state.is_plugged,
+  };
+#else
   bool is_plugged = (s_last_battery_state.connection != ConnectionStateDischargingUnplugged);
 
 #ifdef CONFIG_CHARGER_SIM
@@ -322,6 +348,7 @@ BatteryChargeState battery_get_charge_state(void) {
     .is_plugged = is_plugged,
   };
   return state;
+#endif
 }
 
 // For unit tests

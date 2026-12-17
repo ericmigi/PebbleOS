@@ -143,10 +143,16 @@ static void prv_app_will_focus_handler(PebbleEvent *e, void *context) {
       window_became_input_focus(window);
       // Do not call 'appear' handler on window displacing modal window
       window_set_on_screen(window, true, false);
+#ifdef CONFIG_READER_GREY
+      // A modal can close before the focus event arrives. Let the event loop
+      // submit the new frame once the compositor releases the previous one.
+      window_schedule_render(window);
+#else
 #ifdef CONFIG_TEXT_DETAIL
       sys_text_detail_app_frame_begin();
 #endif
       window_render(window, app_state_get_graphics_context());
+#endif
     }
   } else if (window) {
     window_lost_input_focus(window);

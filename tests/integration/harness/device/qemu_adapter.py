@@ -78,7 +78,33 @@ class _Qmp:
         self._sock.close()
 
 
-class QemuAdapter(DeviceAdapter):
+class QemuSerialAdapter(DeviceAdapter):
+    """Devices that expose the QEMU serial control protocol."""
+
+    def set_battery(self, percent, charging=False):
+        from libpebble2.communication.transports.qemu import (
+            MessageTargetQemu,
+            QemuTransport,
+        )
+        from libpebble2.communication.transports.qemu.protocol import QemuBattery
+
+        from harness.connections.qemu import QemuProtocolConnection
+
+        packet = QemuBattery(percent=percent, charging=charging)
+        for connection in self.connections:
+            if isinstance(connection, QemuProtocolConnection):
+                connection.send_to_qemu(packet)
+                return
+        # The port serves one client at a time; nothing holds it.
+        transport = QemuTransport("127.0.0.1", self.pebble_port)
+        transport.connect()
+        try:
+            transport.send_packet(packet, target=MessageTargetQemu())
+        finally:
+            transport.socket.close()
+
+
+class QemuAdapter(QemuSerialAdapter):
     """The firmware under QEMU, headless, on a private copy of the flash."""
 
     type = "qemu"
@@ -240,28 +266,6 @@ class QemuAdapter(DeviceAdapter):
     def default_connections(self):
         console = f"socket://127.0.0.1:{self.console_port}"
         return [f"serial:{console}"]
-
-    def set_battery(self, percent, charging=False):
-        from libpebble2.communication.transports.qemu import (
-            MessageTargetQemu,
-            QemuTransport,
-        )
-        from libpebble2.communication.transports.qemu.protocol import QemuBattery
-
-        from harness.connections.qemu import QemuProtocolConnection
-
-        packet = QemuBattery(percent=percent, charging=charging)
-        for connection in self.connections:
-            if isinstance(connection, QemuProtocolConnection):
-                connection.send_to_qemu(packet)
-                return
-        # The port serves one client at a time; nothing holds it.
-        transport = QemuTransport("127.0.0.1", self.pebble_port)
-        transport.connect()
-        try:
-            transport.send_packet(packet, target=MessageTargetQemu())
-        finally:
-            transport.socket.close()
 
     def screenshot(self):
         from PIL import Image

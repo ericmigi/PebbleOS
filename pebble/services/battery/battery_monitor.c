@@ -6,12 +6,18 @@
 #include <pbl/kernel/reboot.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
+#include <pbl/services/battery/battery_charger.h>
 #include <pbl/services/battery/battery_monitor.h>
 #include <pbl/services/firmware_update.h>
 #include <pbl/util/ratio.h>
 #include <pbl/util/testing.h>
 
 #include <kernel/low_power.h>
+
+#if defined(CONFIG_CHARGER_X4_PRO) || defined(CONFIG_CHARGER_PICCO)
+#include <kernel/event_loop.h>
+#define READER_CHARGER 1
+#endif
 
 PBL_LOG_MODULE_DEFINE(service_battery, CONFIG_SERVICE_BATTERY_LOG_LEVEL);
 
@@ -103,7 +109,28 @@ static void prv_exit_lpm(void) {
   }
 }
 
+#ifdef READER_CHARGER
+static void prv_reader_check_standby(void *data) {
+  // A battery event may already have cancelled or restarted the countdown.
+  if (s_power_state != PowerStateCritical || pbl_delayed_work_is_pending(&s_standby_timer)) {
+    return;
+  }
+  // Readers poll once a minute. Check for a cable inserted during the countdown.
+  if (battery_is_usb_connected()) {
+    // Keep a retry armed until a successful sample exits the critical state.
+    pbl_delayed_work_reschedule(&pbl_sys_workq_high, &s_standby_timer, PBL_MSEC(2000));
+    battery_state_force_update();
+    return;
+  }
+  prv_transition(PowerStateStandby);
+}
+#endif
+
 static void prv_standby_timer_callback(struct pbl_work *work) {
+#ifdef READER_CHARGER
+  // Like a power-key shutdown, run on KernelMain. Prepare handlers wait on the queues.
+  launcher_task_add_callback(prv_reader_check_standby, nullptr);
+#else
   // FIXME This is so broken: battery_state_force_update schedules a new timer callback to execute
   // immediately, which then pends a background task callback to perform the update, so this will
   // never update before we check the power_state.
@@ -112,6 +139,7 @@ static void prv_standby_timer_callback(struct pbl_work *work) {
     // Still critical after timeout, transition to standby
     prv_transition(PowerStateStandby);
   }
+#endif
 }
 
 static void prv_begin_standby_timer(void) {
@@ -135,7 +163,11 @@ static void sys_work_handle_battery_critical(void *data) {
 }
 
 static void prv_enter_standby(void) {
+#ifdef READER_CHARGER
+  sys_work_handle_battery_critical(nullptr);
+#else
   pbl_sys_work_call(sys_work_handle_battery_critical, nullptr);
+#endif
 }
 
 static void prv_log_battery_state(PreciseBatteryChargeState state) {

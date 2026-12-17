@@ -5,6 +5,7 @@
 
 #include "app_glance_structured.h"
 #include "menu_layer.h"
+#include "reader_battery.h"
 
 #include <stdio.h>
 
@@ -26,6 +27,7 @@
 #include <kernel/events.h>
 #include <process_management/app_install_manager.h>
 #include <resource/resource_ids.auto.h>
+#include <shell/system_theme.h>
 
 //! Horizontal span of one row of the charging bolt, top to bottom
 typedef struct ChargingIconRow {
@@ -153,8 +155,12 @@ static void prv_battery_icon_node_draw_cb(GContext *ctx, const GRect *rect,
 
     const GColor battery_silhouette_color =
         launcher_app_glance_structured_get_highlight_color(structured_glance);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    const GColor battery_fill_color = battery_silhouette_color;
+#else
     const GColor battery_fill_color =
         PBL_IF_COLOR_ELSE(gcolor_legible_over(battery_silhouette_color), GColorWhite);
+#endif
 
     graphics_context_set_fill_color(ctx, battery_silhouette_color);
 
@@ -167,7 +173,11 @@ static void prv_battery_icon_node_draw_cb(GContext *ctx, const GRect *rect,
 
     // Inset the filled area
     GRect battery_fill_rect = grect_inset_internal(battery_silhouette_frame, border + 1, border);
-#if !PBL_COLOR
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    // Clear the interior before filling it with ink in proportion to the charge.
+    graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+    graphics_fill_rect(ctx, &battery_fill_rect);
+#elif !PBL_COLOR
     // Fill the battery silhouette all the way for B&W, in order to make the BG black always.
     graphics_context_set_fill_color(ctx, GColorBlack);
     graphics_fill_rect(ctx, &battery_fill_rect);
@@ -224,13 +234,19 @@ static GTextNode *prv_create_subtitle_node(LauncherAppGlanceStructured *structur
   return nullptr;
 #endif
 
-  // Battery text (if not plugged in), battery icon, and (if plugged in) a lightning bolt icon
+  // Battery text, battery icon, and an optional lightning bolt.
   const size_t max_horizontal_nodes = 3;
   GTextNodeHorizontal *horizontal_container_node =
       graphics_text_node_create_horizontal(max_horizontal_nodes);
   horizontal_container_node->horizontal_alignment = GTextAlignmentLeft;
 
-  if (!settings_glance->glance_state.battery_charge_state.is_plugged) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep the percentage visible alongside the charging bolt.
+  const bool show_percentage = true;
+#else
+  const bool show_percentage = !settings_glance->glance_state.battery_charge_state.is_plugged;
+#endif
+  if (show_percentage) {
     GTextNode *battery_percent_text_node = launcher_app_glance_structured_create_subtitle_text_node(
         structured_glance, prv_battery_percent_dynamic_text_node_update);
     // Achieves the design spec'd 6 px horizontal spacing b/w the percent text and battery icon
@@ -338,9 +354,19 @@ static void prv_event_handler(PebbleEvent *event, void *context) {
   PBL_ASSERTN(settings_glance);
 
   switch (event->type) {
-    case PEBBLE_BATTERY_STATE_CHANGE_EVENT:
-      settings_glance->glance_state.battery_charge_state = battery_state_service_peek();
+    case PEBBLE_BATTERY_STATE_CHANGE_EVENT: {
+      [[maybe_unused]] const BatteryChargeState previous =
+          settings_glance->glance_state.battery_charge_state;
+      const BatteryChargeState battery = battery_state_service_peek();
+      settings_glance->glance_state.battery_charge_state = battery;
+#ifdef CONFIG_READER_GREY
+      if (!reader_battery_needs_refresh(previous, battery)) {
+        prv_refresh_glance_content(settings_glance);
+        return;
+      }
+#endif
       break;
+    }
     case PEBBLE_COMM_SESSION_EVENT:
       if (event->bluetooth.comm_session_event.is_system) {
         settings_glance->glance_state.is_pebble_app_connected =

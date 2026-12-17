@@ -320,8 +320,45 @@ static const KinoReelImpl s_charge_reel_impl = {
   .get_gdraw_command_list = prv_charge_reel_get_gdraw_command_list,
 };
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Keep the gauge and text at the same snapshot until the dialog closes.
+static unsigned s_reader_level;
+
+static void prv_draw_gauge(Layer *layer, GContext *ctx) {
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_round_rect(ctx, &GRect(0, 0, 124, 64), 10, GCornersAll);
+  graphics_fill_round_rect(ctx, &GRect(128, 21, 7, 22), 3, GCornersAll);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_round_rect(ctx, &GRect(5, 5, 114, 54), 5, GCornersAll);
+  if (s_reader_level) {
+    graphics_context_set_fill_color(ctx, GColorBlack);
+    graphics_fill_rect(ctx, &GRect(12, 12, PBL_MIN(100U, s_reader_level), 40));
+  }
+}
+
+static void prv_set_gauge(Dialog *dialog, unsigned percent) {
+  s_reader_level = percent;
+  dialog_set_background_color(dialog, GColorWhite);
+  if (window_is_loaded(&dialog->window)) {
+    layer_mark_dirty(&dialog->icon_layer.layer);
+  }
+}
+#endif
+
 //! Wrap the static charging icon to draw the animated parts on top
 static void prv_set_charge_reel(Dialog *dialog) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // SimpleDialog centers the text. Make room above it for a static gauge.
+  GRect text = dialog->text_layer.layer.frame;
+  text.origin.y += 44;
+  text.size.h -= 44;
+  layer_set_frame(&dialog->text_layer.layer, &text);
+  GRect frame = GRect((dialog->window.layer.bounds.size.w - 136) / 2, text.origin.y - 88, 136, 64);
+  kino_layer_init(&dialog->icon_layer, &frame);
+  layer_set_update_proc(&dialog->icon_layer.layer, prv_draw_gauge);
+  layer_add_child(&dialog->window.layer, &dialog->icon_layer.layer);
+  return;
+#endif
   KinoLayer *icon_layer = &dialog->icon_layer;
   KinoPlayer *player = kino_layer_get_player(icon_layer);
   KinoReel *reel = kino_layer_get_reel(icon_layer);
@@ -355,22 +392,44 @@ static void prv_set_charge_reel(Dialog *dialog) {
 }
 static void prv_update_ui_fully_charged(Dialog *dialog, void *ignored) {
   dialog_set_text(dialog, pbl_i18n_get("Fully Charged", dialog));
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  dialog_set_timeout(dialog, 3000);
+  prv_set_gauge(dialog, 100);
+#else
   dialog_set_background_color(dialog, GColorKellyGreen);
   dialog_set_icon(dialog, RESOURCE_ID_BATTERY_ICON_FULL_LARGE);
+#endif
 }
 
 static void prv_update_ui_charging(Dialog *dialog, void *ignored) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  dialog_set_timeout(dialog, 3000);
+  char message[64];
+  snprintf(message, sizeof(message), "%s %u%%", pbl_i18n_get("Charging", dialog),
+           (unsigned)s_charge_percent);
+  dialog_set_text(dialog, message);
+  prv_set_gauge(dialog, s_charge_percent);
+#else
   dialog_set_text(dialog, pbl_i18n_get("Charging", dialog));
   dialog_set_background_color(dialog, GColorLightGray);
   dialog_set_icon(dialog, RESOURCE_ID_BATTERY_ICON_CHARGING_LARGE);
   if (window_is_loaded(&dialog->window)) {
     prv_set_charge_reel(dialog);
   }
+#endif
 }
 
 static void prv_update_ui_warning(Dialog *dialog, void *context) {
   const BatteryWarningDisplayData *data = context;
   const uint32_t percent = data->percent;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // The watch runtime estimate does not model the reader's frontlight and panel.
+  char message[64];
+  snprintf(message, sizeof(message), "%s\n%u%%", pbl_i18n_get("Battery low", dialog),
+           (unsigned)percent);
+  prv_set_gauge(dialog, percent);
+  dialog_set_text(dialog, message);
+#else
   dialog_set_background_color(dialog, data->background_color);
   const size_t warning_length = 64;
   char buffer[warning_length];
@@ -382,8 +441,8 @@ static void prv_update_ui_warning(Dialog *dialog, void *context) {
              pbl_i18n_get(message, dialog));
     dialog_set_text(dialog, buffer);
   }
-
   dialog_set_icon(dialog, data->warning_icon);
+#endif
 }
 
 static void prv_dialog_on_load(void *context) {
