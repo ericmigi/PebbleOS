@@ -1688,8 +1688,8 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     .idle_off_ms = grey ? 450U : 750U,
     .full_hold_upload = false,
     .ram_volatile = false,
-#ifdef CONFIG_DISPLAY_UC8279_SIM
-    .clean_after_scans = grey ? 0U : 1U,
+#if defined(CONFIG_DISPLAY_UC8279_SIM) && !defined(CONFIG_READER_GREY)
+    .clean_after_scans = 1U,
     .idle_clean_scans = 0U,
     .clean_interval_s = 0U,
 #else

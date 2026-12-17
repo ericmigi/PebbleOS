@@ -1681,6 +1681,8 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
                               : eng->plan.cfg.dose[3][0];
   const uint16_t period = eng->min_pair_period_ms;
   const uint16_t idle_clean = eng->idle_clean_scans;
+  const unsigned since_clean = eng->scans_since_clean;
+  const unsigned exit_clean = eng->clean_after_scans;
   const bool pair_hold = eng->plan.cfg.pair_hold;
   const bool enabled = eng->enabled;
   const bool seeded = eng->plan.seeded;
@@ -1743,6 +1745,7 @@ static int prv_cmd_fast(const struct pbl_shell *sh, size_t argc, char **argv) {
     pbl_shell_print(sh, "history: returns=%u reversals=%u", (unsigned)pst.history_returns,
                     (unsigned)pst.history_reversals);
   }
+  pbl_shell_print(sh, "since_clean=%u exit_clean=%u", since_clean, exit_clean);
   return 0;
 }
 
