@@ -12,7 +12,7 @@
  *
  * | Reason | Payload | Short interval for |
  * | --- | --- | --- |
- * | Discovery | Flags, services, name, TX power; watch details in the scan response | 5 min |
+ * | Discovery | Flags, services, name, TX power; watch details in the scan response | 5 min (30 s on readers in normal firmware) |
  * | Reconnection | Empty | 30 s |
  *
  * It advertises every 20 ms at first and every 1022.5 ms after that, and not at all while

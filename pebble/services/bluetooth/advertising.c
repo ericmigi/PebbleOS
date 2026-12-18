@@ -15,6 +15,9 @@
 #include <pbl/logging/logging.h>
 #include <pbl/services/bluetooth/advertising.h>
 #include <pbl/services/bluetooth/local_id.h>
+#ifdef CONFIG_SHELL
+#include <pbl/shell/shell.h>
+#endif
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/version.h>
@@ -31,8 +34,13 @@ PBL_LOG_MODULE_DECLARE(service_bluetooth, CONFIG_SERVICE_BLUETOOTH_LOG_LEVEL);
 #define SHORT_INTERVAL_MS 20
 #define LONG_INTERVAL_MS  1022
 
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && !defined(CONFIG_RECOVERY_FW)
+// An unpaired reader stays discoverable. Opening Bluetooth settings restarts the fast period.
+#define DISCOVERY_SHORT_S 30
+#else
 /* Longer than the 30 s recommended: time to install or open the phone app. */
 #define DISCOVERY_SHORT_S (5 * 60)
+#endif
 #define RECONNECT_SHORT_S 30
 
 /* Tried again after this long when the stack refuses to advertise. */
@@ -361,3 +369,23 @@ void pbl_bt_cb_host_synced(void) {
   prv_update();
   pbl_mutex_unlock(&s_lock);
 }
+
+#ifdef CONFIG_SHELL
+static int prv_advertising_status(const struct pbl_shell *sh, size_t argc, char **argv) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const bool active = s_airing;
+  const bool discovery = s_airing_mode == MODE_DISCOVERY;
+  const unsigned interval_ms = s_airing_short ? SHORT_INTERVAL_MS : LONG_INTERVAL_MS;
+  pbl_mutex_unlock(&s_lock);
+  if (active) {
+    pbl_shell_print(sh, "%s, requested interval %u ms", discovery ? "discovery" : "reconnect",
+                    interval_ms);
+  } else {
+    pbl_shell_print(sh, "off");
+  }
+  return 0;
+}
+
+PBL_SHELL_SUBCMD_ADD(sub_bt, advertising, nullptr, "Current advertising mode and interval",
+                     prv_advertising_status, 1, 0);
+#endif

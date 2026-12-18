@@ -15,7 +15,7 @@
 PBL_LOG_MODULE_DECLARE(service_bluetooth, CONFIG_SERVICE_BLUETOOTH_LOG_LEVEL);
 
 static int s_allow_ble_pairing_refcount = 0;
-static bool s_last_ble_discoverable_state = false;
+static int s_last_evaluated_refcount;
 
 static struct pbl_wallclock_work s_pairability_work;
 
@@ -28,13 +28,19 @@ static void evaluate_pairing_refcount(void *data) {
 
   PBL_LOG_DBG("Pairabilty state: LE=%u", s_allow_ble_pairing_refcount);
 
-  bool is_ble_pairable_and_discoverable = (s_allow_ble_pairing_refcount > 0);
+  const int count = s_allow_ble_pairing_refcount;
+  const bool discoverable = count > 0;
+  bool update = discoverable != (s_last_evaluated_refcount > 0);
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && !defined(CONFIG_RECOVERY_FW)
+  // Settings adds a request even when the unpaired reader is already discoverable.
+  update |= count > s_last_evaluated_refcount;
+#endif
 
-  pbl_bt_le_pairability_set_enabled(is_ble_pairable_and_discoverable);
-  if (s_last_ble_discoverable_state != is_ble_pairable_and_discoverable) {
-    bt_advertising_set_discoverable(is_ble_pairable_and_discoverable);
-    s_last_ble_discoverable_state = is_ble_pairable_and_discoverable;
+  pbl_bt_le_pairability_set_enabled(discoverable);
+  if (update) {
+    bt_advertising_set_discoverable(discoverable);
   }
+  s_last_evaluated_refcount = count;
 }
 
 static void prv_schedule_evaluation(void) {
@@ -102,7 +108,7 @@ void bt_pairability_update_due_to_bonding_change(void) {
 void bt_pairability_init(void) {
   // Reset cached discoverable state: the advertising infrastructure was torn down
   // before this init, so we must re-drive bt_advertising_set_discoverable() if needed.
-  s_last_ble_discoverable_state = false;
+  s_last_evaluated_refcount = 0;
   bt_pairability_update_due_to_bonding_change();
   prv_schedule_evaluation();
 }

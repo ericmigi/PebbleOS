@@ -66,6 +66,9 @@ typedef struct BTPairingUIData {
   int num_strings_shown;
   int translated_str_idx;
 #endif
+#ifdef CONFIG_READER_GREY
+  TextLayer pairing_guide;
+#endif
   TextLayer device_name_text_layer;
   char device_name_layer_buffer[PBL_BT_DEVICE_NAME_BUFFER_SIZE];
   TextLayer code_text_layer;
@@ -249,6 +252,46 @@ static uint32_t prv_resource_id_for_state(BTPairingUIState state) {
   }
 }
 
+#ifdef CONFIG_READER_GREY
+static void prv_reader_update_pairing(BTPairingUIData *data, int width, int x_offset) {
+  const bool confirming = data->ui_state == BTPairingUIStateAwaitingUserConfirmation;
+  data->window.touch_confirm_actions = confirming;
+  const char *title = nullptr;
+  const char *guide;
+  switch (data->ui_state) {
+    case BTPairingUIStateAwaitingUserConfirmation:
+      guide = data->code_text_layer_buffer[0]
+                  ? pbl_i18n_get("Pair only if the codes match.", data)
+                  : pbl_i18n_get("Check the phone name before pairing.", data);
+      break;
+    case BTPairingUIStateAwaitingResult:
+      title = pbl_i18n_noop("Pairing");
+      guide = pbl_i18n_get("Confirm on your phone.", data);
+      break;
+    case BTPairingUIStateSuccess:
+      title = pbl_i18n_noop("Paired");
+      guide = data->device_name_layer_buffer;
+      break;
+    case BTPairingUIStateFailed:
+      title = pbl_i18n_noop("Not paired");
+      guide = pbl_i18n_get("Try again from your phone.", data);
+      break;
+    default:
+      pbl_panic();
+  }
+  if (title) {
+    const GRect frame = GRect(0, 0, width, 80);
+    layer_set_frame(&data->info_text_mask_layer, &GRect(0, 188, width, frame.size.h));
+    layer_set_frame(&data->info_text_layer.layer, &frame);
+    text_layer_set_text(&data->info_text_layer, pbl_i18n_get(title, data));
+    layer_set_hidden(&data->info_text_layer.layer, false);
+  }
+  layer_set_frame(&data->pairing_guide.layer,
+                  &GRect(x_offset + 24, confirming ? 608 : 496, width - 48, 156));
+  text_layer_set_text(&data->pairing_guide, guide);
+}
+#endif
+
 static void prv_adjust_background_frame_for_state(BTPairingUIData *data) {
   GAlign alignment;
   const int16_t width_of_sidebar = data->action_bar_layer.layer.frame.size.w;
@@ -305,6 +348,9 @@ static void prv_adjust_background_frame_for_state(BTPairingUIData *data) {
   x_offset = confirming ? action_bar_layer_get_content_origin_x() : 0;
   y_offset = confirming ? 252 : 344;
   alignment = GAlignTop;
+#endif
+#ifdef CONFIG_READER_GREY
+  prv_reader_update_pairing(data, width, x_offset);
 #endif
   GRect kino_area;
   kino_area = GRect(x_offset, y_offset, width, data->window.layer.bounds.size.h);
@@ -481,6 +527,12 @@ static void prv_window_load(Window *window) {
     layer_add_child(&window->layer, &code_text_layer->layer);
   }
 
+#ifdef CONFIG_READER_GREY
+  text_layer_init_with_parameters(&data->pairing_guide, &GRectZero, nullptr,
+                                  fonts_get_system_font(FONT_KEY_GOTHIC_18), GColorBlack,
+                                  GColorClear, GTextAlignmentCenter, GTextOverflowModeWordWrap);
+  layer_add_child(&window->layer, &data->pairing_guide.layer);
+#endif
   prv_adjust_background_frame_for_state(data);
 
   prv_initialize_info_text(data);
@@ -491,6 +543,9 @@ static void prv_window_unload(Window *window) {
   if (data) {
     kino_layer_deinit(&data->kino_layer);
     text_layer_deinit(&data->info_text_layer);
+#ifdef CONFIG_READER_GREY
+    text_layer_deinit(&data->pairing_guide);
+#endif
     text_layer_deinit(&data->device_name_text_layer);
     text_layer_deinit(&data->code_text_layer);
     gbitmap_destroy(data->approve_bitmap);
@@ -589,9 +644,9 @@ static void prv_handle_confirmation_request(const struct pbl_bt_pairing_confirm_
   s_data_ptr->ctx = ctx;
 
   strncpy(s_data_ptr->device_name_layer_buffer, info->device_name ?: "",
-          sizeof(s_data_ptr->device_name_layer_buffer));
+          sizeof(s_data_ptr->device_name_layer_buffer) - 1);
   strncpy(s_data_ptr->code_text_layer_buffer, info->confirmation_token ?: "",
-          sizeof(s_data_ptr->code_text_layer_buffer));
+          sizeof(s_data_ptr->code_text_layer_buffer) - 1);
 
   prv_push_pairing_window();
 }
