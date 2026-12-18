@@ -41,3 +41,12 @@ config SOC_ESP32S3_IDLE_XTAL
     help
       Use the divided crystal while the radio sleeps and SDMMC is off.
       Keep the PLL running and switch back before dispatching interrupts.
+
+config SOC_ESP32S3_LIGHT_SLEEP
+    bool "Experimental X4 Pro light sleep between BLE events"
+    depends on BOARD_XTEINK_X4_PRO && CPU_IDLE && TIMER_ESP32C3_SYSTIMER
+    depends on ESP32S3_BT_MODEM_SLEEP && !SOC_ESP32S3_IDLE_XTAL
+    select SOC_HAS_IDLE_STATES
+    help
+      Stop digital clocks with the radio crystal and memory retained.
+      Requires a timed modem sleep window. Keep off for normal builds.

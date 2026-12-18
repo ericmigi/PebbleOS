@@ -2,4 +2,4 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #pragma once
 
-void x4_pro_release_sleep_pins(void);
+void esp32s3_reader_release_sleep_pins(void);

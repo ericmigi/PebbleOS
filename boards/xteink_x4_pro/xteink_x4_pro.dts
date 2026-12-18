@@ -183,6 +183,16 @@
 };
 
 &io_mux {
+	// Disconnect the SDMMC outputs and pull-ups while the card rail is off.
+	sd_sleep: sd-sleep-state {
+		pads {
+			pinmux = <ESP32S3_PINMUX(41, ESP32S3_NOSIG, ESP32S3_SIG_GPIO)>,
+				 <ESP32S3_PINMUX(42, ESP32S3_NOSIG, ESP32S3_SIG_GPIO)>,
+				 <ESP32S3_PINMUX(40, ESP32S3_NOSIG, ESP32S3_SIG_GPIO)>;
+			bias-disable;
+		};
+	};
+
 	sd_default: sd-default-state {
 		clock {
 			pinmux = <ESP32S3_PINMUX(41, ESP32S3_NOSIG, 173)>;
@@ -200,8 +210,9 @@
 	sdmmc: mmc@60028000 {
 		compatible = "esp,esp32s3-sdmmc";
 		reg = <0x60028000 0x1000>;
-		pinctrl-names = "default";
+		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&sd_default>;
+		pinctrl-1 = <&sd_sleep>;
 		power-gpios = <&gpio 5 GPIO_ACTIVE_LOW>;
 	};
 };

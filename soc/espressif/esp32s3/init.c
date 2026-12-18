@@ -11,7 +11,7 @@
 #include <pbl/kernel/init.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
-#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#if defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
 #include <pbl/soc/esp32s3/idle.h>
 #endif
 #include <pbl/kernel/reboot.h>
@@ -31,7 +31,7 @@
 #else
 #define ESP32S3_IDLE_CLOCK 0
 #endif
-#ifdef CONFIG_BOARD_XTEINK_X4_PRO
+#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO)
 #include "power_off.h"
 #endif
 #ifdef CONFIG_SOC_ESP32S3_PSRAM
@@ -131,26 +131,6 @@ static void prv_drive_early_output(uint32_t pin, bool high) {
 }
 #endif
 
-#ifdef CONFIG_BOARD_BOOX_PICCO
-static void prv_picco_release_sleep_pins(void) {
-  // CrossPoint parks both RESET lines and the entire SD bus low for sleep.
-  // Restore the latch and peripheral supply before releasing the pad holds.
-  const uint32_t dig_iso = PBL_DT_REG_RTC_CNTL + 0x94U;
-  const uint32_t auto_hold = PBL_BIT(11);
-  const uint32_t clear_auto_hold = PBL_BIT(10);
-  const uint32_t force_unhold = PBL_BIT(14);
-  pbl_modifyl(auto_hold, clear_auto_hold | force_unhold, dig_iso);
-  pbl_modifyl(PBL_BIT(10) | PBL_BIT(16), 0U, RTC_CNTL(PAD_HOLD));
-  // SDMMC GPIO38..43 map to digital hold bits 17..22.
-  pbl_modifyl(PBL_GENMASK(22, 17), 0U, RTC_CNTL(DIG_PAD_HOLD));
-
-  // EXT1 routes the power key through RTC IO. Give GPIO2 back to gpio-keys.
-  pbl_modifyl(0U, PBL_BIT(31), 0x60008904U);
-  pbl_modifyl(PBL_BIT(19) | PBL_BIT(16), 0U, 0x6000848cU);
-  pbl_modifyl(PBL_BIT(2), 0U, RTC_CNTL(PAD_HOLD));
-}
-#endif
-
 #if ESP32S3_IDLE_CLOCK
 static void prv_idle_clock_set(uint32_t period, uint32_t mhz) {
   pbl_modifyl(ESP32S3_SYSTEM_CPU_PER_CONF_CPUPERIOD_SEL_MASK,
@@ -214,10 +194,9 @@ void pbl_soc_early_init(void) {
 #ifdef CONFIG_BOARD_BOOX_PICCO
   // GPIO0 supplies the panel, sensor bus and SD card together.
   prv_drive_early_output(PBL_DT_PROP_PERIPH_RAIL_GPIOS, false);
-  prv_picco_release_sleep_pins();
 #endif
-#ifdef CONFIG_BOARD_XTEINK_X4_PRO
-  x4_pro_release_sleep_pins();
+#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO)
+  esp32s3_reader_release_sleep_pins();
 #endif
 #endif
 
@@ -257,6 +236,11 @@ void pbl_soc_early_init(void) {
 #ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
   if (cpu_hz != 240000000U) {
     pbl_idle_state_block(SOC_ESP32S3_IDLE_XTAL);
+  }
+#endif
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+  if (cpu_hz == 240000000U) {
+    esp32s3_sleep_init();
   }
 #endif
   ROM_ETS_INSTALL_PUTC1(prv_rom_putc);

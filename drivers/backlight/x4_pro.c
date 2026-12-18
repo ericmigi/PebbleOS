@@ -7,6 +7,10 @@
 #include <pbl/kernel/mmio.h>
 #include <pbl/util/misc.h>
 
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+#include <pbl/soc/esp32s3/idle.h>
+#endif
+
 #define SYSTEM_CLK_EN0 0x600c0018
 #define SYSTEM_RST0    0x600c0020
 #define CLK_LEDC       (1U << 11)
@@ -54,10 +58,15 @@ static int prv_init(const struct pbl_backlight *light) {
 }
 
 static int prv_apply(uint32_t color, uint8_t brightness) {
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+  esp32s3_sleep_frontlight(color && brightness);
+#endif
   unsigned total = s_duty[brightness];
   unsigned blue = color & 255U;
   // Warm white is the warm emitter endpoint, neutral white is the cool endpoint.
-  unsigned cool = blue > 162U ? total * (blue - 162U) / (255U - 162U) : 0;
+  const unsigned warm_blue = BACKLIGHT_COLOR_WARM_WHITE & 255U;
+  const unsigned span = 255U - warm_blue;
+  const unsigned cool = blue > warm_blue ? (total * (blue - warm_blue) + span / 2) / span : 0;
   prv_channel(4, color ? cool : 0);
   prv_channel(5, color ? total - cool : 0);
   return 0;

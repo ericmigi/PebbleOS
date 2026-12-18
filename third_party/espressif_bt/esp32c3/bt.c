@@ -28,7 +28,7 @@
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/mmio.h>
-#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#if defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
 #include <pbl/soc/esp32s3/idle.h>
 #endif
 #include <pbl/kernel/msgq.h>
@@ -617,6 +617,9 @@ static bool btdm_sleep_check_duration(int32_t *half_slot_cnt) {
 }
 
 static void btdm_sleep_enter_phase1_wrapper(uint32_t lpcycles) {
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+  esp32s3_sleep_set_radio_window(btdm_lpcycles_2_hus(lpcycles, NULL) / 2U);
+#endif
 }
 
 static void prv_light_sleep_set_blocked(bool block);
@@ -625,7 +628,7 @@ static void btdm_sleep_enter_phase2_wrapper(void) {
 #ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
   esp_phy_disable(PHY_MODEM_BT);
   __atomic_add_fetch(&s_modem_sleeps, 1, __ATOMIC_RELAXED);
-#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#if defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
   prv_light_sleep_set_blocked(false);
 #endif
 #endif
@@ -633,8 +636,11 @@ static void btdm_sleep_enter_phase2_wrapper(void) {
 
 static void btdm_sleep_exit_phase3_wrapper(void) {
 #ifdef CONFIG_ESP32S3_BT_MODEM_SLEEP
-#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#if defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
   prv_light_sleep_set_blocked(true);
+#endif
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+  esp32s3_sleep_set_radio_window(0);
 #endif
   esp_phy_enable(PHY_MODEM_BT);
   while (btdm_sleep_clock_sync()) {
@@ -926,9 +932,10 @@ int esp32c3_bt_controller_init(void) {
 }
 
 static void prv_light_sleep_set_blocked(bool block) {
-#if defined(CONFIG_SOC_ESP32C3_LIGHT_SLEEP) || defined(CONFIG_SOC_ESP32S3_IDLE_XTAL)
-#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
-  const pbl_idle_state_id_t state = SOC_ESP32S3_IDLE_XTAL;
+#if defined(CONFIG_SOC_ESP32C3_LIGHT_SLEEP) || defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || \
+    defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
+#if defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
+  const pbl_idle_state_id_t state = SOC_ESP32S3_IDLE_RADIO_SLEEP;
 #else
   const pbl_idle_state_id_t state = SOC_ESP32C3_IDLE_LIGHT_SLEEP;
 #endif

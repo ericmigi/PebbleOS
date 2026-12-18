@@ -18,7 +18,7 @@
 #include <pbl/kernel/idle.h>
 #include <pbl/kernel/irq.h>
 #include <pbl/kernel/mmio.h>
-#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#if defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
 #include <pbl/soc/esp32s3/idle.h>
 #endif
 #include <pbl/util/bits.h>
@@ -36,6 +36,7 @@ struct sd_host {
 static const struct sd_host *s_host;
 static struct sd_card s_card;
 static bool s_ready;
+static bool s_write_pending;
 static uint32_t s_rca;
 static uint32_t s_cached;
 static bool s_cache_valid;
@@ -121,13 +122,13 @@ static void prv_host_enable(bool enable) {
   const uintptr_t rst = PBL_DT_REG_SYSTEM + ESP32S3_SYSTEM_PERIP_RST_EN1_OFFSET;
   const uint32_t sdmmc = PBL_BIT(7);
   pbl_irq_lock();
-#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#if defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
   static bool blocked;
   if (enable != blocked) {
     if (enable) {
-      pbl_idle_state_block(SOC_ESP32S3_IDLE_XTAL);
+      pbl_idle_state_block(SOC_ESP32S3_IDLE_RADIO_SLEEP);
     } else {
-      pbl_idle_state_release(SOC_ESP32S3_IDLE_XTAL);
+      pbl_idle_state_release(SOC_ESP32S3_IDLE_RADIO_SLEEP);
     }
     blocked = enable;
   }
@@ -203,6 +204,9 @@ static int prv_sector(uint32_t sector, bool write) {
   wr(CTRL, DMA_BITS);
   wr(BMOD, PBL_BIT(7) | PBL_BIT(1));
   wr(POLL, 1);
+  if (write) {
+    s_write_pending = true;
+  }
   int ret = prv_cmd(write ? 24 : 17, s_card.block_addressed ? sector : sector * 512U,
                     R1 | DATA | (write ? PBL_BIT(10) : 0));
   if (ret == 0 && (rd(RESP) & R1_ERRORS))
@@ -213,6 +217,14 @@ static int prv_sector(uint32_t sector, bool write) {
     s_card.last_status = rd(RAW);
     if ((s_card.last_status & ERRORS) || (s_desc[0] & PBL_BIT(30)))
       ret = -EIO;
+  }
+  // DMA completion can precede the end of internal card programming.
+  if (write) {
+    const int busy = PBL_POLL_SLEEP_MS(!(rd(STATUS) & PBL_BIT(9)), 1, 1000);
+    s_write_pending = busy != 0;
+    if (!ret) {
+      ret = busy;
+    }
   }
   wr(BMOD, 0);
   wr(CTRL, 0);
@@ -316,6 +328,12 @@ static int prv_identify(void) {
 int sd_card_probe(void) {
   if (s_host == nullptr || !pbl_device_is_ready(&s_host->dev))
     return -ENODEV;
+  if (s_write_pending) {
+    if (rd(STATUS) & PBL_BIT(9)) {
+      return -EBUSY;
+    }
+    s_write_pending = false;
+  }
   s_ready = false;
   s_cache_valid = false;
   int ret = -EIO;
@@ -335,9 +353,16 @@ void sd_card_release(void) {
     return;
   s_ready = false;
   s_cache_valid = false;
-  // Each command reinitializes the host. Stop its clock even after a failed probe.
-  // Picco shares its supply with the display and sensors.
+  // Leave a timed-out write powered until the next probe observes DAT0 high.
+  if (s_write_pending) {
+    return;
+  }
   prv_host_enable(false);
+  // Picco shares its supply with the display and sensors.
+  if (pbl_gpio_is_connected(&s_host->power) &&
+      !pbl_pinctrl_select_state(&s_host->pins, PBL_PINCTRL_STATE_SLEEP)) {
+    pbl_gpio_set(&s_host->power, false);
+  }
 }
 
 const struct sd_card *sd_card_info(void) {
@@ -427,10 +452,10 @@ static int prv_init(const struct pbl_device *dev) {
   return 0;
 }
 
-#define PBL_SDMMC_DEFINE(sym, addr, pin_state, ...)                        \
+#define PBL_SDMMC_DEFINE(sym, addr, pin_state, sleep_state, ...)           \
   PBL_DEVICE_STATE_DEFINE(sym);                                            \
   PBL_DEVICE_INSTANCE_DEV(sym, struct sd_host) {                           \
     .dev = PBL_DEVICE_INIT(sym, "SDMMC", prv_init, nullptr), .base = addr, \
-    .pins = PBL_PINCTRL(pin_state, nullptr, 0), __VA_ARGS__                \
+    .pins = PBL_PINCTRL(pin_state, sleep_state, 0), __VA_ARGS__            \
   }
 #include PBL_DT_INSTANCES(esp_esp32s3_sdmmc)

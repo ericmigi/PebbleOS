@@ -197,9 +197,10 @@
 	sdmmc: mmc@60028000 {
 		compatible = "esp,esp32s3-sdmmc";
 		reg = <0x60028000 0x1000>;
-		pinctrl-names = "default";
+		// The card stays powered on the shared rail and needs its pull-ups.
+		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&sd_default>;
-		// Card power comes from the always-on shared peripheral rail.
+		pinctrl-1 = <&sd_default>;
 	};
 };
 

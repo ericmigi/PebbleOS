@@ -10,6 +10,10 @@
 #endif
 #include <pbl/util/bits.h>
 
+#if defined(CONFIG_SHELL) && defined(CONFIG_PLATFORM_XTEINKX4PRO)
+#include <pbl/shell/shell.h>
+#endif
+
 #include <devicetree/regs.h>
 #include <hardware/esp32s3_intmatrix.h>
 #include <hardware/esp32s3_system.h>
@@ -35,6 +39,24 @@ static uint32_t s_sw_pending[SOURCE_WORDS];
 
 #define IRQ_WORD(irq) ((uint32_t)(irq) / 32U)
 #define IRQ_BIT(irq)  PBL_BIT((uint32_t)(irq) % 32U)
+
+#if defined(CONFIG_SHELL) && defined(CONFIG_PLATFORM_XTEINKX4PRO)
+// Only the interrupt dispatcher writes these counters. Sampling them never wakes the CPU.
+static volatile uint32_t s_irq_counts[CONFIG_NUM_IRQS];
+
+static int prv_irq_stats(const struct pbl_shell *sh, size_t argc, char **argv) {
+  for (unsigned i = 0; i < CONFIG_NUM_IRQS; i++) {
+    uint32_t count = s_irq_counts[i];
+    if (count) {
+      pbl_shell_print(sh, "IRQ %u: %u", i, (unsigned)count);
+    }
+  }
+  return 0;
+}
+
+PBL_SHELL_SUBCMD_ADD(sub_sys, irqstats, nullptr, "Interrupt counts by source since boot",
+                     prv_irq_stats, 1, 0);
+#endif
 
 static void prv_map(uint32_t source, uint32_t line) {
   pbl_writel(line, PBL_DT_REG_INTMATRIX + ESP32S3_INTMATRIX_MAP_OFFSET(source));
@@ -114,6 +136,9 @@ void xtensa_irq_dispatch(void) {
         continue;
       }
       s_sw_pending[i] &= ~bit;
+#if defined(CONFIG_SHELL) && defined(CONFIG_PLATFORM_XTEINKX4PRO)
+      ++s_irq_counts[n];
+#endif
       xtensa_isr_table[n]();
     }
   }

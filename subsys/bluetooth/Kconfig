@@ -34,6 +34,7 @@ source "subsys/logging/Kconfig.template.log_level"
 
 config BT_IDLE_SLAVE_LATENCY
     int "Idle BLE peripheral latency"
+    default 9 if SOC_ESP32S3_LIGHT_SLEEP
     default 4
     range 0 30
     help

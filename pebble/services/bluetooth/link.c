@@ -12,6 +12,10 @@
 #include <pbl/services/bluetooth/bonding.h>
 #include <pbl/services/bluetooth/link.h>
 
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+#include <pbl/soc/esp32s3/idle.h>
+#endif
+
 #include <host/ble_gap.h>
 #include <host/ble_hs.h>
 #include <kernel/events.h>
@@ -159,6 +163,9 @@ static void prv_handle_connect(const struct ble_gap_event *event) {
                                 PBL_BT_RESPONSE_TIME_FOREVER);
 #endif
 
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+  esp32s3_sleep_link(desc.conn_itvl, desc.conn_latency, 0);
+#endif
   bt_advertising_handle_connect();
   prv_put_connection_event(true);
 }
@@ -183,6 +190,9 @@ static void prv_handle_disconnect(const struct ble_gap_event *event) {
                reason);
 
   prv_stop_interval_timers();
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+  esp32s3_sleep_link(0, 0, reason);
+#endif
   prv_count_disconnect(reason);
   bt_advertising_handle_disconnect();
   prv_put_connection_event(false);
@@ -219,6 +229,9 @@ static void prv_handle_conn_update(const struct ble_gap_event *event) {
 
   PBL_LOG_INFO("Connection parameters: interval %u, latency %u, timeout %u", desc.conn_itvl,
                desc.conn_latency, desc.supervision_timeout);
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+  esp32s3_sleep_link(desc.conn_itvl, desc.conn_latency, 0);
+#endif
   prv_start_interval_timers(&desc);
   PBL_ANALYTICS_ADD(ble_conn_param_update_count, 1);
 }
