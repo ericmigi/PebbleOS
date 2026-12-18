@@ -13,20 +13,123 @@
 
 [Firmware prereleases and downloads](https://github.com/ericmigi/PebbleOS/releases)
 
+On e-ink builds, pressing **Up** once on the watchface opens Notifications by
+default. Change it under **Settings → Quick Launch → Tap Up**. Saved shortcuts
+stay in place. A disabled shortcut stays disabled. If Up was assigned to
+Health, it opens Notifications while
+Health is unavailable. On X4 Pro and Picco, choose **Actions → Toggle Frontlight**
+to use a shortcut for the light.
+
+Health, Workout and the Health settings screen are opt-in. Add
+`-DCONFIG_APPS_HEALTH=y` when configuring the firmware to include them.
+Default builds omit the tracking algorithms, workout service and Health
+database. Existing data stays on flash. The SDK reports Health as unavailable.
+The Sports companion can still display metrics sent by a phone.
+
 ## Xteink X4 and X4 Pro
 
-Both readers have a 480 × 800 physical panel. The original X4 uses a 240 × 400 app canvas. Normal X4 Pro and BOOX Picco builds draw the system UI at 480 × 800. Legacy watch apps retain their own geometry. The release includes a collection of 34 X4 Pro watchfaces.
+Both readers have a 480 × 800 physical panel. The original X4 uses a 240 × 400 app canvas. Normal X4 Pro and BOOX Picco builds draw the system UI at 480 × 800. A legacy 144 × 168 framebuffer appears at 3× scale, centered on white. A 240 × 400 framebuffer fills the panel at 2× scale. The release includes a collection of 34 X4 Pro watchfaces.
 
 ### Reader controls
 
-- Tap the sun on the Apps screen to switch the frontlight on or off. Choose a level under **Settings → Display → Brightness**. Choosing a level turns the light on. The reader remembers the switch and brightness separately.
+On X4 Pro and Picco, classic 144 × 168 watchapps keep their original layout.
+Tap the arrow next to the app name for Back. The three buttons below the
+app are Up, Select and Down. Hold a button for apps that use long presses
+or auto-repeat, such as Timer. Slide off the button to stop repeating.
+The controls stay hidden on watchfaces and when touch navigation is off.
+
+- On the TicToc home screen, tap **Apps**, **Inbox**, or **Read**. Builds without CrossPoint show **Settings** in place of **Read**.
+- Tap the sun on TicToc or the Apps screen to switch the frontlight on or off. Choose a level under **Settings → Display → Brightness**. Choosing a level turns the light on. The reader remembers the switch and brightness separately.
+- On X4 Pro and Picco, open **Settings → Display → Warmth** to mix the cool and warm LEDs. Picking a tone switches the light on at the saved brightness. If the phone has enabled a day/night schedule, **Night warmth** edits the night setting during night hours. The other setting stays unchanged.
+- Press Up on the watchface to open Notifications. Under **Settings → Quick Launch**, choose separate shortcuts for tapping and holding each rocker button. X4 Pro also supports **Hold Home** and **Hold Back**.
+- On X4 Pro and Picco, open **Settings → Display → Text Size** to preview Standard, Large and Extra Large. Under **Settings → Notifications → Text Size**, choose a separate size or **Same as System**.
+- Press Down on the watchface to open Timeline by default. When events span two dates, the divider shows the second date. Tap either visible event. Drag to read its details, or use Up and Down to page. Tap the three dots for event actions when available.
+- On X4 Pro and Picco, Timeline and Notifications can read up to 2,048 bytes of body text per item. A phone app may send less. The reader adds an ellipsis when it truncates a longer body.
+- On X4 Pro and Picco, tap the magnifying glass in **Chat** to search through the connected phone. The keyboard keeps names as typed. Tap **Search** to submit or **Back** to cancel.
+- Tap the keyboard icon in a conversation to write or resume a draft. The readers have no microphone.
+- To answer a notification that supports text replies, choose **Reply → Type Reply**. The field expands to show the full reply while the keys stay in place. Type up to 160 characters and tap **Send**. **Back** or **Cancel** discards the unsent reply. A draft already open in Chat stays separate. Canned messages and emoji remain available when supported.
+- Tap **Read** while writing a reply to page through the original message. Tap **Reply** or press Back to return to the same draft. If delivery fails, choose **Edit reply**. If delivery is unknown, check your phone before sending again.
+- In **Reminder**, type up to 64 characters, tap **Next**, pick a delay and tap **Set**. Back from the delay picker returns to your draft. The reader can alert you without a phone. Offline, use **Completed** to keep a record in Timeline, **Postpone** to change the alert time, or **Remove** to delete a reminder created on this reader.
 - Tap the upper-left chevron to go back from a menu. Physical buttons still work.
+- For an incoming call, tap the checkmark to answer or the X to decline. During an active call, tap the X to hang up when available. The back arrow hides the call screen. Swiping up or down cannot answer or decline.
 - Choose **Settings → Display → Refresh Screen** to clear a lingering image with the panel's full waveform.
 - In development builds, the top-right number shows delivered frames per second. It returns to zero at rest. On a connected computer, compare two `epdfast` readings after the display has settled. A static screen should show no new scans, differential refreshes or cleans.
 
+X4 Pro and Picco keep the frontlight under manual control. Notifications and Quiet Time leave it unchanged. Neither reader has a vibration motor, so Settings omits vibration patterns and timing.
+
+X4 Pro has no accelerometer. It skips motion-based standby so a missing sensor cannot disconnect Bluetooth. Picco supports **Settings → System → Stand-By Mode**. A touch that can navigate the UI wakes it from standby even when it lies flat.
+
+Both readers enable Bluetooth modem sleep between radio events. An unpaired
+reader advertises rapidly for 30 seconds, then about once per second. Open
+**Settings → Bluetooth** to restart rapid discovery while pairing.
+
+TicToc shows the latest battery percentage on the next clock tick. In Apps,
+the Settings row updates on the next menu redraw. Ordinary percentage changes
+leave the idle panel asleep. Plugging in, unplugging and low battery warnings
+still trigger an immediate update.
+
+To check idle behavior over USB, compare two sets of readings at least 15 seconds apart.
+
+- `bt advertising` shows whether the firmware requested discovery or reconnection, the interval in milliseconds, or `off` while connected.
+- `btc status` shows controller activity and modem sleep entries. If the link is unstable, rebuild with `-DCONFIG_ESP32S3_BT_MODEM_SLEEP=n` to test with modem sleep disabled.
+- `sys irqstats` lists interrupt counts since boot. Match the numbers to `soc/espressif/esp32s3/soc_irqs.h`. Reading the console itself generates USB interrupts.
+- `sys cpustats` shows CPU running and idle time since the last analytics collection. Subtract successive running times and divide by elapsed time. Discard intervals that cross a collection reset.
+
+These counters help identify activity. Measuring battery current requires a power meter.
+
+### Check unplugged battery drain
+
+Normal X4 Pro and Picco builds enable `CONFIG_SERVICE_BATTERY_LOG=y`.
+PebbleOS saves voltage, battery percentage,
+USB status and a boot flag about once a minute. Note the firmware version,
+Bluetooth state and frontlight level before each trial. Unplug the reader for
+at least 30 minutes, preferably several hours. Reconnect and run `battery log`
+in the USB console. Save the CSV from `utc,mv,percent,usb,boot` through the last
+sample as `battery.csv`, then run `python tools/battery_drain.py battery.csv`
+from the repository root. Add `--json` for machine-readable results.
+
+For a development build, you can also collect a snapshot without reconnecting
+USB. Install `websocket-client`, pair the reader with CoreApp, enable its
+developer connection and forward the phone's port 9000 to a local port.
+Use the serial from `version` to check the active reader before download.
+
+```sh
+python tools/battery_ble.py --port "$LOCAL_PORT" --serial "$READER_SERIAL" > battery.csv
+python tools/battery_drain.py battery.csv
+```
+
+Disable the developer connection and remove the forward after collection.
+Use occasional snapshots since the transfer itself wakes the radio.
+Release builds omit file access over Bluetooth.
+
+The report uses the change in indicated charge divided by elapsed hours.
+It skips rates for runs under 30 minutes or drops under two percentage points.
+A USB sample, boot, clock rollback or gap over 150 seconds starts a new run.
+Dates come from the reader's clock, which can reset. Deep sleep leaves a gap
+in the log. Use an external meter to measure sleep current.
+
+### Check deep sleep and wake
+
+On X4 Pro and Picco, run `sys sleep_test 60` in the PebbleOS USB console for a
+one-minute sleep trial. Save open work first. This shuts down the system and
+boots it again. The power key can wake it early. The optional duration is
+1–86,400 seconds and defaults to five seconds. The internal RTC timer is approximate.
+
+Wait for USB to disappear and return before reopening the console. Run
+`sys wake` to see the reset and RTC wake causes. Connecting a terminal can
+trigger a USB reset. In that case the latched RTC cause describes an earlier
+wake. Check the elapsed disconnect time too. Ordinary shutdown keeps the
+timer disabled.
+
 ### Flash a release over USB
 
-Both boards install firmware over USB. PBZ over-the-air firmware updates are unavailable on these readers. CoreApp can install PBW applications over Bluetooth.
+Standard builds install firmware over USB. A provisioned X4 Pro with CrossPoint
+can also [trial and confirm developer firmware over Bluetooth](../xteink/reader/ota.md).
+For an X4 Pro or Picco running PebbleOS with CrossPoint, follow the
+[Reader update instructions](../xteink/reader/README.md#flash-layout).
+Standard firmware writes at address zero and can replace the Reader boot image.
+Both readers support installing PBW apps over Bluetooth. Neither accepts
+CoreApp PBZ firmware updates.
 
 1. Download your board’s `*-pebbleos.bin`, `*-system_resources.pbpack` and `SHA256SUMS` from the **same release** into a directory such as `downloads`. Get this guide and its scripts from the matching source tag.
 2. Connect the reader using a USB data cable. Close any console or other process holding that port. Run the following in the repository root and set `PORT` to the actual reader from the port listing. On Linux the device commonly appears as `/dev/ttyACM0`.
@@ -47,7 +150,7 @@ Both boards install firmware over USB. PBZ over-the-air firmware updates are una
    wc -c factory-backup.bin             # 16777216
    ```
 
-4. Preview the files, checksums, chip and USB port. Run the second command to write the two images and reboot.
+4. Run the installer from the matching source checkout. The preview checks files and checksums offline. The second command checks the installed partition table on X4 Pro before writing. This check can reset the reader. It stops if it detects the CrossPoint layout. Running the printed esptool command directly bypasses this check.
 
    ```sh
    python extras/xteink/flash.py "$BOARD" --port "$PORT" --assets downloads --dry-run
@@ -108,11 +211,15 @@ Can you keep those highlights visible during grayscale, shorten the time until t
 
 ### High-FPS e-paper engine (`epd_fast`)
 
-**Experimental.** Watchy v1/v3 (SSD1681), Xteink X4 Pro (UC8279/UC8179/SSD1677), Boox Picco (SSD1677), and T-Deck Pro (UC8253) share a unified per-pixel optical drive planner (`drivers/display/epd_fast_plan.c` and `drivers/display/epd_fast.c`, selected via `CONFIG_DISPLAY_EPD_FAST`). On UC8279 X4 Pro readers, scrolling uses a single symmetric seven-frame pulse for each changed pixel. A stock differential refresh restores contrast when motion stops. Grayscale edges follow on a separate short pass. The controller writes the same span of the panel that the differential waveform scans. The fast path powers down the analog supply after 450 ms of inactivity on grayscale readers. On hardware, a cumulative budget of 240 custom scans on the UC8279 reader requests a full clean when motion stops or the display stays idle. An uninterrupted animation triggers a clean after 480 custom scans. The no-PSRAM Xteink X4 (`xteink_x4`) keeps its 480 × 800 text path and uses the high-frequency `0x88` differential waveform (`~50 ms`) in `ssd1677.c`.
+**Experimental.** Watchy v1/v3 (SSD1681), Xteink X4 Pro (UC8279/UC8179/SSD1677), BOOX Picco (SSD1677 fallback), and T-Deck Pro (UC8253) share a unified per-pixel optical drive planner (`drivers/display/epd_fast_plan.c` and `drivers/display/epd_fast.c`, selected via `CONFIG_DISPLAY_EPD_FAST`). On UC8279 X4 Pro readers, scrolling uses a single symmetric four-frame pulse for each changed pixel. A stock differential refresh restores contrast when motion stops. Grayscale edges follow on a separate short pass. The controller writes the same span of the panel that the differential waveform scans. The fast path powers down the analog supply after 450 ms of inactivity on grayscale readers. On hardware, a cumulative budget of 240 custom scans on the UC8279 reader requests a full clean when motion stops or the display stays idle. An uninterrupted animation triggers a clean after 480 custom scans. The no-PSRAM Xteink X4 (`xteink_x4`) keeps its 480 × 800 text path and uses the high-frequency `0x88` differential waveform (`~50 ms`) in `ssd1677.c`.
 
 The short waveform is not one the panel maker characterised: it may cause image retention or wear the panel, and long-term life has not been validated. `epdfast off` returns to stock/full refreshes until the next boot.
 
 Pick **Motion** in Settings → Watchfaces for a face made to judge it: an analog clock with a sweeping second hand, a moon and its satellite circling the dial, and a bar the minute fills.
+
+For a full-screen test on X4 Pro, open **Waterfall** and let two cascades finish. Run `epdfast reset` and sample `epdfast` during the next few cycles. The falling digits pause briefly at the end of each cycle. **Drifting Digits** exercises smaller moving regions. Return to a static face and check `epd stat` for panel power off after settling.
+
+The UC8279 uses different pulse lengths for scrolling and animation. During animation, the planner counts down each pixel over several scans. The controller applies one short pulse per scan at the default strength. Applying the grouped scrolling waveform to each of those scans would multiply the intended drive time. Keep pulse selection and plane encoding together in [uc8279_fast_drive.h](../../drivers/display/uc8279_fast_drive.h).
 
 Tune and measure from the USB console:
 
@@ -128,9 +235,70 @@ Tune and measure from the USB console:
 | `epdfast clean_s SECONDS` | Optional periodic full clean interval while continuously animating (`0` = off) |
 | `epdfast on`, `off`, `reset` | Enable, disable, or reset counters |
 
-On PSRAM-equipped ESP32-S3 boards (X4 Pro, Boox Picco), `ssd1677_fast` allocates full 4-shade per-pixel optical state in PSRAM (`epdfast` reports `gray-full`). On Watchy v1/v3 (`ssd1681`), `CONFIG_DISPLAY_SSD1681_MONO_TILED` defaults on (`mono-tiled`): exact per-pixel active masks with static 4×4 Bayer dithering and packed 4-bit 8×4 tile timers fit in 10.6 KiB with zero tile spills (`CONFIG_DISPLAY_SSD1681_MONO_TILED=n` selects 4-shade `gray-pool` / `gray-full`). On T-Deck Pro (`uc8253`), bit-sliced 4-bit monochrome counters run in 38 KiB of SRAM (`mono-full`).
+On PSRAM-equipped ESP32-S3 boards using the fast planner (X4 Pro and Picco with SSD1677), `ssd1677_fast` allocates full 4-shade per-pixel optical state in PSRAM (`epdfast` reports `gray-full`). On Watchy v1/v3 (`ssd1681`), `CONFIG_DISPLAY_SSD1681_MONO_TILED` defaults on (`mono-tiled`): exact per-pixel active masks with static 4×4 Bayer dithering and packed 4-bit 8×4 tile timers fit in 10.6 KiB with zero tile spills (`CONFIG_DISPLAY_SSD1681_MONO_TILED=n` selects 4-shade `gray-pool` / `gray-full`). On T-Deck Pro (`uc8253`), bit-sliced 4-bit monochrome counters run in 38 KiB of SRAM (`mono-full`).
 
 **PSRAM.** `CONFIG_SOC_ESP32S3_PSRAM` (on for the X4 Pro) finds the 8 MiB octal PSRAM at boot, runs it at 40 MHz, maps it at `0x3d000000` and tests it; `pbl_psram_alloc()` hands it out, and nothing is given back. It is not part of the kernel or app heaps. The board boots without the memory when the chip does not answer or fails the test, and the `psram` shell command reports the state and the chip's mode registers. `-DCONFIG_SOC_ESP32S3_PSRAM=n` leaves the memory bus as the ROM set it.
+
+### Check picker controls
+
+Use a disposable native emulator image for clock and schedule changes.
+
+- In **Settings > Date & Time**, switch the time source to Manual. Open Set
+  Time, tap the plus above minutes and the minus below hours, then tap the
+  checkmark. Verify both fields changed. Change a day in Set Date and use
+  Back to check that the original date remains.
+- In **Settings > Quiet Time > Schedule**, add an Every Day schedule. Edit
+  Start, tap the arrow, edit End and tap the checkmark. Verify the saved
+  range, including AM and PM in 12-hour mode.
+- In **Alarms**, create a visual alarm. Adjust the minutes, pick a repeat
+  schedule and verify the saved time. On X4 Pro and Picco, tap the upper
+  button to snooze or the lower button to dismiss. An unattended alert
+  closes after ten minutes. With Health disabled, existing Smart Alarms
+  fire at their scheduled time.
+
+### Check X4 Pro motion and idle behavior
+
+On the Apps screen, use the USB shell to run an alternating swipe test.
+Start the camera first so the recording includes the initial, moving and
+settled frames.
+
+```text
+epdfast reset
+touch swipe 240 670 190 450 8
+epdfast
+```
+
+Read `epdfast` again after the panel settles and once more ten seconds later.
+The FPS display should return to zero and the scan, DU and clean counters
+should stay unchanged on a static screen. The FPS display counts delivered
+frames. The controller may use several scans to drive one image. Preparation
+can overlap the previous scan, so adding upload time to BUSY double-counts
+part of that interval.
+
+On X4 Pro, compare the BUSY_N edge and timed check counters in `epd stat`
+before and after the swipe test. Expect interrupts during motion. Long
+refreshes can require timed checks. The scroll buckets group completed scans
+by the number of panel gates driven. They accumulate since boot and include
+the time until the driver collects completion, which may overlap preparation
+of the next frame.
+
+From the top of Settings, repeat with
+`touch swipe 240 195 675 500 1`. The list should stay put without a bounce.
+Compare `touch swipe 180 277 285 155` with `touch tap 180 277 155`, returning
+to Settings before each. Both should open Quiet Time and use the same
+refresh path. An eight-pixel drift falls within the tap recognizer's limit.
+
+On UC8279, menu motion uses four frames of drive per changed pixel. Text
+widens by one pixel during motion. The final redraw uses the original glyphs.
+On release, the driver tracks which pixels received a motion pulse, including
+those that changed back during the swipe. The contrast pass forces transitions
+only there and where the target changed. In `epd stat`, compare `Last forced DU`
+with the 384,000 pixels in a full frame. This counts transitions. The panel
+can still scan unchanged pixels, so the count alone cannot predict power use.
+
+An isolated watchface update after at least 650 ms uses the stock differential
+waveform. That keeps a ticking seconds hand from starting a video pulse train.
+For an animation, check for trails both during motion and after it stops.
 
 ### Help improve fonts
 
@@ -225,16 +393,54 @@ The rebuilt PBW is at `build-tdeck-analog/simple-analog.pbw`.
 
 ## BOOX Picco
 
-The experimental `boox_picco` board uses the ESP32-S3 and an SSD1677-driven 480 × 800 panel. It shares the X4 Pro app target. Build the firmware with the [host and toolchain setup below](#build-firmware-from-source).
+The experimental `boox_picco` board uses the ESP32-S3 and a 480 × 800 panel. It probes for an SSD2677 and falls back to the SSD1677 driver. It shares the X4 Pro app target. Build the firmware with the [host and toolchain setup below](#build-firmware-from-source).
 
 ```sh
 pbl configure --board boox_picco -b build-picco
 pbl build -b build-picco
 ```
 
+### Picco controls
+
+Use the rocker for Up and Down. Tap an item to select it. A short press of
+Power opens Apps from the watchface and goes back elsewhere.
+
+If **Touch** or **Touch Navigation** is off, hold Power for one second and
+release to select the highlighted item. To restore touch after a restart,
+open Apps, use the rocker to highlight **Settings**, then select **Display**
+and the disabled switch. A two-second hold still powers off the reader.
+
+To test the three-button layout in the native reader emulator, configure
+`native_xteinkx4pro` with `-DCONFIG_READER_THREE_BUTTON=y` and
+`-DCONFIG_INPUT_SHELL=y`. Run `system/test_picco_buttons.py` with the
+integration harness. The emulator still models the X4 Pro display.
+
+### Check the Picco display
+
+On the SSD2677, use `epd stat` for refresh timings and BUSY interrupts.
+This panel uses the SE0400 factory tables from FreeInk. The `epdfast`
+tuning commands apply only to the SSD1677 fallback. The SSD2677 worker
+keeps two 144,000-byte frames in PSRAM. Each stores the binary image
+and separate light and dark grey masks.
+
+1. Open Settings, move the selection several rows and let it rest. The
+   black base should appear first. After 650 ms of idle time, text edges
+   should lighten in a single pass. Check that the overlay count increases.
+2. Move the selection back. Look for grey specks where the old text was
+   and check that unchanged text stays at the same contrast.
+3. Compare two `epd stat` readings on a static screen. Completed updates
+   and grey overlays should stay constant. During navigation, BUSY edges
+   should increase without missed releases. If interrupts are unavailable,
+   the driver polls the pin instead.
+4. Repeat after rotating the display. Verify text edges line up at all
+   four corners.
+
+### Install Reader and pair with CoreApp
+
 For the dual-runtime build, follow the [Reader instructions](../xteink/reader/README.md).
-The PebbleOS boot stub sets up SRAM2 and maps both resource banks. Update
-it together with the firmware when upgrading from a build without those settings.
+Samsa allocates its working buffers in PSRAM on first use. Picco builds that
+previously reserved SRAM2 for Samsa use a different boot stub. Update the stub
+and firmware together when switching between those builds.
 
 Import the [BOOX Picco profile](boox_picco/mobile-profile.json) in CoreApp,
 then select Add Watch while PebbleOS is running. The BLE advertisement uses

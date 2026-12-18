@@ -55,7 +55,8 @@ Set PBL_CROSSPOINT to the simulator_picco executable to use the Picco profile.
 For a stock reference use the same pinned CrossPoint and simulator with only
 the GfxRenderer displayWindow compatibility hunk applied. The regression test
 uses a temporary directory, runs stock and both port profiles, checks the
-PebbleOS launcher and compares warm page screenshots and progress.
+PebbleOS launcher and the home screen Read shortcut, and compares warm page
+screenshots and saved progress.
 
 ```sh
 curl -fL https://www.gutenberg.org/cache/epub/120/pg120.epub -o /tmp/treasure.epub

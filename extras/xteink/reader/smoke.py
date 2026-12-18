@@ -24,10 +24,21 @@ def run_reader(program, env, script, shot):
     return re.findall(rb"Progress saved: spine=(\d+) offset=(\d+) page=(\d+)", output)
 
 
-def launch_from_pebble(root, env, folder, port):
-    # Launch from the running OS to check registration, child startup and exit.
+def launch_from_pebble(root, env, folder, port, *, from_home):
+    # The native Reader returns to the caller when its child exits.
     sim = root / "crosspoint/.pio/build/simulator_x4_pro/program"
     script = "1000:SHOT:resume.bmp;1600:BACK;2800:BACK;5000:QUIT"
+    if from_home:
+        commands = (
+            "app launch -69",
+            "app active",
+            "touch tap 400 730 70",
+            "app active",
+        )
+        caller = b"TicToc"
+    else:
+        commands = ("button click 2", "app launch -107", "app active")
+        caller = b"Launcher"
     cmd = [
         root / "native_xteinkx4pro/pebbleos",
         "-f",
@@ -49,7 +60,7 @@ def launch_from_pebble(root, env, folder, port):
         try:
             time.sleep(5)
             with socket.create_connection(("localhost", port), timeout=2) as sock:
-                for command in ("button click 2", "app launch -107", "app active"):
+                for command in commands:
                     sock.sendall((command + "\r\n").encode())
                     time.sleep(0.7)
                 time.sleep(4)
@@ -59,7 +70,11 @@ def launch_from_pebble(root, env, folder, port):
         finally:
             if proc.poll() is None:
                 proc.terminate()
-    if not re.search(rb"app name: CrossPoint.*app name: Launcher", output, re.S):
+    apps = re.findall(rb"app name: ([^\r\n]+)", output)
+    expected = [b"CrossPoint", caller]
+    if from_home:
+        expected.insert(0, caller)
+    if apps != expected:
         raise RuntimeError(output[-2000:])
 
 
@@ -92,9 +107,13 @@ def main():
             "950:ENTER;1800:SHOT:warm.bmp;2400:BACK;3500:QUIT",
             Path("warm.bmp"),
         )
-        launch_from_pebble(root, env, folder, args.port)
-        if Path("warm.bmp").read_bytes() != Path("resume.bmp").read_bytes():
-            raise RuntimeError("Stock page and PebbleOS resume differ")
+        for from_home in (False, True):
+            Path("resume.bmp").unlink(missing_ok=True)
+            launch_from_pebble(root, env, folder, args.port, from_home=from_home)
+            if Path("warm.bmp").read_bytes() != Path("resume.bmp").read_bytes():
+                raise RuntimeError(
+                    f"Stock page and PebbleOS resume differ ({from_home=})"
+                )
         next_page = run_reader(
             root / "crosspoint/.pio/build/simulator_picco/program",
             env,
