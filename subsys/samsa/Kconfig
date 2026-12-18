@@ -13,33 +13,41 @@ config SAMSA
 
 if SAMSA
 
+config SAMSA_PSRAM
+    bool "Keep interpreter buffers in external RAM"
+    depends on SOC_ESP32S3_PSRAM && !ESP32S3_SAMSA_SRAM2
+    help
+      Allocate the scratch, arena and conversion tables once per interpreted
+      process type on first use. Native apps can run without external RAM.
+
 # What the interpreter keeps per process for the firmware objects apps see.
 # The defaults suit a 64-bit host, where objects with pointers are twice the
-# size an app expects; a small target trades them for RAM.
+# size an app expects; a small target trades them for RAM. Readers with
+# external memory use the host limits, allocated lazily on first launch.
 
 config SAMSA_APP_SCRATCH_SIZE
     int "App scratch for the app's views of firmware objects (bytes)"
-    default 16384 if SOC_ESP32S3
+    default 16384 if SOC_ESP32S3 && !SAMSA_PSRAM
     default 262144
 
 config SAMSA_APP_ARENA_SIZE
     int "App arena for host copies of app objects (bytes)"
-    default 16384 if SOC_ESP32S3
+    default 16384 if SOC_ESP32S3 && !SAMSA_PSRAM
     default 262144
 
 config SAMSA_WORKER_SCRATCH_SIZE
     int "Worker scratch (bytes)"
-    default 4096 if SOC_ESP32S3
+    default 4096 if SOC_ESP32S3 && !SAMSA_PSRAM
     default 32768
 
 config SAMSA_WORKER_ARENA_SIZE
     int "Worker arena (bytes)"
-    default 4096 if SOC_ESP32S3
+    default 4096 if SOC_ESP32S3 && !SAMSA_PSRAM
     default 32768
 
 config SAMSA_MAX_HANDLES
     int "Firmware objects a process can address"
-    default 512 if SOC_ESP32S3
+    default 512 if SOC_ESP32S3 && !SAMSA_PSRAM
     default 4096
 
 config SAMSA_HOST_STACK_SIZE
@@ -52,12 +60,12 @@ config SAMSA_HOST_STACK_SIZE
 
 config SAMSA_MAX_OBJS
     int "Converted objects a process can have"
-    default 256 if SOC_ESP32S3
+    default 256 if SOC_ESP32S3 && !SAMSA_PSRAM
     default 1024
 
 config SAMSA_BIND_SDK_DISPATCH
     bool "Accelerate the standard ARM SDK import dispatcher"
-    default y if ESP32S3_SAMSA_SRAM2 || BOARD_XTEINK_X4
+    default y if SAMSA_PSRAM || ESP32S3_SAMSA_SRAM2 || BOARD_XTEINK_X4
     help
       Recognize the ARM SDK's shared import stub and perform its register
       restore and table lookup in one step. Other imports run normally.

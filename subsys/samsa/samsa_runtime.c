@@ -6,6 +6,7 @@
 #include <inttypes.h>
 
 #include <pbl/logging/logging.h>
+#include <pbl/system/psram.h>
 #include <pbl/util/size.h>
 
 #include <kernel/pebble_tasks.h>
@@ -48,6 +49,19 @@ typedef struct {
 } Obj;
 
 typedef struct {
+  // Firmware objects outside the process's RAM, one 64 KiB window of its
+  // address space each.
+  const uint8_t *handles[MAX_HANDLES];
+  // Values the firmware handed out as pointers that are not addresses, such
+  // as animation handles, so they are accepted when the app hands them back.
+  uint32_t opaque[MAX_OPAQUE];
+  // Values the process passed as pointers that are not addresses, such as an
+  // int as a callback's context, so it gets them back as they were.
+  uint32_t ints[MAX_OPAQUE];
+  Obj objs[MAX_OBJS];
+} ProcessTables;
+
+typedef struct {
   const char *name;
   PebbleTask task;
   char *ram;
@@ -71,32 +85,25 @@ typedef struct {
   bool running;
   uint32_t last_call;
 
-  // Firmware objects outside the process's RAM, one 64 KiB window of its
-  // address space each.
-  const uint8_t *handles[MAX_HANDLES];
+  ProcessTables *tables;
   unsigned num_handles;
-  // Values the firmware handed out as pointers that are not addresses, such
-  // as animation handles, so they are accepted when the app hands them back.
-  uint32_t opaque[MAX_OPAQUE];
   unsigned next_opaque;
-  // Values the process passed as pointers that are not addresses, such as an
-  // int as a callback's context, so it gets them back as they were.
-  uint32_t ints[MAX_OPAQUE];
   unsigned next_int;
-
   uint32_t scratch_used;
   size_t arena_used;
-  Obj objs[MAX_OBJS];
   unsigned num_objs;
   // Set while converting objects the firmware keeps, which marks everything
   // they point to as kept too.
   bool retaining;
 } Process;
 
+#ifndef CONFIG_SAMSA_PSRAM
+static ProcessTables s_tables[2];
 static uint8_t s_app_scratch[APP_SCRATCH_SIZE] __attribute__((aligned(8)));
 static uint8_t s_app_arena[APP_ARENA_SIZE] __attribute__((aligned(16)));
 static uint8_t s_worker_scratch[WORKER_SCRATCH_SIZE] __attribute__((aligned(8)));
 static uint8_t s_worker_arena[WORKER_ARENA_SIZE] __attribute__((aligned(16)));
+#endif
 
 static Process s_processes[] = {
   {
@@ -107,10 +114,13 @@ static Process s_processes[] = {
     .ram_base = UINT32_C(0x20000000),
     .scratch_base = UINT32_C(0x30000000),
     .handles_base = UINT32_C(0x40000000),
+    .scratch_size = APP_SCRATCH_SIZE,
+    .arena_size = APP_ARENA_SIZE,
+#ifndef CONFIG_SAMSA_PSRAM
     .scratch = s_app_scratch,
-    .scratch_size = sizeof(s_app_scratch),
     .arena = s_app_arena,
-    .arena_size = sizeof(s_app_arena),
+    .tables = &s_tables[0],
+#endif
   },
   {
     .name = "Worker",
@@ -120,10 +130,13 @@ static Process s_processes[] = {
     .ram_base = UINT32_C(0x28000000),
     .scratch_base = UINT32_C(0x38000000),
     .handles_base = UINT32_C(0x50000000),
+    .scratch_size = WORKER_SCRATCH_SIZE,
+    .arena_size = WORKER_ARENA_SIZE,
+#ifndef CONFIG_SAMSA_PSRAM
     .scratch = s_worker_scratch,
-    .scratch_size = sizeof(s_worker_scratch),
     .arena = s_worker_arena,
-    .arena_size = sizeof(s_worker_arena),
+    .tables = &s_tables[1],
+#endif
   },
 };
 
@@ -177,7 +190,7 @@ static void *prv_g2h_mapped(const Process *p, uint32_t g, bool *mapped) {
   if (g - p->handles_base < MAX_HANDLES * HANDLE_STRIDE) {
     const uint32_t idx = (g - p->handles_base) / HANDLE_STRIDE;
     if (idx < p->num_handles) {
-      return (void *)(p->handles[idx] + (g - p->handles_base) % HANDLE_STRIDE);
+      return (void *)(p->tables->handles[idx] + (g - p->handles_base) % HANDLE_STRIDE);
     }
   }
   *mapped = false;
@@ -194,7 +207,7 @@ void *samsa_g2h(uint32_t g) {
   bool mapped;
   void *h = prv_g2h_mapped(p, g, &mapped);
   if (!mapped) {
-    prv_remember(p->ints, &p->next_int, g);
+    prv_remember(p->tables->ints, &p->next_int, g);
   }
   return h;
 }
@@ -214,7 +227,7 @@ void *samsa_g2h_handle(uint32_t g) {
   Process *p = prv_current();
   bool mapped;
   void *h = prv_g2h_mapped(p, g, &mapped);
-  if (!mapped && !prv_find(p->opaque, g)) {
+  if (!mapped && !prv_find(p->tables->opaque, g)) {
     p->cpu.fault_addr = g;
     prv_kill(p, "bad pointer passed to the SDK");
   }
@@ -236,24 +249,24 @@ static uint32_t prv_h2g(Process *p, const void *h) {
   // firmware made up, which the process may hand back. On a 32-bit host, any
   // other value may be an address, and gets a handle.
   const uintptr_t v = (uintptr_t)h;
-  if (v <= UINT32_MAX && prv_find(p->ints, (uint32_t)v)) {
+  if (v <= UINT32_MAX && prv_find(p->tables->ints, (uint32_t)v)) {
     return (uint32_t)v;
   }
   if (sizeof(void *) > sizeof(uint32_t) && v <= UINT32_MAX) {
-    prv_remember(p->opaque, &p->next_opaque, (uint32_t)v);
+    prv_remember(p->tables->opaque, &p->next_opaque, (uint32_t)v);
     return (uint32_t)v;
   }
   const uint8_t *b = h;
   for (unsigned i = 0; i < p->num_handles; i++) {
-    if (b >= p->handles[i] && (uintptr_t)(b - p->handles[i]) < HANDLE_STRIDE) {
-      return p->handles_base + i * HANDLE_STRIDE + (uint32_t)(b - p->handles[i]);
+    if (b >= p->tables->handles[i] && (uintptr_t)(b - p->tables->handles[i]) < HANDLE_STRIDE) {
+      return p->handles_base + i * HANDLE_STRIDE + (uint32_t)(b - p->tables->handles[i]);
     }
   }
   if (p->num_handles == MAX_HANDLES) {
     PBL_LOG_ERR("Out of handles for %p", h);
     return 0;
   }
-  p->handles[p->num_handles] = b;
+  p->tables->handles[p->num_handles] = b;
   return p->handles_base + p->num_handles++ * HANDLE_STRIDE;
 }
 
@@ -308,10 +321,13 @@ static void *prv_arena_alloc(Process *p, size_t size) {
   return a;
 }
 
-static Obj *prv_obj_find_guest(Process *p, uint32_t g, const SamsaType *type) {
+// A growing array can have several host copies. Skip earlier, shorter
+// copies without moving any storage still referenced by the firmware.
+static Obj *prv_obj_find_guest(Process *p, uint32_t g, uint32_t count, const SamsaType *type) {
   for (unsigned i = 0; i < p->num_objs; i++) {
-    if (p->objs[i].guest == g && p->objs[i].type == type) {
-      return &p->objs[i];
+    Obj *o = &p->tables->objs[i];
+    if (o->guest == g && o->type == type && o->count >= count) {
+      return o;
     }
   }
   return nullptr;
@@ -319,8 +335,8 @@ static Obj *prv_obj_find_guest(Process *p, uint32_t g, const SamsaType *type) {
 
 static Obj *prv_obj_find_host(Process *p, const void *h, const SamsaType *type) {
   for (unsigned i = 0; i < p->num_objs; i++) {
-    if (p->objs[i].host == h && (!type || p->objs[i].type == type)) {
-      return &p->objs[i];
+    if (p->tables->objs[i].host == h && (!type || p->tables->objs[i].type == type)) {
+      return &p->tables->objs[i];
     }
   }
   return nullptr;
@@ -330,8 +346,9 @@ static Obj *prv_obj_find_host(Process *p, const void *h, const SamsaType *type) 
 //! apps cast a property animation to the animation it starts with.
 static Obj *prv_shadow_find(Process *p, uint32_t g, const void *h) {
   for (unsigned i = 0; i < p->num_objs; i++) {
-    if (p->objs[i].shadow && (g ? p->objs[i].guest == g : p->objs[i].host == h)) {
-      return &p->objs[i];
+    if (p->tables->objs[i].shadow &&
+        (g ? p->tables->objs[i].guest == g : p->tables->objs[i].host == h)) {
+      return &p->tables->objs[i];
     }
   }
   return nullptr;
@@ -344,7 +361,7 @@ static Obj *prv_obj_add(Process *p, uint32_t g, void *h, uint32_t count, const S
     PBL_LOG_ERR("Out of room to convert %s", type->name);
     return nullptr;
   }
-  Obj *o = &p->objs[p->num_objs++];
+  Obj *o = &p->tables->objs[p->num_objs++];
   *o = (Obj){
     .guest = g,
     .host = h,
@@ -385,7 +402,7 @@ void *samsa_obj_in_array(uint32_t g, uint32_t count, const SamsaType *type) {
   samsa_g2h_ptr(g);
   samsa_g2h_ptr(g + count * type->guest_size - 1);
   Process *p = prv_current();
-  Obj *o = prv_obj_find_guest(p, g, type);
+  Obj *o = prv_obj_find_guest(p, g, count, type);
   if (!o) {
     o = prv_shadow_find(p, g, nullptr);
   }
@@ -422,7 +439,7 @@ void *samsa_obj_in_array_retained(uint32_t g, uint32_t count, const SamsaType *t
   const bool was = p->retaining;
   p->retaining = true;
   void *h = samsa_obj_in_array(g, count, type);
-  Obj *o = h ? prv_obj_find_guest(p, g, type) : nullptr;
+  Obj *o = h ? prv_obj_find_host(p, h, type) : nullptr;
   if (o) {
     o->retained = true;
   }
@@ -440,8 +457,8 @@ uint32_t samsa_obj_guest_of(void *h, const SamsaType *type) {
 static void prv_sync_retained(Process *p) {
   p->retaining = true;
   for (unsigned i = 0; i < p->num_objs; i++) {
-    if (p->objs[i].retained) {
-      prv_obj_to_host(p, &p->objs[i], false);
+    if (p->tables->objs[i].retained) {
+      prv_obj_to_host(p, &p->tables->objs[i], false);
     }
   }
   p->retaining = false;
@@ -487,16 +504,16 @@ uint32_t samsa_obj_out(void *h, const SamsaType *type) {
 
 void samsa_obj_sync(uint32_t g, void *h, const SamsaType *type) {
   Process *p = prv_current();
-  Obj *o = g ? prv_obj_find_guest(p, g, type) : nullptr;
-  if (o && o->host == h) {
+  Obj *o = h ? prv_obj_find_host(p, h, type) : nullptr;
+  if (o && o->guest == g) {
     prv_obj_to_guest(p, o);
   }
 }
 
 void samsa_obj_back(uint32_t g, void *h, const SamsaType *type) {
   Process *p = prv_current();
-  Obj *o = g ? prv_obj_find_guest(p, g, type) : nullptr;
-  if (o && o->host == h) {
+  Obj *o = h ? prv_obj_find_host(p, h, type) : nullptr;
+  if (o && o->guest == g) {
     prv_obj_to_host(p, o, false);
   }
 }
@@ -651,8 +668,8 @@ static bool prv_run_sdk_dispatch(Process *p) {
   const size_t size = p->ram_end - p->ram;
   // Fall back to instruction execution for IT blocks, modified code, indirect
   // bus or faulting accesses. Leave all guest effects to Samsa in those cases.
-  if (cpu->itstate || (stack & 3) || size < 16 || stack > size - 16 ||
-      (offset & 3) || offset / 4 >= g_samsa_num_thunks || !prv_is_sdk_dispatch(p, pc)) {
+  if (cpu->itstate || (stack & 3) || size < 16 || stack > size - 16 || (offset & 3) ||
+      offset / 4 >= g_samsa_num_thunks || !prv_is_sdk_dispatch(p, pc)) {
     cpu->num_hooks = 1;
     return false;
   }
@@ -714,6 +731,25 @@ void samsa_call_guest(uint32_t fn, const uint32_t *args, unsigned nargs, uint32_
   }
 }
 
+#ifdef CONFIG_SAMSA_PSRAM
+// Reserve once on first launch of an interpreted app or worker. Keep the CPU,
+// its stack and the running flag in internal RAM.
+static void prv_prepare_buffers(Process *p) {
+  if (p->tables) {
+    return;
+  }
+  const size_t arena_span = (p->arena_size + 15u) & ~(size_t)15u;
+  const size_t bytes = sizeof(ProcessTables) + 15u + arena_span + p->scratch_size;
+  ProcessTables *tables = pbl_psram_alloc(bytes);
+  if (!tables) {
+    prv_kill(p, "PSRAM unavailable");
+  }
+  p->arena = (uint8_t *)(((uintptr_t)(tables + 1) + 15u) & ~(uintptr_t)15u);
+  p->scratch = p->arena + arena_span;
+  p->tables = tables;
+}
+#endif
+
 //! Forget what an earlier run of the process left behind.
 static void prv_reset(Process *p) {
   const uint32_t ram_size = (uint32_t)(p->ram_end - p->ram);
@@ -730,9 +766,9 @@ static void prv_reset(Process *p) {
     }
   }
   p->num_handles = 0;
-  memset(p->opaque, 0, sizeof(p->opaque));
+  memset(p->tables->opaque, 0, sizeof(p->tables->opaque));
   p->next_opaque = 0;
-  memset(p->ints, 0, sizeof(p->ints));
+  memset(p->tables->ints, 0, sizeof(p->tables->ints));
   p->next_int = 0;
   p->scratch_used = 0;
   p->arena_used = 0;
@@ -802,6 +838,9 @@ void process_runtime_run(const PebbleProcessMd *app_md, PebbleTask task, void *e
     return;
   }
   Process *p = prv_process_for_task(task);
+#ifdef CONFIG_SAMSA_PSRAM
+  prv_prepare_buffers(p);
+#endif
   prv_reset(p);
   p->cpu.r[13] = prv_h2g(p, stack_top) & ~UINT32_C(7);
   p->running = true;

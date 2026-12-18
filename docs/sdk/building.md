@@ -116,9 +116,9 @@ export PEBBLE_SDK="$PWD/build-sdk-pro/sdk-core/pebble"
 ```
 
 The package contains `xtensa/lib/libpebble.a` and
-`xteinkx4pro/platform.json`. This board describes a 240×400 monochrome
-touch display. The emulator and Picco share its ABI but lack a touchscreen
-driver. For the hardware SDK, export from `xteink_x4_pro`.
+`xteinkx4pro/platform.json`. The display is 480 × 800 monochrome.
+The X4 Pro and Picco share the same ABI and both support touch. The native
+reader simulator also accepts touch events. For the hardware SDK, export from `xteink_x4_pro`.
 
 In an external CMake app, use the project layout in {doc}`app_build` and
 include `"xteinkx4pro"` in `pebble.targetPlatforms` in `package.json`.

@@ -21,7 +21,7 @@ The firmware's platforms:
 | Flint | 144 × 168, black and white | Pebble 2 Duo |
 | Gabbro | 260 × 260 round, colour | Pebble Round 2 |
 | Cyberdeck | 400 × 240, black and white | Cyberdeck |
-| xteinkx4pro | 240 × 400, black and white, `xtensa` | Xteink X4 Pro, BOOX Picco and qemu_esp32s3 |
+| xteinkx4pro | 480 × 800, black and white, `xtensa` | Xteink X4 Pro, BOOX Picco and qemu_esp32s3 |
 | xteinkx4 | 240 × 400, black and white, `riscv32` | Xteink X4, its 480 × 800 e-paper panel at two panel pixels per pixel |
 
 For the X4 Pro hardware SDK, external CMake builds, and console installation,
@@ -321,9 +321,14 @@ than its own in either direction. The app draws to a framebuffer of the size
 it was built for, taken from its `PebblePlatformInfo`, or from its platform
 when the binary carries none, and the compositor shows it either
 
-- centered in a black bezel, the only way on black and white displays, or
+- centered in a black bezel, the default on black and white watches, or
 - scaled up as far as its aspect ratio allows, with black bars beside it or
   above and below it.
+
+On X4 Pro and Picco with `CONFIG_READER_GREY`, native apps use all 480 × 800
+pixels. The compositor enlarges a 144 × 168 framebuffer to 432 × 504, centered
+on white, and a 240 × 400 framebuffer to 480 × 800. Touch coordinates use the
+app's original grid. Apps draw into the same framebuffer size as before.
 
 On boards with `CONFIG_APP_SCALING` the user picks between the two in the
 display settings. An app is not stretched, with one exception that
