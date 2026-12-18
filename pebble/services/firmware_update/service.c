@@ -9,6 +9,10 @@
 #include <pbl/services/runlevel.h>
 #include <pbl/util/math.h>
 
+#ifdef CONFIG_X4_READER_OTA
+#include <pbl/x4_ota.h>
+#endif
+
 #include <apps/core/progress_ui.h>
 #include <kernel/system_message.h>
 #include <kernel/ui/modals/modal_manager.h>
@@ -125,6 +129,9 @@ FirmwareUpdateStatus firmware_update_current_status(void) {
 }
 
 void firmware_update_init(void) {
+#ifdef CONFIG_X4_READER_OTA
+  x4_ota_watch_trial();
+#endif
 }
 
 static void prv_initialize_completion_status(PebbleSystemMessageEvent *event) {

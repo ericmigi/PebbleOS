@@ -2,10 +2,11 @@
 
 // Developer updates replace only the inactive PebbleOS payload. The first
 // 128 KiB (ROM image, partition table, NVS and selector) are USB-only.
+#include <stdatomic.h>
 #include <stddef.h>
 #include <string.h>
 
-#ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
+#if defined(CONFIG_SOC_ESP32S3_IDLE_XTAL) || defined(CONFIG_SOC_ESP32S3_LIGHT_SLEEP)
 #include <pbl/kernel/idle.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
@@ -26,6 +27,8 @@ PBL_LOG_MODULE_DECLARE(service_firmware_update, CONFIG_SERVICE_FIRMWARE_UPDATE_L
 #include <pbl/util/byteorder.h>
 #include <pbl/x4_ota.h>
 
+#include "../battery/battery_log.h"
+
 #define ENDPOINT    8181 // CoreApp FILE_INSTALL_MANAGER
 #define CHUNK       1024
 #define MARKER_SIZE 48
@@ -35,7 +38,9 @@ enum command {
   BEGIN,
   DATA,
   TRIAL,
-  CONFIRM
+  CONFIRM,
+  RECENT_BATTERY,
+  SLEEP_STATS
 };
 enum result {
   OK,
@@ -99,6 +104,34 @@ static bool prv_init(void) {
   }
   s_current = r;
   return true;
+}
+
+// A trial can boot and feed the watchdog yet never reestablish the phone link.
+// Claim the trial before resetting so a simultaneous confirmation cannot race a reset.
+enum trial_state { WATCHING, CONFIRMING, ACCEPTED, ROLLING_BACK };
+static atomic_int s_trial_state;
+static void prv_check_link(struct pbl_work *work);
+static PBL_DELAYED_WORK_DEFINE(s_check_link, prv_check_link);
+
+void x4_ota_watch_trial(void) {
+  if (prv_init() && s_current.confirmed != X4_OTA_CONFIRMED) {
+    pbl_delayed_work_schedule(&pbl_sys_workq, &s_check_link, PBL_MSEC(120000));
+  }
+}
+
+static void prv_check_link(struct pbl_work *work) {
+  static unsigned misses;
+  if (atomic_load(&s_trial_state) == ACCEPTED) {
+    return;
+  }
+  if (x4_ota_link_failed(&misses, pbl_pp_session_get_system() != nullptr)) {
+    int expected = WATCHING;
+    if (atomic_compare_exchange_strong(&s_trial_state, &expected, ROLLING_BACK)) {
+      // The selector consumed the one-shot request. A plain reset chooses the confirmed slot.
+      pbl_reboot();
+    }
+  }
+  pbl_delayed_work_reschedule(&pbl_sys_workq, &s_check_link, PBL_MSEC(30000));
 }
 
 static bool prv_auth(uint8_t op, const uint8_t *data, size_t size) {
@@ -247,14 +280,23 @@ static enum result prv_confirm(const uint8_t *data) {
   if (memcmp(data, s_current.digest, 32)) {
     return VERIFY;
   }
+  if (s_current.confirmed == X4_OTA_CONFIRMED) {
+    return OK;
+  }
+  int expected = WATCHING;
+  if (!atomic_compare_exchange_strong(&s_trial_state, &expected, CONFIRMING)) {
+    return STATE;
+  }
   const uint32_t ack = X4_OTA_CONFIRMED;
   const uint32_t addr = prv_meta(s_slot) + offsetof(struct x4_ota_record, confirmed);
-  if (s_current.confirmed != ack &&
-      (pbl_flash_write(FLASH, addr, &ack, sizeof(ack)) ||
-       pbl_flash_read(FLASH, addr, &s_current.confirmed, sizeof(ack)) ||
-       s_current.confirmed != ack)) {
+  uint32_t readback;
+  if (pbl_flash_write(FLASH, addr, &ack, sizeof(ack)) ||
+      pbl_flash_read(FLASH, addr, &readback, sizeof(readback)) || readback != ack) {
+    atomic_store(&s_trial_state, WATCHING);
     return IO_ERROR;
   }
+  s_current.confirmed = ack;
+  atomic_store(&s_trial_state, ACCEPTED);
   return OK;
 }
 
@@ -264,6 +306,19 @@ static enum result prv_command(uint8_t op, const uint8_t *data, size_t len) {
   }
   switch (op) {
     case STATUS:
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+      if (!len) {
+        static uint64_t next;
+        const uint64_t now = pbl_uptime_ms();
+        if (now >= next) {
+          next = now + 60000U;
+          const struct esp32s3_sleep_stats stats = esp32s3_sleep_stats();
+          PBL_LOG_INFO("Light sleep: %u/%u ms, wakes %u, rejects %u, faults %u",
+                       (unsigned)(stats.ticks / 16000U), (unsigned)now, (unsigned)stats.wakes,
+                       (unsigned)stats.rejects, (unsigned)stats.faults);
+        }
+      }
+#endif
 #ifdef CONFIG_SOC_ESP32S3_IDLE_XTAL
       if (len == 0 && pbl_uptime_ms() >= 60000) {
         static bool reported;
@@ -294,6 +349,34 @@ static void prv_receive(struct pbl_pp_session *session, const uint8_t *msg, size
   if (len < 5 || !pbl_pp_session_is_system(session)) {
     return;
   }
+#if defined(CONFIG_SERVICE_BATTERY_LOG) && !defined(CONFIG_RELEASE)
+#ifdef CONFIG_SOC_ESP32S3_LIGHT_SLEEP
+  if (msg[0] == SLEEP_STATS && len == 5) {
+    const struct esp32s3_sleep_stats s = esp32s3_sleep_stats();
+    const uint32_t fields[] = {
+      1, (uint32_t)pbl_uptime_ms(), (uint32_t)(s.ticks / 16000U), s.wakes, s.rejects, s.faults,
+      s.disconnects, s.timeouts, s.last_reason, s.last_drop_ms, s.retries, s.late, s.stalled,
+      s.interval, s.latency, s.reset_cause, s.flags, s.wait_ms, s.radio_windows, s.max_sleep_us,
+    };
+    uint8_t report[11 + sizeof(fields)] = {2, 0xe6};
+    memcpy(report + 6, msg, 5);
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+      pbl_put_le32(fields[i], report + 11 + 4 * i);
+    }
+    pbl_pp_send(session, PBL_PP_ENDPOINT_GET_BYTES, report, sizeof(report),
+                PBL_PP_DEFAULT_TIMEOUT_MS);
+    return;
+  }
+#endif
+  if (msg[0] == RECENT_BATTERY && len == 5) {
+    // A single GET_BYTES reply avoids raising BLE responsiveness for a bank download.
+    uint8_t recent[11 + 128] = {2, 0xe5};
+    memcpy(recent + 6, msg, 5);
+    size_t bytes = battery_log_recent(recent + 11, sizeof(recent) - 11);
+    pbl_pp_send(session, PBL_PP_ENDPOINT_GET_BYTES, recent, 11 + bytes, PBL_PP_DEFAULT_TIMEOUT_MS);
+    return;
+  }
+#endif
   enum result result = prv_command(msg[0], msg + 5, len - 5);
   // CoreApp forwards only decoded replies. Return the status record as
   // GET_BYTES object data (transaction 0xe4, offset 0) for its developer relay.

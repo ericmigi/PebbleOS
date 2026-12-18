@@ -143,6 +143,30 @@ out:
   pbl_mutex_unlock(&s_lock);
 }
 
+#if UNITTEST || (defined(CONFIG_X4_READER_OTA) && !defined(CONFIG_RELEASE))
+size_t battery_log_recent(uint8_t *out, size_t capacity) {
+  (void)pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  size_t count = capacity / sizeof(BatteryLogRecord);
+  size_t available = s_current >= 0 && s_logged ? s_next : 0;
+  if (count > available) {
+    count = available;
+  }
+  size_t bytes = count * sizeof(BatteryLogRecord);
+  off_t offset = (available - count) * sizeof(BatteryLogRecord);
+  size_t copied = 0;
+  struct pbl_fs_file file;
+  if (bytes && pbl_fs_open(&file, s_paths[s_current], PBL_FS_O_READ) >= 0) {
+    if (pbl_fs_seek(&file, offset, PBL_FS_SEEK_SET) >= 0 &&
+        pbl_fs_read(&file, out, bytes) == (ssize_t)bytes) {
+      copied = bytes;
+    }
+    pbl_fs_close(&file);
+  }
+  pbl_mutex_unlock(&s_lock);
+  return copied;
+}
+#endif
+
 #if UNITTEST
 // Forgets what was found since boot, as a reboot does
 void battery_log_reset_for_tests(void) {

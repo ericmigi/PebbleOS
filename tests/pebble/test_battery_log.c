@@ -128,3 +128,18 @@ void test_battery_log__carries_on_after_a_torn_write_and_a_reboot(void) {
   cl_assert_equal_i(r[3].millivolts, 3700);
   cl_assert_equal_i(r[3].flags, 0x03); // boot, usb
 }
+
+void test_battery_log__recent_returns_only_complete_records(void) {
+  Record recent;
+  uint8_t data[sizeof(Record) + 1];
+  cl_assert_equal_i(battery_log_recent(data, sizeof(data)), 0);
+  battery_log_sample(4100, 90, false);
+  s_now += 60;
+  battery_log_sample(4080, 89, false);
+  cl_assert_equal_i(battery_log_recent(data, sizeof(Record) - 1), 0);
+  cl_assert_equal_i(battery_log_recent(data, sizeof(data)), sizeof(Record));
+  memcpy(&recent, data, sizeof(recent));
+  cl_assert_equal_i(recent.millivolts, 4080);
+  battery_log_reset_for_tests();
+  cl_assert_equal_i(battery_log_recent(data, sizeof(data)), 0);
+}

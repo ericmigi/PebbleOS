@@ -36,6 +36,13 @@ slot changed. The reader also shows the slot in **Settings → System → Inform
 python tools/reader_ota.py --port "$PORT" --serial "$SERIAL" status
 ```
 
+Keep the phone nearby. Starting two minutes after boot, an unconfirmed trial
+checks for a phone system session every 30 seconds. Three consecutive misses
+trigger a normal reset to the previous confirmed image. A connection never
+confirms an image automatically. This check requires the trial firmware to
+reach service startup. Older builds without power-latch retention need USB
+power for the reboot into their first update.
+
 Test the UI and Bluetooth connection. **Any reset before confirmation rolls
 back**, including a restart to enter CrossPoint, deep sleep, or opening a USB
 console that toggles reset. To keep the trial, use the exact file uploaded.
@@ -79,3 +86,36 @@ receiver installs new resources, changes CrossPoint, or moves the filesystem.
 The one-shot trial request lives in RTC memory. The selector checks the
 record CRC and image CRC before jumping to code. If both fail, recover by
 USB using the saved device-specific files.
+
+## Battery sampling during BLE trials
+
+On X4 Pro developer OTA builds with battery logging, pass the previous
+CSV data row to request up to 16 recent samples in one reply.
+
+```sh
+python tools/battery_ble.py --port "$PORT" --serial "$SERIAL" \
+  --after "$(tail -1 previous.csv)" > next.csv
+```
+
+Keep the overlap row when checking continuity. Merge overlapping samples
+before estimating drain. A missing overlap, a new boot, a clock reversal
+or an unsupported command on older OTA builds triggers a full bank read.
+Omit `--after` for the initial download or a reader without OTA support.
+
+For X4 Pro light-sleep builds, add `--diagnostics sleep.jsonl` to each
+poll. The developer session returns cumulative counters without requesting
+a faster BLE interval. An older OTA image reports `unsupported`.
+
+Compare adjacent samples within the same boot using the change in
+`sleep_ms` divided by the change in `uptime_ms`. Compare uptime with
+`host_utc` to detect resets. The raw ESP32-S3 reset cause is in
+`reset_cause`. The BLE connection interval uses 1.25 ms units. Latency
+counts connection events the peripheral may skip.
+
+A supervision timeout (reason 8) after sleeping starts a 30-second pause.
+Repeated losses during recovery double the pause up to 120 seconds.
+The next five minutes cap each sleep window at 50 ms. A late radio wake
+or a stalled timer disables sleep until reboot. Check `late`, `stalled`,
+`retries`, `wait_ms`, `cautious`, and `ready` to distinguish those cases.
+USB power, the first minute of boot, a lit frontlight and fast BLE mode
+also prevent light sleep.

@@ -30,6 +30,12 @@ struct x4_ota_record {
 };
 
 const char *x4_ota_slot_label(void);
+void x4_ota_watch_trial(void);
+
+static inline bool x4_ota_link_failed(unsigned *misses, bool connected) {
+  *misses = connected ? 0U : *misses + 1U;
+  return *misses >= 3U;
+}
 
 // ESP32-S3 ROM crc32_le, identical to zlib.crc32.
 #define X4_OTA_CRC ((uint32_t (*)(uint32_t, const void *, uint32_t))0x40001c98)

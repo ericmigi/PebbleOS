@@ -86,3 +86,14 @@ void test_x4_ota__torn_writes_and_bad_payloads(void) {
   x4_test_flash[X4_OTA_B] ^= 1;
   prv_boot(0);
 }
+
+void test_x4_ota__trial_link_recovery(void) {
+  unsigned misses = 0;
+  cl_assert(!x4_ota_link_failed(&misses, false));
+  cl_assert(!x4_ota_link_failed(&misses, false));
+  cl_assert(!x4_ota_link_failed(&misses, true));
+  cl_assert_equal_i(misses, 0);
+  cl_assert(!x4_ota_link_failed(&misses, false));
+  cl_assert(!x4_ota_link_failed(&misses, false));
+  cl_assert(x4_ota_link_failed(&misses, false));
+}

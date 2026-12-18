@@ -5,6 +5,8 @@
 
 import argparse
 import csv
+import itertools
+import json
 import secrets
 import struct
 import sys
@@ -83,7 +85,80 @@ def rows(files):
         yield from records
 
 
-def download(ws, serial):
+def recent(ws, after):
+    token = struct.pack("<BI", 6, secrets.randbits(32))
+    for msg in request(ws, 8181, token, response=GET_BYTES):
+        if msg[6:11] != token:
+            continue
+        # Older OTA builds return an invalid-command status on transaction 0xe4.
+        data = msg[11:]
+        if (
+            msg[:6] != b"\x02\xe5\0\0\0\0"
+            or not 0 < len(data) <= 128
+            or len(data) % RECORD.size
+        ):
+            return None
+        samples = []
+        for utc, mv, percent, flags in RECORD.iter_unpack(data):
+            if percent > 100 or flags > 3 or mv == 0xFFFF:
+                return None
+            samples.append((utc, mv, percent, flags & 1, flags >> 1))
+        if samples.count(after) != 1:
+            return None
+        tail = samples[samples.index(after) :]
+        if any(row[4] or row[0] <= prev[0] for prev, row in itertools.pairwise(tail)):
+            return None
+        return tail
+
+
+SLEEP_FIELDS = [
+    "version",
+    "uptime_ms",
+    "sleep_ms",
+    "wakes",
+    "rejects",
+    "faults",
+    "disconnects",
+    "timeouts",
+    "last_reason",
+    "last_drop_ms",
+    "retries",
+    "late",
+    "stalled",
+    "interval",
+    "latency",
+    "reset_cause",
+    "flags",
+    "wait_ms",
+    "radio_windows",
+    "max_sleep_us",
+]
+
+
+def sleep_stats(ws):
+    token = struct.pack("<BI", 7, secrets.randbits(32))
+    for msg in request(ws, 8181, token, response=GET_BYTES):
+        if msg[6:11] != token:
+            continue
+        if msg[:6] == bytes.fromhex("02e400000000"):
+            return {"unsupported": True}
+        if msg[:6] != bytes.fromhex("02e600000000") or len(msg) != 11 + 4 * len(
+            SLEEP_FIELDS
+        ):
+            raise ValueError("invalid sleep diagnostics packet")
+        stats = dict(
+            zip(SLEEP_FIELDS, struct.unpack_from("<20I", msg, 11), strict=True)
+        )
+        if stats["version"] != 1:
+            raise ValueError("unknown sleep diagnostics version")
+        for bit, name in enumerate(
+            ("ready", "idle_link", "frontlight", "usb", "cautious")
+        ):
+            stats[name] = bool(stats["flags"] & (1 << bit))
+        return stats
+
+
+def download(ws, serial, after=None, diagnostics=None):
     version = next(request(ws, VERSION, b"\0"))
     # Packed VersionsMessage.serial_number follows both firmware metadata blocks.
     if (
@@ -92,6 +167,12 @@ def download(ws, serial):
         or version[108:120] != serial.encode("ascii")
     ):
         raise ValueError("reader serial mismatch")
+    if diagnostics is not None and version[99:108].rstrip(b"\0") == b"x4pro":
+        diagnostics.update(sleep_stats(ws))
+    if after and version[99:108].rstrip(b"\0") == b"x4pro":
+        tail = recent(ws, after)
+        if tail:
+            return tail
     tx = secrets.randbelow(255)
     return list(rows([read_log(ws, b"batlog0", tx), read_log(ws, b"batlog1", tx + 1)]))
 
@@ -104,13 +185,34 @@ def main():
     parser.add_argument(
         "--serial", required=True, help="expected 12-character reader serial"
     )
+    parser.add_argument(
+        "--after",
+        type=lambda s: tuple(map(int, s.split(","))),
+        help="include this previous CSV row and newer samples, falling back to full history",
+    )
+    parser.add_argument(
+        "--diagnostics", help="append X4 Pro sleep and BLE stats as JSON lines"
+    )
     args = parser.parse_args()
+    if args.after is not None and len(args.after) != 5:
+        parser.error("--after requires utc,mv,percent,usb,boot")
     import websocket
 
     with closing(
         websocket.create_connection(f"ws://127.0.0.1:{args.port}/", timeout=15)
     ) as ws:
-        samples = download(ws, args.serial)
+        stats = {} if args.diagnostics else None
+        samples = download(ws, args.serial, args.after, stats)
+    if stats:
+        stats.update(
+            host_utc=int(time.time()),
+            serial=args.serial,
+            sample_utc=samples[-1][0],
+            mv=samples[-1][1],
+            percent=samples[-1][2],
+        )
+        with open(args.diagnostics, "a", encoding="utf-8") as log:
+            print(json.dumps(stats), file=log)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("utc", "mv", "percent", "usb", "boot"))
     writer.writerows(samples)
