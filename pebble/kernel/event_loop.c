@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include <services/compositor/epd_bench.h>
 #include "event_loop.h"
 
 #include "events.h"
@@ -24,6 +23,8 @@
 #include <pbl/services/bluetooth/gateway.h>
 #include <pbl/services/clock.h>
 #include <pbl/services/compositor/compositor.h>
+
+#include <services/compositor/epd_bench.h>
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
 #include <pbl/services/compositor/compositor_display.h>
 #endif
@@ -59,6 +60,10 @@
 #ifdef CONFIG_TOUCH
 #include <pbl/services/touch/touch.h>
 #include <pbl/services/touch/touch_session.h>
+
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_LOCAL_TEXT)
+#include <applib/ui/recognizer/tap.h>
+#endif
 #endif
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
@@ -145,6 +150,10 @@ static bool s_force_quit_was_cancelled = false;
 #ifdef CONFIG_TOUCH
 //! Whether the current contact moved or formed a gesture.
 static bool s_touch_contact_engaged;
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_LOCAL_TEXT)
+static GPoint s_reader_touch_origin;
+static bool s_reader_dragging;
+#endif
 #endif
 
 void launcher_cancel_force_quit(void) {
@@ -328,6 +337,12 @@ static PBL_NOINLINE void prv_minimal_event_handler(PebbleEvent *e) {
                                      !(modal_manager_get_properties() & ModalProperty_Unfocused));
       if (e->touch.event.type == TouchEvent_Touchdown) {
         const bool armed = touch_session_is_active();
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && defined(CONFIG_SERVICE_STATIONARY_MODE)
+        // Reading with the device flat on a desk need not produce any motion.
+        if (armed && touch_service_is_globally_enabled()) {
+          stationary_wake_up();
+        }
+#endif
         // Light follows touch only where something consumes the touch: the
         // modal twin, a live app nav twin (system app under the nav pref, or
         // an explicit opt-in), a raw-subscribed app, or the armed watchface
@@ -355,13 +370,23 @@ static PBL_NOINLINE void prv_minimal_event_handler(PebbleEvent *e) {
           PBL_ANALYTICS_ADD(touch_gated_touchdown_count, 1);
         }
         s_touch_contact_engaged = false;
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_LOCAL_TEXT)
+        s_reader_touch_origin = GPoint(e->touch.event.x, e->touch.event.y);
+        s_reader_dragging = false;
+#endif
         // A finger on the screen is ongoing interaction: halt the app idle timeout until liftoff.
         // A motionless hold emits no further touch events, so a timer refresh alone can't cover it.
         app_idle_timeout_touch_down();
       } else if (e->touch.event.type == TouchEvent_PositionUpdate) {
         s_touch_contact_engaged = true;
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_LOCAL_TEXT)
-        compositor_display_note_scroll();
+        // A tap can drift. Only switch to binary scans after it becomes a drag.
+        s_reader_dragging |=
+            PBL_ABS(e->touch.event.x - s_reader_touch_origin.x) > TAP_MOVEMENT_THRESHOLD_PX ||
+            PBL_ABS(e->touch.event.y - s_reader_touch_origin.y) > TAP_MOVEMENT_THRESHOLD_PX;
+        if (s_reader_dragging) {
+          compositor_display_note_scroll();
+        }
 #endif
         touch_session_extend();
         light_touch_moved();

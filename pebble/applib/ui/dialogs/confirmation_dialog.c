@@ -45,6 +45,9 @@ ConfirmationDialog *confirmation_dialog_create(const char *dialog_name) {
   // Create the underlying actionable dialog as a custom type
   ActionableDialog *action_dialog = &confirmation_dialog->action_dialog;
   actionable_dialog_init(action_dialog, dialog_name);
+#ifdef CONFIG_READER_GREY
+  actionable_dialog_get_dialog(action_dialog)->window.touch_confirm_actions = true;
+#endif
   actionable_dialog_set_action_bar_type(action_dialog, DialogActionBarCustom, action_bar);
 
   return confirmation_dialog;

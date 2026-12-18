@@ -570,6 +570,10 @@ static const PropertyAnimationImplementation s_overscroll_offset_animation_impl 
 
 int16_t scroll_layer_touch_overscroll_damp(int32_t raw_y, int16_t min_y, int16_t max_y,
                                            int16_t frame_h) {
+#ifdef CONFIG_READER_GREY
+  // Bouncing a full page on e-ink costs multiple scans and leaves text trails.
+  return (int16_t)PBL_CLAMP(raw_y, min_y, max_y);
+#else
   int32_t excess;
   int16_t edge, sign;
   if (raw_y > max_y) {
@@ -588,6 +592,7 @@ int16_t scroll_layer_touch_overscroll_damp(int32_t raw_y, int16_t min_y, int16_t
   const int32_t max_over = PBL_MAX(frame_h / 6, 1);
   const int32_t damped = (excess * max_over) / (excess + (2 * max_over));
   return (int16_t)(edge + (sign * damped));
+#endif
 }
 
 void scroll_layer_touch_set_content_offset_overscrolled(ScrollLayer *scroll_layer, int16_t y) {

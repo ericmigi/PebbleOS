@@ -16,3 +16,11 @@ pbl_clar_test(test_compositor
     pebble/services/compositor/compositor.c
   OVERRIDES dummy_board
 )
+
+pbl_clar_test(test_reader_viewport
+  OVERRIDES dummy_board
+)
+
+pbl_clar_test(test_reader_row_cache
+  OVERRIDES dummy_board
+)

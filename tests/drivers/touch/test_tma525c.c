@@ -204,6 +204,16 @@ void test_tma525c__retry_and_stale_release(void) {
   cl_assert_equal_i(s_samples, 2);
 }
 
+void test_tma525c__fresh_edge_cancels_pending_retry(void) {
+  s_report[0] = 7;
+  s_report[2] = 1;
+  s_nack = true;
+  s_irq(s_irq_arg);
+  cl_assert(fake_work_get_next() != nullptr);
+  s_irq(s_irq_arg);
+  cl_assert(fake_work_get_next() == nullptr);
+}
+
 void test_tma525c__oversized_report_limits_bus_retries(void) {
   s_report[0] = 129;
   s_irq(s_irq_arg);
@@ -214,5 +224,16 @@ void test_tma525c__oversized_report_limits_bus_retries(void) {
   cl_assert(fake_work_get_next() == nullptr);
   cl_assert_equal_i(s_reads, 5);
   cl_assert_equal_i(s_samples, 0);
-  s_report[0] = 0;
+
+  // A transient error on the next IRQ must not strand the new contact.
+  prv_finger(0, 7, 100, 200);
+  s_nack = true;
+  s_irq(s_irq_arg);
+  cl_assert(fake_work_get_next() != nullptr);
+  fake_work_fire(fake_work_get_next());
+  cl_assert(s_last.down);
+  s_report[0] = 7;
+  s_report[2] = 1;
+  s_irq(s_irq_arg);
+  cl_assert(!s_last.down);
 }

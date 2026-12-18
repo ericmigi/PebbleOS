@@ -20,6 +20,7 @@
 
 #include <applib/graphics/gtypes.h>
 #include <applib/ui/layer.h>
+#include <applib/ui/window.h>
 #include <syscall/syscall.h>
 
 // All four directions are accepted by the system swipe recognizer; the bridge maps each one.
@@ -98,7 +99,7 @@ void touch_nav_registry_remove(TouchNavState *state, TouchNavWidgetType type,
   // widget's (now torn-down) apply logic.
   if (state->latched_target == node) {
     state->latched_target = nullptr;
-    state->press_active = false;  // its owner ends a held press itself (swap_layer_touch_release)
+    state->press_active = false; // its owner ends a held press itself (swap_layer_touch_release)
   }
   TouchNavWidgetNode **head = prv_registry_head(state, type);
   TouchNavWidgetNode *prev = nullptr;
@@ -482,16 +483,19 @@ static void prv_recognizer_event(const Recognizer *recognizer, RecognizerEvent e
           prv_log_push(state, TouchNavLog_Dropped, 0);
           break;
         }
+        const Window *window = state->manager->window;
+        const bool confirm = window && window->touch_confirm_actions;
         if (recognizer == state->swipe) {
           // A swipe over the bar stays full-screen: only taps are zoned.
           const SwipeDirection dir = swipe_recognizer_get_direction((Recognizer *)recognizer);
+          if ((window && window->touch_block_swipes) || (confirm && dir != SwipeDirection_Right)) {
+            break;
+          }
           prv_emit_click(state, prv_swipe_button(dir));
         } else if (recognizer == state->tap) {
           // Route the tap into the action-bar UP/SELECT/DOWN zone if the tap point is inside a
           // present bar; otherwise (no bar, or a tap outside it) this is a plain SELECT -- unless
           // the top window requires taps to land on an action-bar icon zone.
-          const bool require_icon_zone = state->ops->top_tap_requires_action_bar &&
-                                         state->ops->top_tap_requires_action_bar(state->ops->ctx);
           const GPoint tap_point = tap_recognizer_get_tap_point((Recognizer *)recognizer);
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
           RecognizerManager *manager = state->manager;
@@ -506,9 +510,28 @@ static void prv_recognizer_event(const Recognizer *recognizer, RecognizerEvent e
             }
             break;
           }
+          if (manager->reader_content_tap && !confirm && !state->action_bar.present) {
+            if (!(state->ops->is_animating && state->ops->is_animating(state->ops->ctx))) {
+              prv_emit_click(state, manager->reader_content_tap(manager->window, tap_point));
+            }
+            break;
+          }
 #endif
-          prv_emit_click(state, touch_nav_action_bar_zone_button(&state->action_bar, tap_point,
-                                                                 require_icon_zone));
+          const bool require_icon_zone =
+              confirm || (state->ops->top_tap_requires_action_bar &&
+                          state->ops->top_tap_requires_action_bar(state->ops->ctx));
+          const TouchNavActionBar *bar = &state->action_bar;
+          const ButtonId button =
+              touch_nav_action_bar_zone_button(bar, tap_point, require_icon_zone);
+          if (confirm && button != NUM_BUTTONS) {
+            // Reader buttons are 78 px tall. Keep a small margin for a fingertip.
+            const int zone = button - BUTTON_ID_UP;
+            const int center = bar->frame.origin.y + (2 * zone + 1) * bar->frame.size.h / 6;
+            if (PBL_ABS(tap_point.y - center) > 48) {
+              break;
+            }
+          }
+          prv_emit_click(state, button);
         }
       }
       break;
@@ -531,6 +554,14 @@ void touch_nav_dispatch(const TouchEvent *touch_event, void *context) {
   }
 
   RecognizerManager *manager = state->manager;
+#ifdef CONFIG_READER_TYPED_REPLY
+  if (manager->keyboard_touch && manager->window == manager->keyboard_window) {
+    if (!touch_event->non_navigational) {
+      manager->keyboard_touch(touch_event);
+    }
+    return;
+  }
+#endif
 
   if (touch_event->type == TouchEvent_Touchdown) {
     // A gesture can be cut short without a liftoff; its press ends before a new one starts
@@ -613,10 +644,9 @@ void touch_nav_dispatch(const TouchEvent *touch_event, void *context) {
     // Before the manager: a tap completing on this liftoff clears the latch. A press also ends
     // once the finger wanders off it, in any direction (the pan is vertical-only).
     if (touch_event->type == TouchEvent_Liftoff ||
-        (state->press_active &&
-         PBL_ABS(touch_event->x - state->press_point.x) +
-                 PBL_ABS(touch_event->y - state->press_point.y) >
-             TOUCH_NAV_PRESS_SLOP_PX)) {
+        (state->press_active && PBL_ABS(touch_event->x - state->press_point.x) +
+                                        PBL_ABS(touch_event->y - state->press_point.y) >
+                                    TOUCH_NAV_PRESS_SLOP_PX)) {
       prv_end_press(state);
     }
     recognizer_manager_handle_touch_event(touch_event, manager);

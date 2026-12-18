@@ -19,11 +19,6 @@
 // gesture spec.
 #define TAP_MAX_DURATION_MS (300)
 
-// Component-wise movement budget from the touchdown point. A finger that drifts
-// further in either axis is a drag, not a tap. Value from the reference PT2
-// touch-nav gesture spec; revisit once measured on production hardware.
-#define TAP_MOVEMENT_THRESHOLD_PX (10)
-
 struct TapRecognizerData {
   // Recognizer config
   struct {

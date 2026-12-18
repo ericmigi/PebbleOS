@@ -3,6 +3,7 @@
 
 #ifdef CONFIG_READER_GREY
 
+#include "reader_row_cache.h"
 #include "text_detail.h"
 
 #include <string.h>
@@ -16,6 +17,7 @@
 #include <applib/ui/menu_cell_layer.h>
 #include <process_management/app_manager.h>
 #include <process_state/app_state/app_state.h>
+#include <shell/system_theme.h>
 
 // The app and modal render separately. Only rows with intermediate ink need backing.
 typedef struct {
@@ -32,17 +34,14 @@ static unsigned s_peak;
 #ifdef CONFIG_TOUCH
 // Keep only complete binary rows. Hiding the scrollbar draws a fresh antialiased frame.
 enum {
-  CACHE_ROWS = 16,
   MAX_HEIGHT = 168,
   PITCH = PBL_DISPLAY_WIDTH / 8
 };
 typedef struct {
-  const void *menu;
-  uint32_t index, generation;
-  int height;
   uint8_t bits[MAX_HEIGHT * PITCH];
 } RowImage;
 static RowImage *s_rows;
+static ReaderRowKey s_keys[READER_CACHE_ROWS];
 static uint32_t s_generation;
 static bool s_moving;
 
@@ -81,7 +80,7 @@ bool reader_menu_in_motion(void) {
   return s_moving;
 }
 
-uint8_t *reader_menu_scratch(GContext *ctx, uint32_t index) {
+uint8_t *reader_menu_scratch(GContext *ctx, const void *menu, uint32_t index) {
   GBitmap *bitmap = graphics_context_get_bitmap(ctx);
   GRect box = ctx->draw_state.drawing_box;
   GRect clip = ctx->draw_state.clip_box;
@@ -92,12 +91,33 @@ uint8_t *reader_menu_scratch(GContext *ctx, uint32_t index) {
       grect_get_max_y(&clip) > grect_get_max_y(&box)) {
     return nullptr;
   }
-  RowImage *row = &s_rows[index % CACHE_ROWS];
-  row->menu = nullptr;
-  return row->bits;
+  const unsigned slot = reader_row_slot(s_keys, menu, index, s_generation);
+  // Reserve this slot until ReaderRowSaveScratch publishes the complete image.
+  s_keys[slot] = (ReaderRowKey){.menu = menu, .index = index, .generation = s_generation};
+  return s_rows[slot].bits;
 }
 
-bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, bool restore, bool scratch) {
+// Thin strokes have little contrast during a short scan. Widen only the moving
+// copy by one pixel, so repeated restores never grow glyphs in the cache.
+static void prv_copy_moving_rows(uint8_t *dest, const uint8_t *src, int height) {
+  static_assert(PITCH % sizeof(uint32_t) == 0);
+  const uint32_t invert = system_theme_is_dark_mode() ? 0 : UINT32_MAX;
+  for (int y = 0; y < height; y++) {
+    uint32_t carry = 0;
+    for (int x = 0; x < PITCH; x += 4) {
+      uint32_t bits;
+      memcpy(&bits, src, 4);
+      bits ^= invert;
+      uint32_t widened = (bits | (bits << 1) | carry) ^ invert;
+      carry = bits >> 31;
+      memcpy(dest, &widened, 4);
+      src += 4;
+      dest += 4;
+    }
+  }
+}
+
+bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, ReaderRowOp op) {
   GBitmap *bitmap = graphics_context_get_bitmap(ctx);
   GRect box = ctx->draw_state.drawing_box;
   GRect clip = ctx->draw_state.clip_box;
@@ -107,29 +127,30 @@ bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, bool resto
       clip.origin.y < box.origin.y || grect_get_max_y(&clip) > grect_get_max_y(&box)) {
     return false;
   }
-  RowImage *row = &s_rows[index % CACHE_ROWS];
+  const unsigned slot = reader_row_slot(s_keys, menu, index, s_generation);
+  ReaderRowKey *row = &s_keys[slot];
   uint8_t *dest = (uint8_t *)bitmap->addr + clip.origin.y * PITCH;
-  if (restore) {
+  if (op == ReaderRowRestore) {
     if (row->menu != menu || row->index != index || row->height != box.size.h ||
         row->generation + 1 != s_generation) {
       return false;
     }
-    memcpy(dest, row->bits + (clip.origin.y - box.origin.y) * PITCH, clip.size.h * PITCH);
-    graphics_context_mark_dirty_rect(ctx, clip);
-    s_moving = true;
   } else {
-    if (clip.size.h != box.size.h) {
-      if (!scratch) {
+    if (op != ReaderRowSaveScratch) {
+      if (clip.size.h != box.size.h) {
         return false;
       }
-      memcpy(dest, row->bits + (clip.origin.y - box.origin.y) * PITCH, clip.size.h * PITCH);
-      graphics_context_mark_dirty_rect(ctx, clip);
-    } else {
-      memcpy(row->bits, dest, clip.size.h * PITCH);
+      memcpy(s_rows[slot].bits, dest, clip.size.h * PITCH);
     }
     row->menu = menu;
     row->index = index;
     row->height = box.size.h;
+  }
+  if (op != ReaderRowSave) {
+    prv_copy_moving_rows(dest, s_rows[slot].bits + (clip.origin.y - box.origin.y) * PITCH,
+                         clip.size.h);
+    graphics_context_mark_dirty_rect(ctx, clip);
+    s_moving = true;
   }
   row->generation = s_generation;
   return true;
@@ -144,10 +165,8 @@ void reader_grey_init(void) {
     s_kernel.pixels = planes + bytes;
     s_kernel.frame = compositor_get_framebuffer()->buffer;
 #ifdef CONFIG_TOUCH
-    s_rows = pbl_psram_alloc(CACHE_ROWS * sizeof(*s_rows));
-    if (s_rows) {
-      memset(s_rows, 0, CACHE_ROWS * sizeof(*s_rows));
-    }
+    s_rows = pbl_psram_alloc(READER_CACHE_ROWS * sizeof(*s_rows));
+    memset(s_keys, 0, sizeof(s_keys));
 #endif
   }
 }

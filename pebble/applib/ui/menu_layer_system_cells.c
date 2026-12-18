@@ -33,6 +33,18 @@ static bool prv_use_platform_default_size(void) {
 }
 
 static const SystemThemeMenuCellStyle *prv_get_cell_style(void) {
+#ifdef CONFIG_READER_GREY
+  if (system_theme_uses_watch_layout()) {
+    static const SystemThemeMenuCellStyle s_watch_style = {
+      .basic_cell_height = 44,
+      .app_basic_cell_height = 44,
+      .small_cell_height = 34,
+      .horizontal_inset = 5,
+      .title_subtitle_left_margin = 30,
+    };
+    return &s_watch_style;
+  }
+#endif
   const PreferredContentSize size =
       prv_use_platform_default_size() ? system_theme_get_default_content_size_for_runtime_platform()
                                       : system_theme_get_content_size();
@@ -125,6 +137,19 @@ void menu_cell_draw_reader_header(GContext *ctx, Layer *layer, int16_t width, co
   graphics_fill_rect(ctx, &GRect(0, READER_MENU_HEADER_HEIGHT - 3, width, 3));
 }
 
+void menu_cell_draw_reader_add(GContext *ctx, const Layer *cell_layer, const char *label,
+                               bool enabled) {
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  const int cy = cell_layer->bounds.size.h / 2;
+  graphics_context_set_fill_color(ctx, enabled ? system_theme_get_fg_color() : GColorDarkGray);
+  graphics_fill_rect(ctx, &GRect(40, cy - 3, 30, 6));
+  graphics_fill_rect(ctx, &GRect(52, cy - 15, 6, 30));
+  const GFont title = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  const int top = cy - fonts_get_font_height(title) / 2 - fonts_get_font_cap_offset(title);
+  graphics_draw_text(ctx, label, title, GRect(92, top, cell_layer->bounds.size.w - 124, 64),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+}
+
 void menu_cell_draw_reader_selection(GContext *ctx, const Layer *cell_layer) {
   if (!menu_cell_layer_is_highlighted(cell_layer)) {
     return;
@@ -177,6 +202,12 @@ static int16_t prv_title_subtitle_left_margin(void) {
 #endif
 
 static GFont prv_get_cell_font(TextStyleFont font) {
+#ifdef CONFIG_READER_GREY
+  if (system_theme_uses_watch_layout()) {
+    return fonts_get_system_font(font == TextStyleFont_MenuCellTitle ? FONT_KEY_GOTHIC_24_BOLD
+                                                                     : FONT_KEY_GOTHIC_18);
+  }
+#endif
   return prv_use_platform_default_size() ? system_theme_get_font_for_default_size(font)
                                          : system_theme_get_font(font);
 }

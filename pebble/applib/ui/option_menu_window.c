@@ -6,6 +6,7 @@
 #include <pbl/kernel/assert.h>
 
 #include <applib/applib_malloc.auto.h>
+#include <applib/ui/menu_layer_private.h>
 #include <applib/ui/menu_text_scroll.h>
 #include <kernel/ui/kernel_ui.h>
 #include <resource/resource_ids.auto.h>
@@ -225,8 +226,17 @@ static void prv_window_load(Window *window) {
                            });
   menu_layer_set_click_config_onto_window(&option_menu->menu_layer, window);
   if (option_menu->choice != OPTION_MENU_CHOICE_NONE) {
-    menu_layer_set_selected_index(&option_menu->menu_layer, MenuIndex(0, option_menu->choice),
-                                  MenuRowAlignCenter, false);
+    MenuLayer *menu = &option_menu->menu_layer;
+    const MenuIndex choice = MenuIndex(0, option_menu->choice);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    if (system_theme_is_system_ui() && !menu->center_focused) {
+      menu_layer_set_selected_index(menu, choice, MenuRowAlignNone, false);
+      menu_layer_reveal_selection(menu, false);
+    } else
+#endif
+    {
+      menu_layer_set_selected_index(menu, choice, MenuRowAlignCenter, false);
+    }
   }
   layer_add_child(window_get_root_layer(window), menu_layer_get_layer(&option_menu->menu_layer));
 }

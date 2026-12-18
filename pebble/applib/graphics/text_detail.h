@@ -35,10 +35,16 @@ typedef enum {
 #ifdef CONFIG_READER_GREY
 void reader_grey_init(void);
 #ifdef CONFIG_TOUCH
-bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, bool restore, bool scratch);
+typedef enum {
+  ReaderRowSave,
+  ReaderRowSaveMoving,
+  ReaderRowSaveScratch,
+  ReaderRowRestore,
+} ReaderRowOp;
+bool reader_menu_row(GContext *ctx, const void *menu, uint32_t index, ReaderRowOp op);
 bool reader_menu_in_motion(void);
 bool reader_apps_header(GContext *ctx, int light_level, bool restore);
-uint8_t *reader_menu_scratch(GContext *ctx, uint32_t index);
+uint8_t *reader_menu_scratch(GContext *ctx, const void *menu, uint32_t index);
 #endif
 //! Same luminance weights as the monochrome renderer. Ink runs from paper to black.
 static inline uint8_t reader_grey_ink(GColor color) {

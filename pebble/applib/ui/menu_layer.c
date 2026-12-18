@@ -419,10 +419,9 @@ static void prv_menu_reconcile_selection_before_step(MenuLayer *menu_layer) {
 }
 #endif // CONFIG_TOUCH
 
-#ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
 // Keep stationary labels in place on e-paper. For an oversized row expose the edge
 // encountered in the direction of travel.
-static void prv_reveal_cursor(MenuLayer *menu, bool up) {
+void menu_layer_reveal_selection(MenuLayer *menu, bool up) {
   ScrollLayer *scroll = &menu->scroll_layer;
   GPoint offset = scroll_layer_get_content_offset(scroll);
   const int height = scroll->layer.frame.size.h;
@@ -436,6 +435,7 @@ static void prv_reveal_cursor(MenuLayer *menu, bool up) {
   scroll_layer_set_content_offset(scroll, offset, false);
 }
 
+#ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
 static void prv_note_cursor(MenuLayer *menu, MenuIndex previous) {
   if (pebble_task_get_current() != PebbleTask_App ||
       menu_index_compare(&previous, &menu->selection.index) == 0) {
@@ -462,11 +462,11 @@ static void prv_menu_step(ClickRecognizerRef recognizer, MenuLayer *menu_layer, 
     prv_menu_reconcile_selection_before_step(menu_layer);
 #endif
     MenuIndex before_step = menu_layer->selection.index;
-#ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
+#if defined(CONFIG_DISPLAY_UC8279_LOCAL_TEXT) || defined(CONFIG_BOARD_BOOX_PICCO)
     if (!menu_layer->center_focused && pebble_task_get_current() == PebbleTask_App &&
         system_theme_is_system_ui()) {
       menu_layer_set_selected_next(menu_layer, up, MenuRowAlignNone, false);
-      prv_reveal_cursor(menu_layer, up);
+      menu_layer_reveal_selection(menu_layer, up);
     } else
 #endif
     {
@@ -624,13 +624,13 @@ static void prv_prepare_and_draw_row(GContext *ctx, MenuLayer *menu_layer, Layer
   const uint32_t index = ((uint32_t)cursor->index.section << 16) | cursor->index.row;
   const uint32_t key = index ^ (highlight ? 0x80000000U : 0);
   const bool moving = cache && menu_layer->scrollbar_visible && menu_layer->scrollbar_hide_timer;
-  if (moving && reader_menu_row(ctx, menu_layer, key, true, false)) {
+  if (moving && reader_menu_row(ctx, menu_layer, key, ReaderRowRestore)) {
     return;
   }
   // Rasterize an entering row once. Subsequent frames may reveal more of it.
   uint8_t *bits = moving && ctx->draw_state.drawing_box.size.h == cursor->h &&
                           ctx->draw_state.clip_box.size.h < cursor->h
-                      ? reader_menu_scratch(ctx, key)
+                      ? reader_menu_scratch(ctx, menu_layer, key)
                       : nullptr;
   GBitmap saved_bitmap = ctx->dest_bitmap;
   GRect saved_box = ctx->draw_state.drawing_box;
@@ -657,7 +657,9 @@ static void prv_prepare_and_draw_row(GContext *ctx, MenuLayer *menu_layer, Layer
     ctx->draw_state.clip_box = saved_clip;
   }
   if (cache) {
-    reader_menu_row(ctx, menu_layer, key, false, bits != nullptr);
+    const ReaderRowOp op =
+        bits ? ReaderRowSaveScratch : (moving ? ReaderRowSaveMoving : ReaderRowSave);
+    reader_menu_row(ctx, menu_layer, key, op);
   }
 #endif
   cell_layer->bounds = prev_bounds;
@@ -2266,7 +2268,9 @@ void menu_layer_touch_handle_pan_update(MenuLayer *menu_layer, GPoint base,
   const int16_t new_y = scrollable
                             ? scroll_layer_touch_overscroll_damp(raw_y, min_y, max_y, frame_h)
                             : (int16_t)PBL_CLAMP(raw_y, min_y, max_y);
-  prv_scrollbar_kick(menu_layer);
+  if (new_y != scroll_layer_get_content_offset(&menu_layer->scroll_layer).y) {
+    prv_scrollbar_kick(menu_layer);
+  }
   scroll_layer_touch_set_content_offset_overscrolled(&menu_layer->scroll_layer, new_y);
   if (menu_layer->center_focused) {
     prv_menu_touch_track_center_row(menu_layer);
@@ -2310,8 +2314,10 @@ static void prv_menu_touch_fling(MenuLayer *menu_layer, int16_t released_y, int3
 void menu_layer_touch_handle_snap(MenuLayer *menu_layer, GPoint base, GPoint final_delta,
                                   GPoint velocity) {
   const int16_t new_y = prv_menu_touch_clamp_offset_y(menu_layer, base.y + final_delta.y);
-  prv_scrollbar_kick(menu_layer);
   const int16_t current_y = scroll_layer_get_content_offset(&menu_layer->scroll_layer).y;
+  if (current_y != new_y || menu_layer->scrollbar_visible) {
+    prv_scrollbar_kick(menu_layer);
+  }
   if (!menu_layer->center_focused &&
       current_y != prv_menu_touch_clamp_offset_y(menu_layer, current_y)) {
     // Rubber-banded past an edge: glide back to it regardless of velocity (a coast from out of

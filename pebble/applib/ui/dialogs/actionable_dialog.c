@@ -125,6 +125,12 @@ static void prv_actionable_dialog_load(Window *window) {
                                                actionable_dialog->config_provider);
   }
   ActionBarLayer *action_bar = actionable_dialog->action_bar;
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  // A tap on the question itself must never confirm a destructive action.
+  if (actionable_dialog->action_bar_type != DialogActionBarCustom) {
+    window->touch_confirm_actions = true;
+  }
+#endif
   if (actionable_dialog->action_bar_type == DialogActionBarConfirm) {
 #if !defined(CONFIG_RECOVERY_FW)
     actionable_dialog->select_icon =

@@ -13,6 +13,11 @@
 
 #define MAX_SELECTION_LAYER_CELLS 3
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+void selection_layer_draw_reader_next(Layer *layer, GContext *ctx);
+void selection_layer_draw_reader_controls(Layer *layer, GContext *ctx);
+#endif
+
 typedef char *(*SelectionLayerGetCellText)(unsigned index, void *callback_context);
 
 typedef void (*SelectionLayerCompleteCallback)(void *callback_context);

@@ -164,6 +164,14 @@ typedef struct Window {
   bool background_theme_dimmed : 1;
 
   //! @internal
+  //! Only an explicit action button tap may confirm a dialog. Swiping back still dismisses it.
+  bool touch_confirm_actions : 1;
+
+  //! @internal
+  //! Ignore swipe navigation where even Back would trigger an action (e.g. snoozing an alarm).
+  bool touch_block_swipes : 1;
+
+  //! @internal
   //! Back pointer to the window stack that this Window is residing on.
   //! @see \ref WindowStack
   struct WindowStack *parent_window_stack;

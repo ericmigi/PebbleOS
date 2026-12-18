@@ -105,7 +105,11 @@
                       /*emery*/ 34, /*flint*/ 30, /*gabbro*/ 40)
 
 //! The width of the action bar in pixels.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define ACTION_BAR_WIDTH 72
+#else
 #define ACTION_BAR_WIDTH _ACTION_BAR_WIDTH(PBL_PLATFORM_TYPE_CURRENT)
+#endif
 
 //! The maximum number of action bar items.
 #define NUM_ACTION_BAR_ITEMS 3

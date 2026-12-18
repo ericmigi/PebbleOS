@@ -135,6 +135,9 @@ enum {
 void menu_cell_draw_reader_back(GContext *ctx, Layer *layer, GPoint origin, GColor color);
 void menu_cell_draw_reader_header(GContext *ctx, Layer *layer, int16_t width, const char *title);
 
+void menu_cell_draw_reader_add(GContext *ctx, const Layer *cell_layer, const char *label,
+                               bool enabled);
+
 //! Draw an inset selection behind a reader menu row.
 void menu_cell_draw_reader_selection(GContext *ctx, const Layer *cell_layer);
 #endif

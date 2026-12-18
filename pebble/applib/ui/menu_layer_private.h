@@ -5,6 +5,9 @@
 
 #include "menu_layer.h"
 
+//! Scroll by the minimum distance needed to reveal a non-centered menu's selected row.
+void menu_layer_reveal_selection(MenuLayer *menu, bool up);
+
 struct MenuIterator;
 
 typedef void (*MenuIteratorCallback)(struct MenuIterator *it);

@@ -50,9 +50,9 @@ static const TimeSelectionSizeConfig *prv_selection_config(void) {
   static const TimeSelectionSizeConfig reader = {
     .cell_width = 126,
     .cell_padding = 12,
-    .top_origin = 158,
-    .start_end_y_offset = 264,
-    .selection_y_offset = 76,
+    .top_origin = 48,
+    .start_end_y_offset = 304,
+    .selection_y_offset = 136,
   };
   return &reader;
 #endif
@@ -72,6 +72,9 @@ static void prv_handle_from_complete(void *context) {
   selection_layer_set_active(&data->from_selection_layer, false);
   selection_layer_set_active(&data->to_selection_layer, true);
   selection_layer_set_click_config_onto_window(&data->to_selection_layer, &data->window);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&data->window.layer, selection_layer_draw_reader_controls);
+#endif
 }
 
 static void prv_handle_from_inc(unsigned index, void *context) {
@@ -188,6 +191,7 @@ void time_range_selection_window_init(TimeRangeSelectionWindowData *time_range_s
   TextLayer *from_text_layer = &time_range_selection_window->from_text_layer;
   GRect text_rect = GRect(0, config->top_origin, window->layer.bounds.size.w, 30);
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&window->layer, selection_layer_draw_reader_next);
   text_rect.size.h = config->selection_y_offset;
 #endif
   prv_text_layer_init(window, from_text_layer, &text_rect, pbl_i18n_noop("Start"));

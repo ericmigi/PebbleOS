@@ -67,6 +67,9 @@ void click_recognizer_handle_button_down(ClickRecognizer *recognizer);
 //! Reset the state of a single recognizer, including timers.
 void click_recognizer_reset(ClickRecognizer *recognizer);
 
+//! End a touch-driven press without producing a short click when the finger slides off.
+void click_recognizer_cancel_button(ClickRecognizer *recognizer);
+
 //! Initialize a click manager for use. This only needs to be called once to initialize the
 //! structure, and then the same struct can be reconfigured multiple times by using
 //! click_manager_clear.

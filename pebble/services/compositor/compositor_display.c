@@ -18,6 +18,9 @@
 #if defined(CONFIG_DISPLAY_EPD_FAST) || defined(CONFIG_DISPLAY_UC8279_X4)
 #define WATCHFACE_FRAMES 1
 #include <kernel/ui/modals/modal_manager.h>
+#ifdef CONFIG_READER_TYPED_REPLY
+#include <applib/ui/recognizer/recognizer_manager.h>
+#endif
 #include <process_management/app_install_types.h>
 #include <process_management/app_manager.h>
 #endif
@@ -65,7 +68,20 @@ void compositor_display_prepare_shutdown(void) {
 #ifdef WATCHFACE_FRAMES
 static atomic_int s_app_fast_owner = INSTALL_ID_INVALID;
 
+static bool prv_modal_keyboard_fast(void) {
+#ifdef CONFIG_READER_TYPED_REPLY
+  const RecognizerManager *manager = modal_manager_get_recognizer_manager();
+  return manager->keyboard_typing && manager->keyboard_window &&
+         manager->keyboard_window == manager->window;
+#else
+  return false;
+#endif
+}
+
 static bool prv_app_fast_active(void) {
+  if (prv_modal_keyboard_fast()) {
+    return true;
+  }
   int owner = atomic_load(&s_app_fast_owner);
   if (owner == INSTALL_ID_INVALID) {
     return false;
@@ -83,6 +99,9 @@ void compositor_display_set_app_fast(bool enable) {
 }
 
 static bool prv_system_ui(void) {
+  if (prv_modal_keyboard_fast()) {
+    return false;
+  }
   // Discreet, input-transparent layers can coexist with an animating watchface or fast app.
   return !epd_bench_active() && (!(modal_manager_get_properties() & ModalProperty_Unfocused) ||
                                  (!app_manager_is_watchface_running() && !prv_app_fast_active() &&
@@ -107,6 +126,10 @@ static bool prv_continuous(void) {
 static AppInstallId s_last_continuous_app = INSTALL_ID_INVALID;
 
 static bool prv_frame_continuous(bool grey) {
+  if (prv_modal_keyboard_fast()) {
+    // The keyboard is already on screen. Only the key feedback and draft changed.
+    return !grey;
+  }
   if (epd_bench_active()) {
     return !grey && prv_continuous();
   }
@@ -115,6 +138,18 @@ static bool prv_frame_continuous(bool grey) {
     return false;
   }
   const AppInstallId cur = app_manager_get_current_app_id();
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_X4)
+  // A seconds hand needs one balanced DU update, not a burst of video pulses.
+  // Use frame arrival times so an idle watchface never needs a polling timer.
+  static uint64_t last_frame_ms;
+  const uint64_t now = pbl_uptime_ms();
+  const bool discrete = now - last_frame_ms >= 650 && app_manager_is_watchface_running();
+  last_frame_ms = now;
+  if (discrete) {
+    s_last_continuous_app = cur;
+    return false;
+  }
+#endif
   if (cur != s_last_continuous_app) {
     /* First frame of a newly launched watchface or fast surface: lay a clean slate first. */
     s_last_continuous_app = cur;
@@ -222,7 +257,7 @@ void compositor_display_note_scroll(void) {
 
 static bool prv_detail_row(const struct pbl_display_detail *detail, uint16_t y, uint8_t *cells) {
   TextDetailFrame frame = s_detail_frame;
-  frame.grey = detail->grey;
+  frame.grey = detail->grey || detail->prepare_grey;
   return text_detail_row(
       &frame, y, (const uint8_t *)framebuffer_get_line(compositor_get_framebuffer(), y), cells);
 }
@@ -512,7 +547,8 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
   // The panel planner seeds a binary image and refines the same target automatically.
   bool scrolling = false;
 #ifdef CONFIG_DISPLAY_UC8279_X4
-  const bool video = !prv_system_ui() && app_manager_is_watchface_running();
+  const bool video =
+      !prv_system_ui() && !prv_modal_keyboard_fast() && app_manager_is_watchface_running();
 #endif
 #ifdef CONFIG_DISPLAY_UC8279_LOCAL_TEXT
   // Keep the fling on the same fast path after the finger lifts.
@@ -532,7 +568,14 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
     s_scroll_until = now + 300;
   }
 #endif
-  grey = !scrolling && text_detail_wants_grey() && !epd_bench_active() && !prv_continuous();
+  const bool shade =
+      !scrolling && text_detail_wants_grey() && !epd_bench_active() && !prv_continuous();
+#ifdef CONFIG_BOARD_BOOX_PICCO
+  s_detail.prepare_grey = shade && !grey;
+  grey = shade && grey;
+#else
+  grey = shade;
+#endif
 #endif
   s_detail.grey = grey;
 #ifdef CONFIG_DISPLAY_UC8279_X4

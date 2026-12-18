@@ -147,6 +147,7 @@ void window_render(Window *window, GContext *ctx) {
   if (manager && manager->window == window) {
     manager->reader_back = GRectZero;
     manager->reader_header_tap = nullptr;
+    manager->reader_content_tap = nullptr;
   }
 #endif
   layer_render_tree(&window->layer, ctx);

@@ -246,6 +246,7 @@ void recognizer_manager_set_window(RecognizerManager *manager, Window *window) {
   if (manager->window != window) {
     manager->reader_back = GRectZero;
     manager->reader_header_tap = nullptr;
+    manager->reader_content_tap = nullptr;
   }
 #endif
   manager->window = window;

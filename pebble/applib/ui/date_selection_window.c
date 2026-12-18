@@ -57,7 +57,7 @@ static const DateSelectionSizeConfig *prv_config(void) {
     .day_cell_width = 112,
     .cell_padding = 12,
     .top_offset = 344,
-    .label_origin_y = 220,
+    .label_origin_y = 136,
   };
   return &reader;
 #endif
@@ -227,17 +227,23 @@ void date_selection_window_init(DateSelectionWindowData *window, const char *lab
     layer_set_hidden(&label_layer->layer, false);
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&w->layer, selection_layer_draw_reader_controls);
+#else
   // Status bar setup
   status_bar_layer_init(&window->status_layer);
   status_bar_layer_set_separator_mode(
       &window->status_layer,
       PBL_IF_COLOR_ELSE(OPTION_MENU_STATUS_SEPARATOR_MODE, StatusBarLayerSeparatorModeNone));
   layer_add_child(&w->layer, &window->status_layer.layer);
+#endif
 }
 
 void date_selection_window_deinit(DateSelectionWindowData *window) {
   if (window) {
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     status_bar_layer_deinit(&window->status_layer);
+#endif
     selection_layer_deinit(&window->selection_layer);
   }
 }

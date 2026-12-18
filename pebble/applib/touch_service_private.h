@@ -5,6 +5,10 @@
 
 #include "event_service_client.h"
 #include "touch_service.h"
+#ifdef CONFIG_READER_GREY
+#include <applib/ui/click.h>
+void touch_service_set_reader_controls(TouchServiceHandler handler);
+#endif
 
 //! Per-task state for the applib touch service. Must live in task-accessible
 //! memory (app/kernel state) so syscalls that validate buffers see it
@@ -17,8 +21,15 @@ typedef struct TouchServiceState {
   // Raw slot: the app-facing subscription managed via touch_service_subscribe.
   TouchServiceHandler raw_handler;
   void *raw_context;
-#ifdef CONFIG_PLATFORM_TDECKPRO
+#if defined(CONFIG_PLATFORM_TDECKPRO) || defined(CONFIG_READER_GREY)
   bool raw_started_in_viewport;
+#endif
+#ifdef CONFIG_READER_GREY
+  TouchServiceHandler reader_controls;
+  struct Window *margin_window;
+  bool margin_contact;
+  bool margin_pressed;
+  ButtonId margin_button;
 #endif
   // A single event-service subscription is shared by both slots.
   EventServiceInfo event_info;

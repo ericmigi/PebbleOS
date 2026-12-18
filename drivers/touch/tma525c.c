@@ -198,9 +198,13 @@ static void prv_contacts(struct tma525c_state *s, const uint8_t *buf, size_t len
 static void prv_read(struct pbl_work *work) {
   struct tma525c_state *s = PBL_CONTAINER_OF(work, struct tma525c_state, read);
   uint8_t buf[PIP_MAX_REPORT];
+  // A new edge can deliver a report before a scheduled retry fires. Both
+  // callbacks run on the same work queue.
+  pbl_delayed_work_cancel(&s->retry);
   // INT stays asserted across queued reports. Bound each batch so other bus users can run.
   for (int i = 0; i < 4; ++i) {
     if (pbl_gpio_get(&s->dev->ready) <= 0) {
+      s->errors = 0;
       return;
     }
     const int len = prv_read_report(s->dev, buf);
@@ -208,6 +212,9 @@ static void prv_read(struct pbl_work *work) {
       if (s->errors < 4) {
         ++s->errors;
         pbl_delayed_work_schedule(&pbl_sys_workq, &s->retry, PBL_MSEC(5));
+      } else {
+        // Stop polling. A subsequent IRQ gets a fresh retry budget.
+        s->errors = 0;
       }
       return;
     }

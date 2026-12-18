@@ -3,11 +3,22 @@
 
 #include "epd_bench.h"
 
+#ifdef CONFIG_READER_GREY
+#include <pbl/services/touch/touch.h>
+
+#include <applib/fonts/fonts.h>
+#include <applib/graphics/graphics.h>
+#include <applib/graphics/reader_viewport.h>
+#include <applib/graphics/text.h>
+#include <process_management/pebble_process_md.h>
+#endif
+
 #include <pbl/kernel/assert.h>
 #include <pbl/logging/logging.h>
 #include <pbl/profiler/profiler.h>
 #include <pbl/services/compositor/compositor.h>
 #include <pbl/services/compositor/compositor_display.h>
+#include <pbl/services/compositor/compositor_private.h>
 #include <pbl/util/math.h>
 #include <pbl/util/testing.h>
 
@@ -44,6 +55,11 @@ static FrameBuffer s_framebuffer;
 //! True while the system framebuffer still holds the last app frame as it was copied, so the
 //! next app frame can copy only its dirty rectangle.
 static bool s_app_framebuffer_mirrored;
+
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+static AppInstallId s_reader_mirror;
+static AppInstallId s_reader_frame;
+#endif
 
 //! The area a transparent modal drew over the last app frame, restored before it draws again.
 static GRect s_modal_rect;
@@ -142,7 +158,7 @@ void compositor_init(void) {
   framebuffer_clear(&s_framebuffer);
 
   s_state = CompositorState_App;
-  s_app_framebuffer_mirrored = false;
+  compositor_app_framebuffer_mirror_invalidate();
   s_modal_rect = GRectZero;
 
   s_deferred_render = (DeferredRender){.animation.pending = false, .app.pending = false};
@@ -355,11 +371,78 @@ static bool prv_render_app_dirty_rect(const AppFrameFit *fit) {
 }
 #endif
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+static bool prv_update_reader_mirror(void) {
+  GBitmap src = compositor_get_app_framebuffer_as_bitmap();
+  GBitmap dst = compositor_get_framebuffer_as_bitmap();
+  const GRect view = reader_app_viewport(src.bounds.size);
+  if (view.origin.y + view.size.h > timeline_peek_get_origin_y()) {
+    return false;
+  }
+  int first = -1, end = 0;
+  for (int i = 0; i < src.bounds.size.h; ++i) {
+    const int y = view.origin.y + i * 3;
+    uint8_t *dest = gbitmap_get_data_row_info(&dst, y).data + view.origin.x / 8;
+    if (reader_update_watch_row(dest, dst.row_size_bytes,
+                                gbitmap_get_data_row_info(&src, i).data)) {
+      if (first < 0) {
+        first = y;
+      }
+      end = y + 3;
+    }
+  }
+  if (first >= 0) {
+    framebuffer_mark_dirty_rect(&s_framebuffer,
+                                GRect(view.origin.x, first, view.size.w, end - first));
+  }
+  prv_reset_app_framebuffer_dirty(app_state_get_framebuffer());
+  return true;
+}
+
+static void prv_draw_reader_controls(void) {
+  const PebbleProcessMd *md = app_manager_get_current_app_md();
+  GContext *ctx = kernel_ui_get_graphics_context();
+  static GDrawState saved;
+  saved = ctx->draw_state;
+  ctx->draw_state.clip_box = ctx->draw_state.drawing_box = GRect(0, 0, 480, 800);
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, process_metadata_get_name(md),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), GRect(104, 42, 352, 68),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  graphics_context_set_stroke_color(ctx, GColorBlack);
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  for (ButtonId button = BUTTON_ID_BACK; button < NUM_BUTTONS; ++button) {
+    const GRect rect = reader_control_rect(button);
+    const int x = rect.origin.x + rect.size.w / 2;
+    const int y = rect.origin.y + rect.size.h / 2;
+    if (button != BUTTON_ID_BACK) {
+      graphics_context_set_stroke_width(ctx, 2);
+      graphics_draw_round_rect(ctx, &rect, 16);
+    }
+    graphics_context_set_stroke_width(ctx, 6);
+    if (button == BUTTON_ID_BACK) {
+      graphics_draw_line(ctx, GPoint(x + 8, y - 18), GPoint(x - 10, y));
+      graphics_draw_line(ctx, GPoint(x - 10, y), GPoint(x + 8, y + 18));
+    } else if (button == BUTTON_ID_SELECT) {
+      graphics_fill_circle(ctx, GPoint(x, y), 15);
+    } else {
+      const int dy = button == BUTTON_ID_UP ? 10 : -10;
+      graphics_draw_line(ctx, GPoint(x - 20, y + dy), GPoint(x, y - dy));
+      graphics_draw_line(ctx, GPoint(x, y - dy), GPoint(x + 20, y + dy));
+    }
+  }
+  ctx->draw_state = saved;
+}
+#endif
+
 void compositor_render_app(void) {
   PBL_ASSERT_TASK(PebbleTask_KernelMain);
 
   PBL_PROFILER_NODE_START(compositor);
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  s_reader_frame = INSTALL_ID_INVALID;
+#endif
   const AppFrameFit fit = prv_get_app_frame_fit();
   s_app_frame_verbatim = prv_app_frame_one_to_one(&fit, &s_app_frame_origin);
   if (prv_render_app_dirty_rect(&fit)) {
@@ -371,6 +454,21 @@ void compositor_render_app(void) {
   GSize app_framebuffer_size;
   app_manager_get_framebuffer_size(&app_framebuffer_size);
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  const bool controls = reader_app_scale(app_framebuffer_size) == 3 &&
+                        app_manager_get_current_app_md() && !app_manager_is_watchface_running() &&
+                        touch_nav_enabled() && touch_service_is_globally_enabled();
+  if (controls && s_state == CompositorState_App &&
+      timeline_peek_get_origin_y() >= PBL_DISPLAY_HEIGHT) {
+    s_reader_frame = app_manager_get_current_app_id();
+    if (s_reader_frame != INSTALL_ID_INVALID && s_reader_mirror == s_reader_frame &&
+        prv_update_reader_mirror()) {
+      PBL_PROFILER_NODE_STOP(compositor);
+      return;
+    }
+  }
+#endif
+
   // Fill entire framebuffer with black first to avoid artifacts
   GBitmap dest_bitmap = compositor_get_framebuffer_as_bitmap();
   memset(dest_bitmap.addr, PBL_IF_COLOR_ELSE(GColorBlack.argb, 0),
@@ -378,6 +476,11 @@ void compositor_render_app(void) {
 
   prv_scaled_app_fb_copy(GRect(0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT),
                          false /* copy_relative_to_origin */, 0 /* offset_y */, &fit);
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  if (controls) {
+    prv_draw_reader_controls();
+  }
+#endif
   prv_reset_app_framebuffer_dirty(app_state_get_framebuffer());
 
   if (s_state == CompositorState_AppAndModal) {
@@ -424,7 +527,7 @@ PBL_T_STATIC void prv_handle_display_update_complete(bool success) {
   if (!success) {
     // The rows never reached the panel, so the next app frame must be sent whole
     s_flush_failed = true;
-    s_app_framebuffer_mirrored = false;
+    compositor_app_framebuffer_mirror_invalidate();
   }
   if (s_deferred_render.transition_complete.pending) {
     s_deferred_render.transition_complete.pending = false;
@@ -565,6 +668,9 @@ void compositor_app_render_ready(void) {
     // The flush dropped the mirror; an app frame copied one to one and sent restores it
     s_app_framebuffer_mirrored = s_app_frame_verbatim && !s_flush_failed;
     s_app_framebuffer_mirror_origin = s_app_frame_origin;
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+    s_reader_mirror = s_flush_failed ? INSTALL_ID_INVALID : s_reader_frame;
+#endif
   }
 
   // Draw the modal if in the Modal state
@@ -694,7 +800,7 @@ void compositor_transition(const CompositorTransition *compositor_animation) {
   compositor_animation = nullptr;
 #endif
   // Whatever comes next, its first frame has to be composited in full.
-  s_app_framebuffer_mirrored = false;
+  compositor_app_framebuffer_mirror_invalidate();
   s_modal_rect = GRectZero;
 
   if (s_animation_state.animation != nullptr) {
@@ -809,6 +915,9 @@ void compositor_get_text_detail_frame(TextDetailFrame *frame) {
 
 void compositor_app_framebuffer_mirror_invalidate(void) {
   s_app_framebuffer_mirrored = false;
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  s_reader_mirror = INSTALL_ID_INVALID;
+#endif
 }
 
 GBitmap compositor_get_framebuffer_as_bitmap(void) {
@@ -934,6 +1043,11 @@ static bool prv_app_frame_one_to_one(const AppFrameFit *fit, GPoint *origin) {
   if (!fit->squish_for_peek && !fit->shift_for_peek) {
     GSize app_size;
     app_manager_get_framebuffer_size(&app_size);
+#ifdef CONFIG_READER_GREY
+    if (reader_app_scale(app_size) > 1) {
+      return false;
+    }
+#endif
     *origin = prv_bezel_origin(app_size);
     return (origin->x % 8) == 0;
   }
@@ -942,6 +1056,11 @@ static bool prv_app_frame_one_to_one(const AppFrameFit *fit, GPoint *origin) {
 }
 
 GRect compositor_get_scaled_app_frame(GSize app_size) {
+#ifdef CONFIG_READER_GREY
+  if (reader_app_scale(app_size) > 1) {
+    return reader_app_viewport(app_size);
+  }
+#endif
   const GSize display_size = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
 #if defined(CONFIG_PLATFORM_EMERY) || defined(CONFIG_PLATFORM_GABBRO)
   // On these two displays apps of the legacy sizes fill the display, as they always have. No
@@ -1004,6 +1123,48 @@ static void prv_fill_row(GBitmap *bitmap, int16_t y, int16_t start_x, int16_t en
 #endif
 }
 
+#ifdef CONFIG_READER_GREY
+static void prv_copy_reader_app(GBitmap *dst, const GBitmap *src, GRect clip, int offset_y) {
+  static_assert(PBL_DISPLAY_WIDTH == 480 && PBL_DISPLAY_HEIGHT == 800);
+  const int scale = reader_app_scale(src->bounds.size);
+  GRect viewport = reader_app_viewport(src->bounds.size);
+  viewport.origin.y =
+      PBL_CLAMP(timeline_peek_get_origin_y() - viewport.size.h, 0, viewport.origin.y);
+  viewport.origin.y -= offset_y;
+  grect_clip(&clip, &dst->bounds);
+  if (grect_is_empty(&clip)) {
+    return;
+  }
+
+  // A modal can expose only part of a byte. Preserve pixels outside the update.
+  const int left = clip.origin.x, right = grect_get_max_x(&clip);
+  uint8_t row[PBL_DISPLAY_WIDTH / 8];
+  memset(row, 0xff, sizeof(row));
+  int previous = -1;
+  for (int y = clip.origin.y; y < grect_get_max_y(&clip); y++) {
+    const int dy = y - viewport.origin.y;
+    const int sy = dy < 0 || dy >= viewport.size.h ? -1 : dy / scale;
+    if (sy != previous) {
+      if (sy < 0) {
+        memset(row, 0xff, sizeof(row));
+      } else {
+        const uint8_t *in = gbitmap_get_data_row_info(src, sy).data;
+        uint8_t *out = row + viewport.origin.x / 8;
+        for (int x = 0; x < src->bounds.size.w / 8; x++) {
+          uint32_t expanded = reader_expand_byte(in[x], scale);
+          for (int i = 0; i < scale; ++i) {
+            *out++ = expanded >> (8 * i);
+          }
+        }
+      }
+      previous = sy;
+    }
+    uint8_t *dest = gbitmap_get_data_row_info(dst, y).data;
+    reader_copy_row(dest, row, left, right);
+  }
+}
+#endif
+
 static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_to_origin,
                                    int16_t offset_y, const AppFrameFit *fit) {
   GBitmap src_bitmap = compositor_get_app_framebuffer_as_bitmap();
@@ -1017,6 +1178,12 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
     return;
   }
 
+#ifdef CONFIG_READER_GREY
+  if (reader_app_scale(src_bitmap.bounds.size) > 1) {
+    prv_copy_reader_app(&dst_bitmap, &src_bitmap, update_rect, offset_y);
+    return;
+  }
+#endif
   const int16_t app_width = src_bitmap.bounds.size.w;
   const int16_t app_height = src_bitmap.bounds.size.h;
 

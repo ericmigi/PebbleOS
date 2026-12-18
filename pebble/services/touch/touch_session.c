@@ -6,6 +6,11 @@
 #include <pbl/services/light.h>
 #include <pbl/services/touch/touch_session.h>
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_SHELL_NORMAL)
+#include <pbl/services/touch/touch.h>
+
+#include <apps/system_app_ids.h>
+#endif
 #include <kernel/ui/modals/modal_manager.h>
 #include <process_management/app_manager.h>
 #include <shell/prefs.h>
@@ -46,6 +51,12 @@ bool touch_session_is_active(void) {
   if (!app_manager_is_watchface_running()) {
     return true;
   }
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_SHELL_NORMAL)
+  // The reader home has its own touch controls even with its frontlight off.
+  if (app_manager_get_current_app_id() == APP_ID_TICTOC && touch_nav_enabled()) {
+    return true;
+  }
+#endif
   // A focused modal just demanded attention (notification, alarm): the
   // immediate touch response is intentional.
   if (modal_manager_get_enabled() && !(modal_manager_get_properties() & ModalProperty_Unfocused)) {

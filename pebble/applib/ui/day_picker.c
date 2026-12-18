@@ -13,6 +13,7 @@
 #include <applib/ui/menu_layer.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
+#include <shell/system_theme.h>
 
 #define DAY_PICKER_CELL_HEIGHT \
   PBL_IF_RECT_ELSE(menu_cell_small_cell_height(), menu_cell_basic_cell_height())
@@ -239,13 +240,12 @@ static int16_t prv_custom_day_picker_get_cell_height(struct MenuLayer *menu_laye
 static void prv_custom_day_picker_draw_row(GContext *ctx, const Layer *cell_layer,
                                            MenuIndex *cell_index, void *callback_context) {
   CustomDayPickerData *data = (CustomDayPickerData *)callback_context;
-  GBitmap *ptr_bitmap;
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
   menu_cell_draw_reader_selection(ctx, cell_layer);
   if (cell_index->row == 0) {
     const bool needs_day =
         data->show_check_something_first_text && !prv_is_custom_day_scheduled(data);
-    const char *label = needs_day ? pbl_i18n_get("Check something first.", &data->window)
+    const char *label = needs_day ? pbl_i18n_get("Choose at least one day.", &data->window)
                                   : pbl_i18n_get("Done", &data->window);
     menu_cell_basic_draw(ctx, cell_layer, label, nullptr, nullptr);
     return;
@@ -289,6 +289,27 @@ static void prv_custom_day_picker_draw_row(GContext *ctx, const Layer *cell_laye
     const struct lc_time_T *time_locale = time_locale_get();
     cell_text = pbl_i18n_get(time_locale->weekday[day_index], &data->window);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    menu_cell_basic_draw(ctx, cell_layer, cell_text, nullptr, nullptr);
+    const int x = cell_layer->bounds.size.w - 52;
+    const int y = cell_layer->bounds.size.h / 2;
+    const GRect box = GRect(x - 16, y - 16, 32, 32);
+    const GColor ink = system_theme_get_fg_color();
+    if (data->scheduled_days[day_index]) {
+      graphics_context_set_fill_color(ctx, ink);
+      graphics_fill_round_rect(ctx, &box, 5, GCornersAll);
+      graphics_context_set_stroke_color(ctx, system_theme_get_bg_color());
+      graphics_context_set_stroke_width(ctx, 4);
+      graphics_draw_line(ctx, GPoint(x - 9, y), GPoint(x - 3, y + 6));
+      graphics_draw_line(ctx, GPoint(x - 3, y + 6), GPoint(x + 9, y - 7));
+    } else {
+      graphics_context_set_stroke_width(ctx, 3);
+      graphics_context_set_stroke_color(ctx, ink);
+      graphics_draw_round_rect(ctx, &box, 5);
+    }
+    graphics_context_set_stroke_width(ctx, 1);
+#else
+    GBitmap *ptr_bitmap;
     if (data->scheduled_days[(cell_index->row) % PBL_DAY_PER_WEEK]) {
       ptr_bitmap = &data->selected_icon;
     } else {
@@ -296,6 +317,7 @@ static void prv_custom_day_picker_draw_row(GContext *ctx, const Layer *cell_laye
     }
     graphics_context_set_compositing_mode(ctx, GCompOpTint);
     menu_cell_basic_draw_icon_right(ctx, cell_layer, cell_text, nullptr, ptr_bitmap);
+#endif
   }
 }
 
@@ -336,9 +358,11 @@ static void prv_custom_day_picker_selection_changed(MenuLayer *menu_layer, MenuI
 static void prv_custom_day_picker_window_unload(Window *window) {
   CustomDayPickerData *data = (CustomDayPickerData *)window_get_user_data(window);
   menu_layer_deinit(&data->menu_layer);
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   gbitmap_deinit(&data->selected_icon);
   gbitmap_deinit(&data->deselected_icon);
   gbitmap_deinit(&data->checkmark_icon);
+#endif
   pbl_i18n_free_all(&data->window);
   applib_free(data);
 }
@@ -389,10 +413,12 @@ void custom_day_picker_push(bool initial_days[PBL_DAY_PER_WEEK], DayPickerCallba
       &data->menu_layer, shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnLocked);
   layer_add_child(&data->window.layer, menu_layer_get_layer(&data->menu_layer));
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   gbitmap_init_with_resource(&data->selected_icon, RESOURCE_ID_CHECKBOX_ICON_CHECKED);
   gbitmap_init_with_resource(&data->deselected_icon, RESOURCE_ID_CHECKBOX_ICON_UNCHECKED);
   gbitmap_init_with_resource(&data->checkmark_icon, RESOURCE_ID_CHECKMARK_ICON_BLACK);
   data->current_checkmark_icon_resource_id = RESOURCE_ID_CHECKMARK_ICON_BLACK;
+#endif
 
   app_window_stack_push(&data->window, true);
 }

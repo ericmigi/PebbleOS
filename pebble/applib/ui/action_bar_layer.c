@@ -39,6 +39,14 @@ const int16_t ICON_CHANGE_OFFSET[NUM_ACTION_BAR_ITEMS] = {-5, 0, 5};
 const uint32_t MILLISECONDS_PER_FRAME = 1000 / 30;
 
 static int prv_width(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep the original bar geometry for watch-sized PBWs.
+  const PebbleTask task = pebble_task_get_current();
+  if ((task != PebbleTask_App && task != PebbleTask_Worker) ||
+      sys_process_manager_get_current_process_sdk_type() == ProcessAppSDKType_System) {
+    return ACTION_BAR_WIDTH;
+  }
+#endif
   const PlatformType platform = process_manager_current_platform();
   return _ACTION_BAR_WIDTH(platform);
 }
@@ -261,10 +269,45 @@ void prv_draw_background_round(ActionBarLayer *action_bar, GContext *ctx, GColor
   graphics_fill_oval(ctx, action_bar_circle_frame, GOvalScaleModeFitCircle);
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Bitmap drawing tiles at the source resolution. Expand watch glyphs in runs instead.
+static void prv_reader_glyph(GContext *ctx, const GBitmap *icon, GPoint center) {
+  const GRect bounds = icon->bounds;
+  const int scale = bounds.size.w <= 18 && bounds.size.h <= 18 ? 3 : 2;
+  const int left = center.x - bounds.size.w * scale / 2;
+  const int top = center.y - bounds.size.h * scale / 2;
+  for (int y = 0; y < bounds.size.h; ++y) {
+    const uint8_t *row = gbitmap_get_data_row_info(icon, bounds.origin.y + y).data;
+    for (int x = 0; x < bounds.size.w;) {
+      const int start = x;
+      const int bit = bounds.origin.x + x;
+      const bool white = (row[bit / 8] >> (bit % 8)) & 1;
+      do {
+        ++x;
+        const int next = bounds.origin.x + x;
+        if (x == bounds.size.w || ((row[next / 8] >> (next % 8)) & 1) != white)
+          break;
+      } while (true);
+      graphics_context_set_fill_color(ctx, white ? GColorWhite : GColorBlack);
+      graphics_fill_rect(ctx,
+                         &GRect(left + start * scale, top + y * scale, (x - start) * scale, scale));
+    }
+  }
+}
+#endif
+
 void action_bar_update_proc(Layer *layer, GContext *ctx) {
   ActionBarLayer *action_bar = (ActionBarLayer *)layer;
   const GColor bg_color = action_bar->background_color;
-  if (!gcolor_is_transparent(bg_color)) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep the touch strip, but ink only the buttons that are available.
+  const bool reader_buttons = layer->bounds.size.w == ACTION_BAR_WIDTH &&
+                              layer->bounds.size.h == PBL_DISPLAY_HEIGHT &&
+                              gcolor_equal(bg_color, GColorBlack);
+#else
+  const bool reader_buttons = false;
+#endif
+  if (!reader_buttons && !gcolor_is_transparent(bg_color)) {
     graphics_context_set_fill_color(ctx, bg_color);
     PBL_IF_RECT_ELSE(prv_draw_background_rect, prv_draw_background_round)(action_bar, ctx,
                                                                           bg_color);
@@ -295,6 +338,14 @@ void action_bar_update_proc(Layer *layer, GContext *ctx) {
           pbl_panic();
       }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      if (reader_buttons) {
+        const GPoint center = grect_center_point(&rect);
+        graphics_context_set_fill_color(ctx, GColorBlack);
+        graphics_fill_round_rect(ctx, &GRect(1, center.y - 39, ACTION_BAR_WIDTH - 2, 78), 14,
+                                 GCornersAll);
+      }
+#endif
       // In order to avoid creating relatively heavy animations, we instead just base our drawing
       // directly on time. The time is set when the animation should start; we convert the delta
       // since then into an offset and apply that to our rendering.
@@ -312,6 +363,14 @@ void action_bar_update_proc(Layer *layer, GContext *ctx) {
                           prv_offset_since_time(icon_change_time, ICON_CHANGE_ANIMATION_DURATION_MS,
                                                 GPoint(0, ICON_CHANGE_OFFSET[index])));
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      if (layer->bounds.size.w == ACTION_BAR_WIDTH && layer->bounds.size.h == PBL_DISPLAY_HEIGHT &&
+          gbitmap_get_format(icon) == GBitmapFormat1Bit && icon->bounds.size.w <= 30 &&
+          icon->bounds.size.h <= 30) {
+        prv_reader_glyph(ctx, icon, gpoint_add(grect_center_point(&rect), offset));
+        continue;
+      }
+#endif
       GRect icon_rect = icon->bounds;
       const bool clip = true;
       grect_align(&icon_rect, &rect, GAlignCenter, clip);

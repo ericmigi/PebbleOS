@@ -3,6 +3,11 @@
 
 #include "selection_layer.h"
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#include <applib/ui/menu_cell_layer.h>
+#include <applib/ui/window.h>
+#endif
+
 #include <pbl/logging/logging.h>
 
 #include <applib/applib_malloc.auto.h>
@@ -143,6 +148,84 @@ static int16_t prv_centered_offset_x(SelectionLayer *selection_layer) {
   }
   return (selection_layer->layer.bounds.size.w - total_width) / 2;
 }
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define PICKER_STEP_HEIGHT 80
+#define PICKER_DONE_RECT   GRect(144, 682, 192, 92)
+
+static ButtonId prv_reader_picker_tap(Window *window, GPoint point) {
+  SelectionLayer *sel = window_get_click_config_context(window);
+  if (!sel || !sel->is_active || !sel->num_cells) {
+    return NUM_BUTTONS;
+  }
+  if (grect_contains_point(&PICKER_DONE_RECT, &point)) {
+    // Complete via the same click path as the last physical Select.
+    sel->selected_cell_idx = sel->num_cells - 1;
+    return BUTTON_ID_SELECT;
+  }
+  const GRect frame = sel->layer.frame;
+  const int y = point.y - frame.origin.y;
+  if (y < -PICKER_STEP_HEIGHT || y >= frame.size.h + PICKER_STEP_HEIGHT) {
+    return NUM_BUTTONS;
+  }
+  int x = frame.origin.x + prv_centered_offset_x(sel);
+  for (unsigned i = 0; i < sel->num_cells; i++) {
+    if (point.x >= x && point.x < x + (int)sel->cell_widths[i]) {
+      sel->selected_cell_idx = i;
+      layer_mark_dirty(&sel->layer);
+      return y < 0 ? BUTTON_ID_UP : y >= frame.size.h ? BUTTON_ID_DOWN : NUM_BUTTONS;
+    }
+    x += sel->cell_widths[i] + sel->cell_padding;
+  }
+  return NUM_BUTTONS;
+}
+
+static void prv_draw_reader_controls(Layer *layer, GContext *ctx, bool next) {
+  window_do_layer_update_proc(layer, ctx);
+  Window *window = layer_get_window(layer);
+  SelectionLayer *sel = window_get_click_config_context(window);
+  RecognizerManager *manager = window_get_recognizer_manager(window);
+  if (manager && manager->window == window) {
+    manager->reader_content_tap = prv_reader_picker_tap;
+  }
+  const GColor color = system_theme_get_fg_color();
+  menu_cell_draw_reader_back(ctx, layer, GPointZero, color);
+  graphics_context_set_stroke_color(ctx, color);
+  graphics_context_set_stroke_width(ctx, 5);
+  const GRect frame = sel->layer.frame;
+  const int top = frame.origin.y - PICKER_STEP_HEIGHT / 2;
+  const int bottom = frame.origin.y + frame.size.h + PICKER_STEP_HEIGHT / 2;
+  int left = frame.origin.x + prv_centered_offset_x(sel);
+  for (unsigned i = 0; i < sel->num_cells; i++) {
+    const int x = left + sel->cell_widths[i] / 2;
+    graphics_draw_line(ctx, GPoint(x - 15, top), GPoint(x + 15, top));
+    graphics_draw_line(ctx, GPoint(x, top - 15), GPoint(x, top + 15));
+    graphics_draw_line(ctx, GPoint(x - 15, bottom), GPoint(x + 15, bottom));
+    left += sel->cell_widths[i] + sel->cell_padding;
+  }
+  const GPoint center = grect_center_point(&PICKER_DONE_RECT);
+  if (next) {
+    graphics_draw_line(ctx, GPoint(center.x - 21, center.y), GPoint(center.x + 20, center.y));
+    graphics_draw_line(ctx, GPoint(center.x + 6, center.y - 14), GPoint(center.x + 20, center.y));
+    graphics_draw_line(ctx, GPoint(center.x + 6, center.y + 14), GPoint(center.x + 20, center.y));
+  } else {
+    graphics_draw_line(ctx, GPoint(center.x - 20, center.y), GPoint(center.x - 6, center.y + 14));
+    graphics_draw_line(ctx, GPoint(center.x - 6, center.y + 14),
+                       GPoint(center.x + 21, center.y - 14));
+  }
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_round_rect(ctx, &PICKER_DONE_RECT, 14);
+  graphics_context_set_stroke_width(ctx, 1);
+}
+
+void selection_layer_draw_reader_controls(Layer *layer, GContext *ctx) {
+  prv_draw_reader_controls(layer, ctx, false);
+}
+
+void selection_layer_draw_reader_next(Layer *layer, GContext *ctx) {
+  prv_draw_reader_controls(layer, ctx, true);
+}
+#endif
 
 static void prv_draw_cell_backgrounds(SelectionLayer *selection_layer, GContext *ctx) {
   int16_t start_x_offset = prv_centered_offset_x(selection_layer);

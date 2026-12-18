@@ -2389,3 +2389,26 @@ void test_menu_layer__touch_center_pin_moves_with_row_past_the_edge(void) {
   cl_assert_equal_i(l.inverter.layer.frame.origin.y, l.selection.y);
   cl_assert_equal_i(l.inverter.layer.frame.size.h, l.selection.h);
 }
+
+void test_menu_layer__reveal_only_moves_past_viewport_edges(void) {
+  MenuLayer menu;
+  s_num_rows = 20;
+  prv_init_scrollbar_menu(&menu);
+  menu_layer_set_selected_index(&menu, MenuIndex(0, 1), MenuRowAlignNone, false);
+  menu_layer_reveal_selection(&menu, false);
+  cl_assert_equal_i(0, scroll_layer_get_content_offset(&menu.scroll_layer).y);
+
+  menu_layer_set_selected_index(&menu, MenuIndex(0, 8), MenuRowAlignNone, false);
+  menu_layer_reveal_selection(&menu, false);
+  const int offset = scroll_layer_get_content_offset(&menu.scroll_layer).y;
+  cl_assert(offset < 0);
+  cl_assert_equal_i(168, menu.selection.y + menu.selection.h + offset);
+
+  menu_layer_set_selected_index(&menu, MenuIndex(0, 7), MenuRowAlignNone, false);
+  menu_layer_reveal_selection(&menu, true);
+  cl_assert_equal_i(offset, scroll_layer_get_content_offset(&menu.scroll_layer).y);
+  menu_layer_set_selected_index(&menu, MenuIndex(0, 1), MenuRowAlignNone, false);
+  menu_layer_reveal_selection(&menu, true);
+  cl_assert_equal_i(-menu.selection.y, scroll_layer_get_content_offset(&menu.scroll_layer).y);
+  menu_layer_deinit(&menu);
+}

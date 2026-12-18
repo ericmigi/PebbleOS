@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <applib/ui/click.h>
 #include <applib/ui/layer.h>
 
 typedef enum RecognizerManagerState {
@@ -17,9 +18,16 @@ typedef enum RecognizerManagerState {
 
 typedef struct RecognizerManager {
   struct Window *window;
+#ifdef CONFIG_READER_TYPED_REPLY
+  //! The keyboard owns gestures only while its menu is focused. Cleared on overlay teardown.
+  struct Window *keyboard_window;
+  bool keyboard_typing;
+  void (*keyboard_touch)(const TouchEvent *event);
+#endif
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
   //! Set by the visible reader header. A zero-width rect disables its touch target.
   GRect reader_back;
+  ButtonId (*reader_content_tap)(struct Window *window, GPoint point);
   bool (*reader_header_tap)(struct Window *window, GPoint point);
 #endif
   Layer *active_layer;

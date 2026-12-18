@@ -1294,3 +1294,57 @@ void test_touch_nav__widget_touchdown_op(void) {
 
   touch_nav_registry_remove(&s_state, TouchNavWidgetType_Menu, &node2);
 }
+
+void test_touch_nav__confirmation_requires_visible_button(void) {
+  s_window.touch_confirm_actions = true;
+  const GRect frame = GRect(408, 0, 72, 800);
+  touch_nav_set_action_bar(&s_state, &frame, 0x2);
+  prv_tap(175, 460);
+  prv_tap(444, 300);
+  prv_tap(444, 130);
+  prv_swipe(310, 400, 90, 400);
+  cl_assert_equal_i(0, s_fake.emit_count);
+  prv_tap(444, 400);
+  cl_assert_equal_i(1, s_fake.emit_count);
+  cl_assert_equal_i(BUTTON_ID_SELECT, s_fake.last_emit);
+  prv_swipe(90, 400, 310, 400);
+  cl_assert_equal_i(1, s_fake.pop_count);
+}
+
+void test_touch_nav__alarm_accepts_only_visible_buttons(void) {
+  s_window.touch_confirm_actions = true;
+  s_window.touch_block_swipes = true;
+  const GRect bar = GRect(408, 0, 72, 800);
+  touch_nav_set_action_bar(&s_state, &bar, 0x5);
+  prv_swipe(90, 400, 310, 400);
+  prv_swipe(310, 400, 90, 400);
+  prv_swipe(210, 600, 210, 120);
+  prv_swipe(210, 120, 210, 600);
+  prv_tap(250, 400);
+  prv_tap(444, 226);
+  prv_tap(444, 400);
+  cl_assert_equal_i(0, s_fake.pop_count);
+  cl_assert_equal_i(0, s_fake.emit_count);
+  prv_tap(444, 133);
+  cl_assert_equal_i(BUTTON_ID_UP, s_fake.last_emit);
+  prv_tap(444, 666);
+  cl_assert_equal_i(2, s_fake.emit_count);
+  cl_assert_equal_i(BUTTON_ID_DOWN, s_fake.last_emit);
+}
+
+void test_touch_nav__reset_rejects_vertical_swipes(void) {
+  s_window.touch_confirm_actions = true;
+  const GRect frame = GRect(408, 0, 72, 800);
+  touch_nav_set_action_bar(&s_state, &frame, 0x5);
+  prv_swipe(170, 130, 170, 620);
+  prv_swipe(170, 620, 170, 130);
+  prv_tap(444, 230);
+  prv_tap(444, 400);
+  cl_assert_equal_i(0, s_fake.emit_count);
+  prv_tap(444, 666);
+  cl_assert_equal_i(1, s_fake.emit_count);
+  cl_assert_equal_i(BUTTON_ID_DOWN, s_fake.last_emit);
+  prv_tap(444, 133);
+  cl_assert_equal_i(2, s_fake.emit_count);
+  cl_assert_equal_i(BUTTON_ID_UP, s_fake.last_emit);
+}

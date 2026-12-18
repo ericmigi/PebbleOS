@@ -7,6 +7,11 @@
 
 #include <applib/graphics/gtypes.h>
 
+// Component-wise movement budget from the touchdown point. A finger that drifts
+// further in either axis is a drag, not a tap. Value from the reference PT2
+// touch-nav gesture spec; revisit once measured on production hardware.
+#define TAP_MOVEMENT_THRESHOLD_PX (10)
+
 typedef struct TapRecognizerData TapRecognizerData;
 
 //! @addtogroup UI

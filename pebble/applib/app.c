@@ -3,6 +3,12 @@
 
 #include "app.h"
 
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+#include <applib/graphics/framebuffer.h>
+#include <applib/graphics/reader_viewport.h>
+#include <applib/touch_service_private.h>
+#endif
+
 #if defined(CONFIG_SHELL) && defined(CONFIG_DISPLAY_UC8279_X4)
 #include <stdio.h>
 
@@ -138,6 +144,9 @@ static PBL_NOINLINE void event_loop_upkeep(uint8_t sequence) {
 static void prv_app_will_focus_handler(PebbleEvent *e, void *context) {
   Window *window = app_window_stack_get_top_window();
   click_manager_reset(app_state_get_click_manager());
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  app_state_get_touch_service_state()->margin_button = NUM_BUTTONS;
+#endif
   if (e->app_focus.in_focus) {
     if (window) {
       window_became_input_focus(window);
@@ -186,6 +195,66 @@ static void prv_app_button_up_handler(PebbleEvent *e, void *context) {
   click_recognizer_handle_button_up(
       &app_state_get_click_manager()->recognizers[e->button.button_id]);
 }
+
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+static void prv_reader_controls(const TouchEvent *event, void *context) {
+  TouchServiceState *state = context;
+  const ButtonId button = reader_control_at(GPoint(event->x, event->y));
+  Window *window = app_window_stack_get_top_window();
+  const bool active = !event->non_navigational && window && sys_touch_nav_enabled() &&
+                      sys_touch_service_is_enabled() &&
+                      !window_stack_is_animating(app_state_get_window_stack());
+  ClickManager *manager = app_state_get_click_manager();
+  if (event->type == TouchEvent_Touchdown) {
+    state->margin_window = window;
+    state->margin_button = active ? button : NUM_BUTTONS;
+    state->margin_pressed = false;
+    if (!active || button == NUM_BUTTONS) {
+      return;
+    }
+    ClickRecognizer *recognizer = &manager->recognizers[button];
+    const ClickConfig *config = &recognizer->config;
+    // Apps with holds or raw input need the same timing as a physical button.
+    // Keep ordinary taps cancellable until liftoff, including default Back.
+    if ((button != BUTTON_ID_BACK || window->overrides_back_button) &&
+        (config->click.repeat_interval_ms || config->long_click.handler ||
+         config->long_click.release_handler || config->raw.down_handler ||
+         config->raw.up_handler)) {
+      state->margin_pressed = true;
+      click_recognizer_handle_button_down(recognizer);
+    }
+    return;
+  }
+
+  const ButtonId original = state->margin_button;
+  if (original == NUM_BUTTONS) {
+    return;
+  }
+  // A long press can push another window and reconfigure all its recognizers.
+  if (window != state->margin_window) {
+    state->margin_button = NUM_BUTTONS;
+    return;
+  }
+  const bool cancel = !active || original != button;
+  if (!cancel && event->type != TouchEvent_Liftoff) {
+    return;
+  }
+  state->margin_button = NUM_BUTTONS;
+  if (state->margin_pressed) {
+    state->margin_pressed = false;
+    ClickRecognizer *recognizer = &manager->recognizers[original];
+    if (cancel) {
+      click_recognizer_cancel_button(recognizer);
+    } else {
+      click_recognizer_handle_button_up(recognizer);
+    }
+  } else if (!cancel) {
+    PebbleEvent click = {.button.button_id = button};
+    prv_app_button_down_handler(&click, nullptr);
+    prv_app_button_up_handler(&click, nullptr);
+  }
+}
+#endif
 
 // Redraws the visible window so anything resolving theme colors while drawing picks up the new
 // mode. Colors a window captured earlier need to be re-applied by its owner.
@@ -246,6 +315,9 @@ static void prv_app_callback_handler(PebbleEvent *e) {
 
 static PBL_NOINLINE void prv_handle_deinit_event(void) {
   ApplibInternalEventsInfo *events_info = app_state_get_applib_internal_events_info();
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  touch_service_set_reader_controls(nullptr);
+#endif
   event_service_client_unsubscribe(&events_info->will_focus_event);
   event_service_client_unsubscribe(&events_info->button_down_event);
   event_service_client_unsubscribe(&events_info->button_up_event);
@@ -295,6 +367,11 @@ void app_event_loop_common(void) {
   event_service_client_subscribe(&events_info->will_focus_event);
   event_service_client_subscribe(&events_info->button_down_event);
   event_service_client_subscribe(&events_info->button_up_event);
+#if defined(CONFIG_READER_GREY) && defined(CONFIG_TOUCH)
+  if (reader_app_scale(app_state_get_framebuffer()->size) == 3) {
+    touch_service_set_reader_controls(prv_reader_controls);
+  }
+#endif
   if (system_theme_is_system_ui()) {
     // Third party apps keep the SDK default colors, so they have nothing to redraw
     events_info->dark_mode_change_event = (EventServiceInfo){

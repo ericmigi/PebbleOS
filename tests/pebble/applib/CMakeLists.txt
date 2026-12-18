@@ -211,3 +211,10 @@ pbl_clar_test(test_qr_code
   PLATFORMS emery
   TEST_IMAGES
 )
+
+pbl_clar_test(test_reader_touch
+  SOURCES pebble/applib/touch_service.c
+  MODULES gtypes
+  DEFINES CONFIG_READER_GREY
+  OVERRIDES dummy_board
+)
