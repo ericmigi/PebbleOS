@@ -3,13 +3,14 @@
 
 #include "motion.h"
 
+#include "animated_face.h"
+
 #include <pbl/kernel/time.h>
 #include <pbl/services/clock.h>
 #include <pbl/util/trig.h>
 
 #include <applib/app.h>
 #include <applib/app_malloc.h>
-#include <applib/app_timer.h>
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/graphics_circle.h>
 #include <applib/graphics/gtypes.h>
@@ -29,7 +30,7 @@
 #define SATELLITE_MS 2000
 
 typedef struct {
-  Window window;
+  AnimatedFace face;
   int64_t next_ms;
 } MotionData;
 
@@ -133,33 +134,33 @@ static void prv_update(Layer *layer, GContext *ctx) {
     graphics_fill_round_rect(ctx, &GRect(bar.origin.x + 4, bar.origin.y + 4, filled, 10), 5,
                              GCornersAll);
   }
-}
 
-static void prv_frame(void *unused) {
   MotionData *data = app_state_get_user_data();
-  layer_mark_dirty(&data->window.layer);
+  if (data->face.paused || data->face.timer) {
+    return;
+  }
 
   // Frames keep to their schedule whatever drawing one takes; a late one does not push the rest
-  const int64_t now = (int64_t)pbl_realtime_ms();
+  const int64_t frame_ms = (int64_t)pbl_uptime_ms();
   data->next_ms += FRAME_MS;
-  if (data->next_ms <= now) {
-    data->next_ms = now + FRAME_MS / 2;
+  if (data->next_ms <= frame_ms) {
+    data->next_ms = frame_ms + FRAME_MS / 2;
   }
-  app_timer_register((uint32_t)(data->next_ms - now), prv_frame, nullptr);
+  animated_face_schedule(&data->face, (uint32_t)(data->next_ms - frame_ms));
 }
 
 static void prv_main(void) {
   MotionData *data = app_zalloc_check(sizeof(MotionData));
   app_state_set_user_data(data);
-  data->next_ms = (int64_t)pbl_realtime_ms() + FRAME_MS;
+  data->next_ms = (int64_t)pbl_uptime_ms();
 
-  Window *window = &data->window;
+  Window *window = &data->face.window;
   window_init(window, WINDOW_NAME("Motion"));
   window_set_fullscreen(window, true);
   layer_set_update_proc(&window->layer, prv_update);
+  app_focus_service_subscribe(animated_face_focus);
   app_window_stack_push(window, false /* animated */);
 
-  app_timer_register(FRAME_MS, prv_frame, nullptr);
   app_event_loop();
 }
 

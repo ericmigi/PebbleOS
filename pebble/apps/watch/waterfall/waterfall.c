@@ -1,6 +1,8 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include "animated_face.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -11,7 +13,6 @@
 
 #include <applib/app.h>
 #include <applib/app_malloc.h>
-#include <applib/app_timer.h>
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/graphics_private.h>
 #include <applib/graphics/gtypes.h>
@@ -26,9 +27,8 @@
 #define MAX_FALL_COLS 120
 
 typedef struct {
-  Window window;
+  AnimatedFace face;
   uint64_t start_ms;
-  AppTimer *timer;
   bool inited;
   uint32_t cycle_idx;
   bool old_grid[12][10];
@@ -62,7 +62,7 @@ static void prv_fill_grid(bool grid[12][10]) {
   };
   struct pbl_tm now;
   clock_get_time_tm(&now);
-  const unsigned hr = (unsigned)now.tm_hour % 24U;
+  const unsigned hr = clock_is_24h_style() ? (unsigned)now.tm_hour : (now.tm_hour + 11U) % 12U + 1U;
   const unsigned mn = (unsigned)now.tm_min % 60U;
   const unsigned sc = (unsigned)now.tm_sec % 60U;
   const uint8_t d[8] = {
@@ -79,20 +79,6 @@ static void prv_fill_grid(bool grid[12][10]) {
   }
 }
 
-static void prv_frame(void *unused) {
-  (void)unused;
-  WaterfallData *data = app_state_get_user_data();
-  data->timer = nullptr;
-  layer_mark_dirty(&data->window.layer);
-}
-
-static void prv_schedule_next(WaterfallData *data) {
-  if (data->timer != nullptr) {
-    app_timer_cancel(data->timer);
-  }
-  data->timer = app_timer_register(FRAME_MS, prv_frame, nullptr);
-}
-
 #ifdef CONFIG_READER_GREY
 // Each four-pixel stream occupies half a byte. Write in display row order so
 // advancing all 120 streams takes a single sequential pass through PSRAM.
@@ -107,15 +93,28 @@ static bool prv_render_streams(GContext *ctx, WaterfallData *ws, uint32_t clear_
     graphics_release_frame_buffer(ctx, fb);
     return false;
   }
+  // Between a grid boundary and the next moving front, every row is identical.
+  uint8_t boundaries[800 / 8] = {};
+  uint8_t pattern[60];
   uint16_t clear[MAX_FALL_COLS], pour[MAX_FALL_COLS];
   for (int i = 0; i < MAX_FALL_COLS; i++) {
     clear[i] = (clear_base * ws->clear_speed[i] * 800U) >> 16;
     pour[i] = PBL_MIN(clear[i], (new_base * ws->new_speed[i] * 800U) >> 16);
+    if (clear[i] < 800) {
+      boundaries[clear[i] / 8] |= 1U << (clear[i] % 8);
+    }
+    if (pour[i] < 800) {
+      boundaries[pour[i] / 8] |= 1U << (pour[i] % 8);
+    }
   }
   for (int y = 0; y < 800; y++) {
     uint8_t *row = gbitmap_get_data_row_info(fb, y).data;
     if (y >= 398 && y < 402) {
       memset(row, 0, 60);
+      continue;
+    }
+    if (y % 80 && y != 402 && !(boundaries[y / 8] & (1U << (y % 8)))) {
+      memcpy(row, pattern, sizeof(pattern));
       continue;
     }
     const int gr = y / 80;
@@ -126,10 +125,11 @@ static bool prv_render_streams(GContext *ctx, WaterfallData *ws, uint32_t clear_
         int i = gc * 10 + k * 2;
         uint8_t lo = y < pour[i] ? next : (y >= clear[i] ? old : 0);
         uint8_t hi = y < pour[i + 1] ? next : (y >= clear[i + 1] ? old : 0);
-        row[i / 2] = (lo & 0x0f) | (hi & 0xf0);
+        pattern[i / 2] = (lo & 0x0f) | (hi & 0xf0);
       }
-      row[gc * 5] &= (gc && gc % 3 == 0) ? 0xf0 : 0xfe;
+      pattern[gc * 5] &= (gc && gc % 3 == 0) ? 0xf0 : 0xfe;
     }
+    memcpy(row, pattern, sizeof(pattern));
   }
   graphics_release_frame_buffer(ctx, fb);
   return true;
@@ -143,7 +143,8 @@ static void prv_update(Layer *layer, GContext *ctx) {
   const int16_t h = bounds.size.h;
   const int cols = PBL_MIN((int)MAX_FALL_COLS, PBL_MAX(24, (int)(w / 2)));
   const int col_w = PBL_MAX(1, (int)(w / cols));
-  const uint64_t elapsed = pbl_uptime_ms() - ws->start_ms;
+  const uint64_t frame_start = pbl_uptime_ms();
+  const uint64_t elapsed = frame_start - ws->start_ms;
   const uint32_t cyc = (uint32_t)(elapsed / CYCLE_MS);
 
   if (!ws->inited || cyc != ws->cycle_idx) {
@@ -165,6 +166,8 @@ static void prv_update(Layer *layer, GContext *ctx) {
 
   /* Smoothstep EaseInOut in Q10 (0..1024) over the 2.7 s active cascade window. */
   const uint32_t phase_ms = (uint32_t)(elapsed % CYCLE_MS);
+  // Sleep through the still part of the cycle, including the render time.
+  const uint32_t interval = phase_ms >= CASCADE_MS ? CYCLE_MS - phase_ms : FRAME_MS;
   const uint32_t u = (phase_ms >= CASCADE_MS) ? 1024U : (phase_ms * 1024U) / CASCADE_MS;
   const uint32_t p = (u * u * (3072U - 2U * u)) >> 20;
   const uint32_t clear_p = PBL_MIN(1024U, p * 2U);
@@ -179,7 +182,7 @@ static void prv_update(Layer *layer, GContext *ctx) {
 
 #ifdef CONFIG_READER_GREY
   if (w == 480 && h == 800 && prv_render_streams(ctx, ws, clear_base, new_base)) {
-    prv_schedule_next(ws);
+    animated_face_schedule_at(&ws->face, frame_start + interval);
     return;
   }
 #endif
@@ -261,7 +264,7 @@ static void prv_update(Layer *layer, GContext *ctx) {
       graphics_fill_rect(ctx, &GRect(draw_x, span_y0, draw_w, span_y1 - span_y0 + 1));
     }
   }
-  prv_schedule_next(ws);
+  animated_face_schedule_at(&ws->face, frame_start + interval);
 }
 
 static void prv_main(void) {
@@ -269,10 +272,11 @@ static void prv_main(void) {
   app_state_set_user_data(data);
   data->start_ms = pbl_uptime_ms();
 
-  Window *window = &data->window;
+  Window *window = &data->face.window;
   window_init(window, WINDOW_NAME("Waterfall"));
   window_set_fullscreen(window, true);
   layer_set_update_proc(&window->layer, prv_update);
+  app_focus_service_subscribe(animated_face_focus);
   app_window_stack_push(window, false /* animated */);
 
   app_event_loop();

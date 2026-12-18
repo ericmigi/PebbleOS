@@ -23,7 +23,11 @@ typedef struct {
   Window low_power_window;
   TextLayer low_power_time_layer;
   TextLayer low_power_date_layer;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  Layer battery;
+#else
   KinoLayer low_power_kino_layer;
+#endif
   char time_text[6];
   char date_text[16];
 } LowPowerFaceData;
@@ -57,19 +61,39 @@ static void prv_minute_tick(struct pbl_tm *tick_time, TimeUnits units_changed) {
 
 static void deinit(void) {
   tick_timer_service_unsubscribe();
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   kino_layer_deinit(&s_low_power_data->low_power_kino_layer);
+#endif
 
   app_free(s_low_power_data);
 }
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_draw_battery(Layer *layer, GContext *ctx) {
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_round_rect(ctx, &GRect(0, 0, 76, 40), 7, GCornersAll);
+  graphics_fill_rect(ctx, &GRect(76, 12, 5, 16));
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_round_rect(ctx, &GRect(4, 4, 68, 32), 4, GCornersAll);
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, &GRect(8, 8, 8, 24));
+}
+#endif
 
 static void init(void) {
   s_low_power_data = app_malloc_check(sizeof(*s_low_power_data));
 
   window_init(&s_low_power_data->low_power_window, "Low Power");
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  window_set_background_color(&s_low_power_data->low_power_window, GColorWhite);
+#else
   window_set_background_color(&s_low_power_data->low_power_window, GColorLightGray);
+#endif
   app_window_stack_push(&s_low_power_data->low_power_window, true /* Animated */);
 
-#if PBL_DISPLAY_HEIGHT >= 200
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GFont text_font = fonts_get_system_font(FONT_KEY_READER_CLOCK_104);
+#elif PBL_DISPLAY_HEIGHT >= 200
   const GFont text_font = fonts_get_system_font(FONT_KEY_LECO_60_NUMBERS_AM_PM);
 #else
   const GFont text_font = fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
@@ -89,7 +113,16 @@ static void init(void) {
   const GRect text_container_rect = GRect(0, text_pos_y, PBL_DISPLAY_WIDTH, font_height);
   GRect text_frame = (GRect){.size = text_size};
   grect_align(&text_frame, &text_container_rect, GAlignTop, false);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  text_frame = GRect(12, PBL_DISPLAY_HEIGHT / 2 - 90, PBL_DISPLAY_WIDTH - 24, 132);
+#endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  Layer *battery = &s_low_power_data->battery;
+  layer_init(battery, &GRect((PBL_DISPLAY_WIDTH - 82) / 2, PBL_DISPLAY_HEIGHT / 2 - 161, 82, 40));
+  layer_set_update_proc(battery, prv_draw_battery);
+  layer_add_child(&s_low_power_data->low_power_window.layer, battery);
+#else
   kino_layer_init(&s_low_power_data->low_power_kino_layer,
                   &s_low_power_data->low_power_window.layer.bounds);
   kino_layer_set_reel_with_resource(&s_low_power_data->low_power_kino_layer,
@@ -100,6 +133,7 @@ static void init(void) {
   layer_add_child(&s_low_power_data->low_power_window.layer,
                   &s_low_power_data->low_power_kino_layer.layer);
 
+#endif
   text_layer_init_with_parameters(
       &s_low_power_data->low_power_time_layer, &s_low_power_data->low_power_window.layer.frame,
       nullptr, text_font, GColorBlack, GColorClear, text_alignment, text_overflow_mode);
@@ -113,6 +147,10 @@ static void init(void) {
   const GFont date_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
 #endif
   const unsigned int date_font_height = fonts_get_font_height(date_font);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GRect date_frame =
+      GRect(12, PBL_DISPLAY_HEIGHT / 2 + 40, PBL_DISPLAY_WIDTH - 24, date_font_height + 10);
+#else
   const GRect icon_bounds = kino_layer_get_reel_bounds(&s_low_power_data->low_power_kino_layer);
   const int icon_top_y =
       s_low_power_data->low_power_kino_layer.layer.frame.origin.y + icon_bounds.origin.y;
@@ -121,6 +159,7 @@ static void init(void) {
     .origin = {0, time_bottom_y + (icon_top_y - time_bottom_y - (int)date_font_height) / 2 - 3},
     .size = {PBL_DISPLAY_WIDTH, date_font_height},
   };
+#endif
   text_layer_init_with_parameters(&s_low_power_data->low_power_date_layer, &date_frame, nullptr,
                                   date_font, GColorBlack, GColorClear, text_alignment,
                                   text_overflow_mode);
@@ -152,6 +191,9 @@ const PebbleProcessMd *low_power_face_get_app_info() {
           .uuid =
               {0xe9, 0x47, 0x52, 0x44, 0x5b, 0xbe, 0x4e, 0x0f, 0xa6, 0x37, 0xa2, 0x18, 0xaf, 0x4c,
                0x31, 0x10},
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+          .whole_display = true,
+#endif
           .main_func = low_power_main,
           .process_type = ProcessTypeWatchface,
           .visibility = ProcessVisibilityHidden,

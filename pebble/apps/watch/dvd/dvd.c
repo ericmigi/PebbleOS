@@ -8,14 +8,16 @@
 
 #include <pbl/kernel/time.h>
 #include <pbl/services/clock.h>
+#include <pbl/services/time.h>
 #ifdef CONFIG_READER_GREY
 #include <pbl/services/compositor/compositor_private.h>
 #endif
+#include "animated_face.h"
+
 #include <pbl/util/math.h>
 
 #include <applib/app.h>
 #include <applib/app_malloc.h>
-#include <applib/app_timer.h>
 #include <applib/battery_state_service.h>
 #include <applib/fonts/fonts.h>
 #include <applib/graphics/framebuffer.h>
@@ -31,12 +33,11 @@
 #define FRAME_MS 20
 
 typedef struct {
-  Window window;
+  AnimatedFace face;
   GFont time_font;
   GFont pill_font;
   uint64_t start_ms;
   uint64_t last_ms;
-  AppTimer *timer;
   int32_t x_q8;
   int32_t y_q8;
   int32_t vx_q8;
@@ -135,20 +136,6 @@ static void prv_fb_fill_ellipse(GBitmap *fb, GBitmapFormat fmt, int h, int cx, i
   }
 }
 
-static void prv_frame(void *unused) {
-  (void)unused;
-  DvdData *data = app_state_get_user_data();
-  data->timer = nullptr;
-  layer_mark_dirty(&data->window.layer);
-}
-
-static void prv_schedule_next(DvdData *data) {
-  if (data->timer != nullptr) {
-    app_timer_cancel(data->timer);
-  }
-  data->timer = app_timer_register(FRAME_MS, prv_frame, nullptr);
-}
-
 static void prv_update(Layer *layer, GContext *ctx) {
   static const uint8_t bayer4[16] = {
     0U, 8U, 2U, 10U, 12U, 4U, 14U, 6U, 3U, 11U, 1U, 9U, 15U, 7U, 13U, 5U,
@@ -159,9 +146,10 @@ static void prv_update(Layer *layer, GContext *ctx) {
   const GRect bounds = layer->bounds;
   const int16_t w = bounds.size.w;
   const int16_t h = bounds.size.h;
-  const int logo_w = PBL_MIN(116, (int)(w * 48 / 100));
-  const int disc_h = 18;
-  const int logo_h = 54;
+  const int factor = w >= 400 ? 2 : 1;
+  const int logo_w = PBL_MIN(116 * factor, (int)(w * 48 / 100));
+  const int disc_h = 24 * factor;
+  const int logo_h = 60 * factor;
   const int min_y = (h >= 300) ? 32 : 14;
   const int max_x = PBL_MAX(0, (int)w - logo_w);
   const int max_y = PBL_MAX(min_y, (int)h - logo_h);
@@ -171,8 +159,8 @@ static void prv_update(Layer *layer, GContext *ctx) {
     ds->x_q8 = (int32_t)(max_x / 2) << 8;
     ds->y_q8 = (int32_t)((min_y + max_y) / 2) << 8;
     /* 34 px/s horizontal, 28 px/s vertical (= 68 / 56 physical px/s on 2x X4 Pro). */
-    ds->vx_q8 = 34 << 8;
-    ds->vy_q8 = 28 << 8;
+    ds->vx_q8 = (34 * factor) << 8;
+    ds->vy_q8 = (28 * factor) << 8;
     ds->last_ms = up_ms;
     ds->inited = true;
   }
@@ -218,15 +206,15 @@ static void prv_update(Layer *layer, GContext *ctx) {
 
   /* Bold HH:MM perched directly above the elliptical DVD disc. */
   char tbuf[8];
-  snprintf(tbuf, sizeof(tbuf), "%02d:%02d", now.tm_hour, now.tm_min);
-  const GRect tbox = GRect(lx - 4, ly - 4, logo_w + 8, 38);
+  pbl_strftime_r(tbuf, sizeof(tbuf), clock_is_24h_style() ? "%R" : "%l:%M", &now);
+  const GRect tbox = GRect(lx - 4, ly - 4, logo_w + 8, 38 * factor);
   graphics_draw_text(ctx, tbuf, ds->time_font, tbox, GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, nullptr);
 
   const int disc_cx = lx + logo_w / 2;
   const int disc_cy = ly + logo_h - disc_h / 2;
   const int mode = (int)(((up_ms - ds->start_ms) / 3000ULL) % 3ULL);
-  const int pill_rx = (mode == 0) ? 18 : 30;
+  const int pill_rx = factor * ((mode == 0) ? 18 : 34);
   const uint8_t thresh = dither_levels[ds->bounces % 5];
 
   /* Draw native-res disc, fine 1x1 physical Bayer dither, and solid center pill without downscale.
@@ -308,23 +296,25 @@ static void prv_update(Layer *layer, GContext *ctx) {
     snprintf(pbuf, sizeof(pbuf), "%u%%", (unsigned)bat.charge_percent);
   }
   graphics_context_set_text_color(ctx, GColorBlack);
-  const GRect pbox = GRect(disc_cx - pill_rx, disc_cy - 9, pill_rx * 2, 18);
+  const GRect pbox = GRect(disc_cx - pill_rx, disc_cy - 10 * factor, pill_rx * 2, 20 * factor);
   graphics_draw_text(ctx, pbuf, ds->pill_font, pbox, GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, nullptr);
-  prv_schedule_next(ds);
+  animated_face_schedule(&ds->face, FRAME_MS);
 }
 
 static void prv_main(void) {
   DvdData *data = app_zalloc_check(sizeof(DvdData));
   app_state_set_user_data(data);
   data->start_ms = pbl_uptime_ms();
-  data->time_font = fonts_get_system_font(FONT_KEY_BITHAM_30_BLACK);
+  data->time_font = fonts_get_system_font(PBL_DISPLAY_WIDTH >= 400 ? FONT_KEY_LECO_60_NUMBERS_AM_PM
+                                                                   : FONT_KEY_BITHAM_30_BLACK);
   data->pill_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
 
-  Window *window = &data->window;
+  Window *window = &data->face.window;
   window_init(window, WINDOW_NAME("Drifting Digits"));
   window_set_fullscreen(window, true);
   layer_set_update_proc(&window->layer, prv_update);
+  app_focus_service_subscribe(animated_face_focus);
   app_window_stack_push(window, false /* animated */);
 
 #ifdef CONFIG_READER_GREY

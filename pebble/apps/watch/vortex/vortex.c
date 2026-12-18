@@ -8,15 +8,17 @@
 
 #include <pbl/kernel/time.h>
 #include <pbl/services/clock.h>
+#include <pbl/services/time.h>
 #ifdef CONFIG_READER_GREY
 #include <pbl/services/compositor/compositor_private.h>
 #endif
+#include "animated_face.h"
+
 #include <pbl/util/math.h>
 #include <pbl/util/trig.h>
 
 #include <applib/app.h>
 #include <applib/app_malloc.h>
-#include <applib/app_timer.h>
 #include <applib/fonts/fonts.h>
 #include <applib/graphics/framebuffer.h>
 #include <applib/graphics/graphics.h>
@@ -32,10 +34,9 @@
 #define CYCLE_MS 4400
 
 typedef struct {
-  Window window;
+  AnimatedFace face;
   GFont time_font;
   GFont date_font;
-  AppTimer *timer;
 } VortexData;
 
 static const char *const s_wday[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
@@ -150,20 +151,6 @@ static void prv_fb_draw_ring(GBitmap *fb, GBitmapFormat fmt, int h, int cx, int 
   }
 }
 
-static void prv_frame(void *unused) {
-  (void)unused;
-  VortexData *data = app_state_get_user_data();
-  data->timer = nullptr;
-  layer_mark_dirty(&data->window.layer);
-}
-
-static void prv_schedule_next(VortexData *data) {
-  if (data->timer != nullptr) {
-    app_timer_cancel(data->timer);
-  }
-  data->timer = app_timer_register(FRAME_MS, prv_frame, nullptr);
-}
-
 static void prv_update(Layer *layer, GContext *ctx) {
   VortexData *data = app_state_get_user_data();
   const GRect bounds = layer->bounds;
@@ -264,7 +251,7 @@ static void prv_update(Layer *layer, GContext *ctx) {
 
   /* Centered bold digital time and date. */
   char tbuf[8];
-  snprintf(tbuf, sizeof(tbuf), "%02d:%02d", now.tm_hour, now.tm_min);
+  pbl_strftime_r(tbuf, sizeof(tbuf), clock_is_24h_style() ? "%R" : "%l:%M", &now);
   char dbuf[16];
   snprintf(dbuf, sizeof(dbuf), "%s %s %02d", s_wday[now.tm_wday % 7], s_mon[now.tm_mon % 12],
            now.tm_mday);
@@ -277,7 +264,7 @@ static void prv_update(Layer *layer, GContext *ctx) {
   graphics_draw_text(ctx, dbuf, data->date_font, dbox, GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, nullptr);
 
-  prv_schedule_next(data);
+  animated_face_schedule(&data->face, FRAME_MS);
 }
 
 static void prv_main(void) {
@@ -286,10 +273,11 @@ static void prv_main(void) {
   data->time_font = fonts_get_system_font(FONT_KEY_BITHAM_30_BLACK);
   data->date_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
 
-  Window *window = &data->window;
+  Window *window = &data->face.window;
   window_init(window, WINDOW_NAME("Vortex"));
   window_set_fullscreen(window, true);
   layer_set_update_proc(&window->layer, prv_update);
+  app_focus_service_subscribe(animated_face_focus);
   app_window_stack_push(window, false /* animated */);
 
 #ifdef CONFIG_READER_GREY
