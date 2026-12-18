@@ -13,6 +13,12 @@
 #include <pbl/util/testing.h>
 
 #include <applib/fonts/fonts.h>
+#ifdef CONFIG_READER_GREY
+#include <applib/graphics/framebuffer.h>
+#include <applib/graphics/reader_viewport.h>
+#include <kernel/pebble_tasks.h>
+#include <process_state/app_state/app_state.h>
+#endif
 #include <process_management/pebble_process_md.h>
 #include <process_management/process_manager.h>
 #include <shell/prefs.h>
@@ -142,6 +148,13 @@ PBL_T_STATIC PreferredContentSize prv_convert_content_size_between_platforms(
   const int resulting_size = size + (to_platform_default_size - from_platform_default_size);
   return (PreferredContentSize)PBL_CLAMP(resulting_size, 0, (NumPreferredContentSizes - 1));
 }
+
+#ifdef CONFIG_READER_GREY
+bool system_theme_uses_watch_layout(void) {
+  return pebble_task_get_current() == PebbleTask_App &&
+         reader_app_scale(app_state_get_framebuffer()->size) == 3;
+}
+#endif
 
 PreferredContentSize system_theme_get_default_content_size_for_runtime_platform(void) {
   const PlatformType runtime_platform = process_manager_current_platform();

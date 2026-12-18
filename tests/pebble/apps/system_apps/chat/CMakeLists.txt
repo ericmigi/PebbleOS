@@ -7,3 +7,5 @@ pbl_clar_test(test_chat_warp
 )
 
 pbl_clar_test(test_x4_ios_autocorrect)
+
+pbl_clar_test(test_x4_reply_layout)

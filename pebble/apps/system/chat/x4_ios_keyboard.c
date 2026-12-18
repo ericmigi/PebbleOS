@@ -6,7 +6,9 @@
 #if CHAT_X4_NATIVE_KB
 
 #include "ios_autocorrect.h"
-#include "ios_font_x4pro.h"
+#include "x4_reply_layout.h"
+
+_Static_assert(X4_REPLY_CAPACITY == X4_REPLY_MAX_BYTES + 1);
 
 #include <ctype.h>
 #include <stdio.h>
@@ -20,8 +22,12 @@
 #include <applib/graphics/framebuffer.h>
 #include <applib/graphics/graphics.h>
 #include <applib/graphics/graphics_private.h>
-#if defined(CONFIG_SOC_POSIX)
 #include <kernel/pebble_tasks.h>
+#ifdef CONFIG_READER_TYPED_REPLY
+#include <applib/ui/recognizer/recognizer_manager.h>
+#include <kernel/ui/modals/modal_manager.h>
+#endif
+#if defined(CONFIG_SOC_POSIX)
 #include <process_management/process_manager.h>
 #endif
 
@@ -35,9 +41,9 @@
  *   ly =  77..111: 3-slot iOS QuickType autocorrect / prediction bar
  *   ly = 112..399: 4-row crisp B/W iPhone Light keyboard (42x56 keys) */
 #define PILL_X  12
-#define PILL_Y  25
+#define PILL_Y  X4_KB_FIELD_Y
 #define PILL_W  456
-#define PILL_H  48
+#define PILL_H  X4_KB_FIELD_H
 #define PILL_R  22
 #define SEND_CX 442
 #define SEND_CY (PILL_Y + PILL_H / 2)
@@ -62,6 +68,7 @@
 #define POPUP_DISMISS_MS     90U
 #define BKSP_REPEAT_DELAY_MS 380U
 #define BKSP_REPEAT_MS       110U
+#define TYPING_SETTLE_MS     750U
 
 typedef enum {
   KEY_CHAR = 0,
@@ -84,6 +91,7 @@ typedef struct {
   uint32_t *words;
   int words_per_row;
   int full_h;
+  int extra_h;
 } native_fb_t;
 
 typedef enum {
@@ -94,13 +102,16 @@ typedef enum {
   HIT_KEY,
 } hit_area_t;
 
-static struct {
+typedef struct {
   bool open;
+  bool editing;
+  int extra_h;
   char *draft;
   size_t draft_cap;
   char mode_label[24];
   char placeholder[24];
   X4IosKbCallbacks cbs;
+  X4ReplyLayout layout;
 
   uint8_t page; /* 0=ABC, 1=123, 2=#+= */
   bool shift_once;
@@ -128,6 +139,7 @@ static struct {
   char popup_glyph;
   AppTimer *popup_timer;
   AppTimer *bksp_timer;
+  AppTimer *settle_timer;
 
   /* Autocorrect + Bayesian touch-coordinate buffer + Backspace undo */
   ios_ac_result_t ac;
@@ -140,7 +152,37 @@ static struct {
   size_t undo_pos;
   size_t undo_new_len;
   char undo_raw[24];
-} s_kb;
+} KeyboardState;
+
+// A notification can cover an app with its own open keyboard and live timers.
+static KeyboardState s_app_keyboard;
+#ifdef CONFIG_READER_TYPED_REPLY
+static KeyboardState s_modal_keyboard;
+#define s_kb \
+  (*(pebble_task_get_current() == PebbleTask_KernelMain ? &s_modal_keyboard : &s_app_keyboard))
+#else
+#define s_kb s_app_keyboard
+#endif
+
+void *x4_ios_kb_context(void) {
+  return s_kb.open ? s_kb.cbs.context : NULL;
+}
+
+bool x4_ios_kb_is_open(void) {
+  return s_kb.open;
+}
+
+static void prv_set_fast(bool enable) {
+#ifdef CONFIG_READER_TYPED_REPLY
+  if (pebble_task_get_current() == PebbleTask_KernelMain) {
+    modal_manager_get_recognizer_manager()->keyboard_typing = enable;
+    return;
+  }
+#endif
+  if (pebble_task_get_current() == PebbleTask_App) {
+    compositor_display_set_app_fast(enable);
+  }
+}
 
 /* --- Integer Geometry Helpers (no libm dependency) --- */
 
@@ -180,7 +222,7 @@ static int prv_corner_inset(int r, int d) {
 
 static inline void prv_set_px(const native_fb_t *fb, int x, int ly, bool white) {
   int py = KB_BOT_Y0 + ly;
-  if ((unsigned)x >= KB_FB_W || (unsigned)ly >= KB_FB_H || py >= fb->full_h)
+  if ((unsigned)x >= KB_FB_W || ly < -fb->extra_h || ly >= KB_FB_H || py >= fb->full_h)
     return;
   uint32_t *w = &fb->words[py * fb->words_per_row + (x >> 5)];
   uint32_t bit = 1U << (x & 31);
@@ -193,7 +235,7 @@ static inline void prv_set_px(const native_fb_t *fb, int x, int ly, bool white) 
 
 static void prv_fill_hline(const native_fb_t *fb, int x0, int x1, int ly, bool white) {
   int py = KB_BOT_Y0 + ly;
-  if ((unsigned)ly >= KB_FB_H || py >= fb->full_h)
+  if (ly < -fb->extra_h || ly >= KB_FB_H || py >= fb->full_h)
     return;
   if (x0 < 0)
     x0 = 0;
@@ -281,7 +323,7 @@ static void prv_draw_glyph_clipped(const native_fb_t *fb, const ios_x4_font_t *f
   const int gy0 = baseline_y + g->yoff;
   for (unsigned ry = 0; ry < g->h; ++ry) {
     int py = gy0 + (int)ry;
-    if ((unsigned)py >= KB_FB_H)
+    if (py < -s_kb.extra_h || py >= KB_FB_H)
       continue;
     const uint8_t *row = data + ry * row_bytes;
     for (unsigned rx = 0; rx < g->w; ++rx) {
@@ -484,7 +526,8 @@ static unsigned prv_build_page_keys(uint8_t page, bool upper, kb_key_t *out) {
     out[n++] = (kb_key_t){8, ROW3_Y, 106, KEY_H, KEY_PAGE_123, 0, "ABC"};
   }
   out[n++] = (kb_key_t){122, ROW3_Y, 236, KEY_H, KEY_SPACE, ' ', "space"};
-  out[n++] = (kb_key_t){366, ROW3_Y, 106, KEY_H, KEY_RETURN, '\r', "send"};
+  const char *label = s_kb.cbs.return_label ? s_kb.cbs.return_label() : "send";
+  out[n++] = (kb_key_t){366, ROW3_Y, 106, KEY_H, KEY_RETURN, '\r', label};
   return n;
 }
 
@@ -518,6 +561,13 @@ static void prv_draw_keycap(const native_fb_t *fb, const kb_key_t *k, bool press
 }
 
 static void prv_draw_ios_popup(const native_fb_t *fb, const kb_key_t *k, char glyph) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep feedback inside the key so the next scan needn't erase a popup over the draft.
+  prv_draw_round_rect_border(fb, k->x + 3, k->y + 3, k->w - 6, k->h - 6, KEY_R - 2, 3, true, false);
+  prv_draw_centered_char(fb, &ios_x4_font_key, glyph, k->x + k->w / 2, k->y + k->h / 2, false, true,
+                         false);
+  return;
+#endif
   const int head_w = k->w + 28;
   const int head_h = 66;
   const int neck_h = 14;
@@ -676,6 +726,10 @@ static void prv_refresh_autocorrect(void) {
   const uint8_t *hxp = txp ? s_kb.word_has_xy : NULL;
   ios_ac_suggest_spatial(s_kb.draft + ws, wlen, txp, typ, hxp, prev, &s_kb.ac);
   ios_ac_next_letter_bonus(s_kb.draft + ws, wlen, s_kb.next_bonus);
+  if (s_kb.cbs.search) {
+    s_kb.ac.auto_apply = false;
+    memset(s_kb.next_bonus, 0, sizeof(s_kb.next_bonus));
+  }
 }
 
 static void prv_notify_dirty(void) {
@@ -683,9 +737,41 @@ static void prv_notify_dirty(void) {
     s_kb.cbs.on_dirty();
 }
 
-static void prv_notify_draft_changed(void) {
+static void prv_finish_typing(void *unused) {
+  s_kb.settle_timer = NULL;
+  if (s_kb.open) {
+    prv_set_fast(false);
+    prv_notify_dirty();
+  }
+}
+
+// Animate key feedback while typing. One settled frame restores text quality on pause.
+static void prv_begin_typing(void) {
+  if (s_kb.settle_timer && app_timer_reschedule(s_kb.settle_timer, TYPING_SETTLE_MS))
+    return;
+  s_kb.settle_timer = app_timer_register(TYPING_SETTLE_MS, prv_finish_typing, NULL);
+  prv_set_fast(s_kb.settle_timer != NULL);
+}
+
+int x4_ios_kb_extra_height(void) {
+  return s_kb.extra_h;
+}
+
+static void prv_wrap_input(void) {
+  KeyboardState *kb = &s_kb;
+  if (kb->cbs.reply || kb->cbs.search) {
+    x4_reply_layout(&kb->layout, kb->draft);
+    // Avoid moving the notification and controls on the first two line wraps.
+    const int rows = kb->cbs.reply && kb->layout.count < 3 ? 3 : kb->layout.count;
+    kb->extra_h = rows > 1 ? (rows - 1) * x4_reply_line_height(&kb->layout) : 0;
+  }
+}
+
+static void prv_notify_draft_changed(size_t first_change) {
+  prv_wrap_input();
+  prv_begin_typing();
   if (s_kb.cbs.on_draft_changed)
-    s_kb.cbs.on_draft_changed();
+    s_kb.cbs.on_draft_changed(first_change);
 }
 
 static void prv_replace_current_word(const char *replacement, char trailing, bool record_undo) {
@@ -719,7 +805,7 @@ static void prv_replace_current_word(const char *replacement, char trailing, boo
   s_kb.draft[len] = '\0';
   s_kb.word_xy_len = 0;
   prv_refresh_autocorrect();
-  prv_notify_draft_changed();
+  prv_notify_draft_changed(ws);
 }
 
 static bool prv_is_boundary_punct(char ch) {
@@ -730,6 +816,16 @@ static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy)
   if (!s_kb.draft || s_kb.draft_cap < 2)
     return;
   size_t len = strlen(s_kb.draft);
+  if (!len && ch == '\b')
+    return;
+
+  if (s_kb.editing) {
+    // The Chat editor owns the UTF-8 cursor and preserves text after it.
+    prv_begin_typing();
+    if (s_kb.cbs.on_edit)
+      s_kb.cbs.on_edit(ch);
+    return;
+  }
 
   if (ch == '\b') {
     /* iOS backspace-undo immediately after autocorrect */
@@ -742,7 +838,7 @@ static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy)
       s_kb.undo_valid = false;
       s_kb.word_xy_len = 0;
       prv_refresh_autocorrect();
-      prv_notify_draft_changed();
+      prv_notify_draft_changed(s_kb.undo_pos);
       return;
     }
     s_kb.undo_valid = false;
@@ -758,24 +854,22 @@ static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy)
     if (len == 0)
       s_kb.shift_once = true;
     prv_refresh_autocorrect();
-    prv_notify_draft_changed();
+    prv_notify_draft_changed(len);
     return;
   }
 
   if (prv_is_boundary_punct(ch)) {
     /* Double-space -> ". " shortcut */
-    if (ch == ' ' && len >= 2 && s_kb.draft[len - 1] == ' ' && s_kb.draft[len - 2] != ' ' &&
-        s_kb.draft[len - 2] != '.') {
+    if (!s_kb.cbs.search && ch == ' ' && len >= 2 && len + 1 < s_kb.draft_cap &&
+        s_kb.draft[len - 1] == ' ' && s_kb.draft[len - 2] != ' ' && s_kb.draft[len - 2] != '.') {
       s_kb.draft[len - 1] = '.';
-      if (len + 1 < s_kb.draft_cap) {
-        s_kb.draft[len++] = ' ';
-        s_kb.draft[len] = '\0';
-      }
+      s_kb.draft[len++] = ' ';
+      s_kb.draft[len] = '\0';
       s_kb.undo_valid = false;
       s_kb.word_xy_len = 0;
       s_kb.shift_once = true;
       prv_refresh_autocorrect();
-      prv_notify_draft_changed();
+      prv_notify_draft_changed(len - 2);
       return;
     }
     if (s_kb.ac.has_word && s_kb.ac.auto_apply && s_kb.ac.best[0]) {
@@ -815,7 +909,7 @@ static void prv_append_char_at(char ch, int16_t tx, int16_t eff_ly, bool has_xy)
         s_kb.shift_once = true;
     }
     prv_refresh_autocorrect();
-    prv_notify_draft_changed();
+    prv_notify_draft_changed(len - 1);
   }
 }
 
@@ -840,9 +934,13 @@ static void prv_bksp_timer_cb(void *ctx) {
       s_kb.pressed_kind != KEY_BKSP) {
     return;
   }
+  size_t before = prv_draft_len();
   prv_append_char_at('\b', 0, 0, false);
-  prv_notify_dirty();
-  s_kb.bksp_timer = app_timer_register(BKSP_REPEAT_MS, prv_bksp_timer_cb, NULL);
+  if (before != prv_draft_len()) {
+    prv_notify_dirty();
+    if (prv_draft_len() > 0)
+      s_kb.bksp_timer = app_timer_register(BKSP_REPEAT_MS, prv_bksp_timer_cb, NULL);
+  }
 }
 
 /* --- Forgiving iPhone Spatial Hit-Testing --- */
@@ -905,8 +1003,13 @@ static void prv_resolve_native_xy(const TouchEvent *event, int16_t *out_x, int16
 }
 
 static void prv_apply_quicktype_slot(int slot) {
-  if (!s_kb.draft)
+  if (!s_kb.draft || ((s_kb.cbs.reply || s_kb.cbs.search) && prv_draft_len() + 1 >= s_kb.draft_cap))
     return;
+  if (s_kb.editing) {
+    if (slot != 1 && s_kb.cbs.on_jump)
+      s_kb.cbs.on_jump(slot == 2);
+    return;
+  }
   if (s_kb.ac.has_word && s_kb.ac.raw[0]) {
     if (slot == 0) {
       prv_replace_current_word(s_kb.ac.raw, ' ', false);
@@ -934,6 +1037,10 @@ void x4_ios_kb_open(char *draft_buf, size_t draft_cap, const char *mode_label,
                     const char *placeholder, const X4IosKbCallbacks *cbs) {
   prv_cancel_timer(&s_kb.popup_timer);
   prv_cancel_timer(&s_kb.bksp_timer);
+  if (s_kb.settle_timer) {
+    prv_cancel_timer(&s_kb.settle_timer);
+    prv_set_fast(false);
+  }
   memset(&s_kb, 0, sizeof(s_kb));
   s_kb.open = true;
   s_kb.draft = draft_buf;
@@ -945,19 +1052,19 @@ void x4_ios_kb_open(char *draft_buf, size_t draft_cap, const char *mode_label,
   snprintf(s_kb.placeholder, sizeof(s_kb.placeholder), "%s", placeholder ? placeholder : "Message");
   s_kb.shift_once = (prv_draft_len() == 0);
   prv_refresh_autocorrect();
-  compositor_display_set_app_fast(true);
-  (void)&ios_x4_font_title;
+  prv_wrap_input();
 }
 
 void x4_ios_kb_close(void) {
   prv_cancel_timer(&s_kb.popup_timer);
   prv_cancel_timer(&s_kb.bksp_timer);
+  prv_cancel_timer(&s_kb.settle_timer);
   s_kb.open = false;
   s_kb.draft = NULL;
   s_kb.down_active = false;
   s_kb.down_committed = false;
   s_kb.popup_active = false;
-  compositor_display_set_app_fast(false);
+  prv_set_fast(false);
 }
 
 void x4_ios_kb_set_mode(const char *mode_label, const char *placeholder) {
@@ -967,11 +1074,31 @@ void x4_ios_kb_set_mode(const char *mode_label, const char *placeholder) {
   snprintf(s_kb.placeholder, sizeof(s_kb.placeholder), "%s", placeholder ? placeholder : "Message");
 }
 
+void x4_ios_kb_set_view(unsigned lines, bool editing) {
+  if (!s_kb.open)
+    return;
+  s_kb.extra_h = lines > 1 && lines <= 3 ? (int)(lines - 1) * X4_KB_LINE_H : 0;
+  if (s_kb.editing == editing)
+    return;
+  s_kb.editing = editing;
+  s_kb.undo_valid = false;
+  s_kb.word_xy_len = 0;
+  if (editing) {
+    memset(s_kb.next_bonus, 0, sizeof(s_kb.next_bonus));
+    s_kb.shift_once = false;
+  } else {
+    prv_refresh_autocorrect();
+  }
+}
+
 void x4_ios_kb_sync_draft(void) {
   if (!s_kb.open)
     return;
   s_kb.word_xy_len = 0;
   s_kb.undo_valid = false;
+  s_kb.editing = false;
+  s_kb.extra_h = 0;
+  prv_wrap_input();
   if (prv_draft_len() == 0) {
     s_kb.shift_once = true;
     prv_cancel_timer(&s_kb.popup_timer);
@@ -981,7 +1108,7 @@ void x4_ios_kb_sync_draft(void) {
 }
 
 void x4_ios_kb_prepare_send(void) {
-  if (!s_kb.open || !s_kb.draft)
+  if (!s_kb.open || !s_kb.draft || s_kb.editing)
     return;
   if (s_kb.ac.has_word && s_kb.ac.auto_apply && s_kb.ac.best[0]) {
     prv_replace_current_word(s_kb.ac.best, 0, false);
@@ -1000,42 +1127,68 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
     .words = (uint32_t *)stored.addr,
     .words_per_row = (int)(stored.row_size_bytes / 4U),
     .full_h = stored.bounds.size.h,
+    .extra_h = s_kb.extra_h,
   };
 
   /* Pure white background across bottom 480x400 half + crisp top divider */
-  prv_fill_rect(&fb, 0, 0, KB_FB_W, KB_FB_H, true);
-  prv_fill_rect(&fb, 0, 0, KB_FB_W, 2, false);
+  const int top = -s_kb.extra_h;
+  prv_fill_rect(&fb, 0, top, KB_FB_W, KB_FB_H - top, true);
+  prv_fill_rect(&fb, 0, top, KB_FB_W, 2, false);
 
   /* 1) Slim mode header + Hide pill (ly = 3..22) */
-  int mbase = 13 - ios_x4_font_mod.cap_top / 2;
+  int mbase = top + 13 - ios_x4_font_mod.cap_top / 2;
   prv_draw_text_line(&fb, &ios_x4_font_mod, s_kb.mode_label, 14, mbase, false, false, 12, 380);
   bool hide_inv = (s_kb.down_active && s_kb.down_area == HIT_HIDE);
-  prv_draw_round_rect_border(&fb, 404, 3, 64, 19, 5, 1, !hide_inv, false);
-  prv_draw_centered_label(&fb, &ios_x4_font_mod, "Hide", 436, 12, hide_inv, 406, 466);
+  const bool cancel = s_kb.cbs.reply || s_kb.cbs.search;
+  const int left = cancel ? 390 : 404;
+  prv_draw_round_rect_border(&fb, left, top + 3, 468 - left, 19, 5, 1, !hide_inv, false);
+  prv_draw_centered_label(&fb, &ios_x4_font_mod, cancel ? "Cancel" : "Hide", (left + 468) / 2,
+                          top + 12, hide_inv, left + 2, 466);
 
   /* 2) Rounded iMessage composer input pill + Send arrow (ly = 25..73) */
   size_t len = prv_draft_len();
   bool has_text = (len > 0);
-  prv_draw_round_rect_border(&fb, PILL_X, PILL_Y, PILL_W, PILL_H, PILL_R, 2, true, false);
-  const int text_clip_l = PILL_X + 18;
+  if (cancel) {
+    char count[24];
+    snprintf(count, sizeof(count), "%u / %u", (unsigned)len, (unsigned)(s_kb.draft_cap - 1));
+    prv_draw_centered_label(&fb, &ios_x4_font_mod, count, 240, top + 12, false, 150, 330);
+  } else if (len < s_kb.draft_cap && s_kb.draft_cap - len <= 40) {
+    char remaining[24];
+    snprintf(remaining, sizeof(remaining), "%u bytes left", (unsigned)(s_kb.draft_cap - len - 1));
+    prv_draw_centered_label(&fb, &ios_x4_font_mod, remaining, 291, top + 12, false, 186, 395);
+  }
+  prv_draw_round_rect_border(&fb, PILL_X, top + PILL_Y, PILL_W, PILL_H - top, PILL_R, 2, true,
+                             false);
+  const int text_clip_l = X4_KB_TEXT_X;
   const int text_clip_r = SEND_CX - SEND_R - 10;
   const int text_baseline = PILL_Y + PILL_H / 2 - ios_x4_font_text.cap_top / 2;
-  const int avail_w = text_clip_r - text_clip_l - 8;
 
   if (!has_text) {
-    prv_draw_text_line(&fb, &ios_x4_font_text, s_kb.placeholder, text_clip_l, text_baseline, false,
-                       true, text_clip_l, text_clip_r);
-    prv_fill_rect(&fb, text_clip_l, PILL_Y + 9, 3, 30, false);
-  } else {
-    int tw = prv_measure_text(&ios_x4_font_text, s_kb.draft);
-    int start_x = (tw > avail_w) ? (text_clip_l + avail_w - tw) : text_clip_l;
-    prv_draw_text_line(&fb, &ios_x4_font_text, s_kb.draft, start_x, text_baseline, false, false,
-                       text_clip_l, text_clip_r);
-    int cur_x = start_x + tw + 3;
-    if (cur_x > text_clip_r - 4)
-      cur_x = text_clip_r - 4;
-    prv_fill_rect(&fb, cur_x, PILL_Y + 9, 3, 30, false);
+    if (!cancel) {
+      prv_draw_text_line(&fb, &ios_x4_font_text, s_kb.placeholder, text_clip_l, text_baseline,
+                         false, true, text_clip_l, text_clip_r);
+    }
+    prv_fill_rect(&fb, text_clip_l, top + PILL_Y + 9, 3, 30, false);
+  } else if (s_kb.cbs.search || s_kb.cbs.reply) {
+    const X4ReplyLayout *layout = &s_kb.layout;
+    const char *draft = s_kb.draft;
+    const int line_height = x4_reply_line_height(layout);
+    unsigned start = 0;
+    int caret = text_clip_l;
+    for (unsigned row = 0; row < layout->count; ++row) {
+      const int baseline =
+          top + PILL_Y + PILL_H / 2 - layout->font->cap_top / 2 + row * line_height;
+      caret = text_clip_l;
+      while (start < layout->end[row]) {
+        const char ch = draft[start++];
+        prv_draw_glyph_clipped(&fb, layout->font, ch, caret, baseline, false, false, text_clip_l,
+                               text_clip_r);
+        caret += x4_reply_advance(layout->font, ch);
+      }
+    }
+    prv_fill_rect(&fb, caret, top + (layout->count - 1) * line_height + PILL_Y + 9, 3, 30, false);
   }
+  // Chat draws non-empty drafts with the system font, including emoji.
 
   bool send_filled = has_text || (s_kb.down_active && s_kb.down_area == HIT_SEND_BTN);
   if (send_filled) {
@@ -1058,7 +1211,13 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
   const char *slot1 = "";
   const char *slot2 = "";
   bool highlight_center = false;
-  if (s_kb.ac.has_word && s_kb.ac.raw[0]) {
+  if (cancel && len + 1 >= s_kb.draft_cap) {
+    slot1 = "Limit reached";
+  } else if (s_kb.editing) {
+    snprintf(slot0, sizeof(slot0), "Start");
+    slot1 = "Editing";
+    slot2 = "End";
+  } else if (s_kb.ac.has_word && s_kb.ac.raw[0]) {
     snprintf(slot0, sizeof(slot0), "\"%s\"", s_kb.ac.raw);
     slot1 = s_kb.ac.best[0] ? s_kb.ac.best : s_kb.ac.raw;
     slot2 = s_kb.ac.alt;
@@ -1110,7 +1269,7 @@ void x4_ios_kb_draw(GContext *ctx, bool dark) {
     int nw = KB_FB_W / 32;
     if (nw > fb.words_per_row)
       nw = fb.words_per_row;
-    for (int py = KB_BOT_Y0; py < y_end; ++py) {
+    for (int py = KB_BOT_Y0 + top; py < y_end; ++py) {
       uint32_t *row = fb.words + py * fb.words_per_row;
       for (int w = 0; w < nw; ++w) {
         row[w] ^= 0xFFFFFFFFu;
@@ -1179,7 +1338,7 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
   prv_resolve_native_xy(event, &raw_x, &raw_y);
   int ly = (int)raw_y - KB_BOT_Y0;
 
-  bool in_kb = (ly >= 0);
+  bool in_kb = (ly >= -s_kb.extra_h);
   if (!in_kb && !s_kb.down_active) {
     return false; /* Let Chat scroll/tap messages in the top half */
   }
@@ -1202,12 +1361,12 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
       s_kb.down_area = HIT_NONE;
       s_kb.pressed_idx = -1;
 
-      if (ly < 24 && raw_x >= 390) {
+      if (ly < PILL_Y - s_kb.extra_h && raw_x >= 390) {
         s_kb.down_area = HIT_HIDE;
         prv_notify_dirty();
         return true;
       }
-      if (ly >= 20 && ly <= 75 && raw_x >= 412) {
+      if (ly >= PILL_Y && ly < QT_Y0 - 2 && raw_x >= X4_KB_SEND_X) {
         s_kb.down_area = HIT_SEND_BTN;
         prv_notify_dirty();
         return true;
@@ -1244,6 +1403,7 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
         s_kb.down_tx = raw_x;
         s_kb.down_eff_ly = (int16_t)eff_ly;
         if (k->kind == KEY_CHAR) {
+          prv_begin_typing();
           prv_cancel_timer(&s_kb.popup_timer);
           s_kb.popup_active = true;
           s_kb.popup_page = s_kb.page;
@@ -1252,7 +1412,8 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
         } else if (k->kind == KEY_BKSP) {
           prv_append_char_at('\b', 0, 0, false);
           s_kb.down_committed = true;
-          s_kb.bksp_timer = app_timer_register(BKSP_REPEAT_DELAY_MS, prv_bksp_timer_cb, NULL);
+          if (prv_draft_len() > 0)
+            s_kb.bksp_timer = app_timer_register(BKSP_REPEAT_DELAY_MS, prv_bksp_timer_cb, NULL);
         } else if (k->kind == KEY_SHIFT) {
           uint64_t now_ms = pbl_uptime_ms();
           if (s_kb.caps_lock) {
@@ -1332,7 +1493,7 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
 
 #if defined(CONFIG_SOC_POSIX)
 bool input_sdl_text_active(void) {
-  return s_kb.open;
+  return s_app_keyboard.open;
 }
 
 static void prv_host_char_cb(void *data) {
@@ -1396,7 +1557,7 @@ static void prv_host_char_cb(void *data) {
 }
 
 void input_sdl_on_text_char(uint8_t ch) {
-  if (!s_kb.open)
+  if (!s_app_keyboard.open)
     return;
   process_manager_send_callback_event_to_process(PebbleTask_App, prv_host_char_cb,
                                                  (void *)(uintptr_t)ch);

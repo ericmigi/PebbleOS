@@ -23,6 +23,12 @@
 
 #include "kb_words.h"
 #include "x4_ios_keyboard.h"
+
+#if CHAT_X4_NATIVE_KB && defined(CONFIG_EINK_NO_MIC)
+#define CHAT_KEYBOARD_ONLY 1
+#else
+#define CHAT_KEYBOARD_ONLY 0
+#endif
 #include "../send_text/send_text.h"
 #include <pbl/services/send_text_service.h>
 #include <pbl/services/timeline/chat_warp.h>
@@ -163,6 +169,8 @@ static Theme s_theme;
 #define TG_ON_RING s_theme.on_ring
 #if defined(CONFIG_PLATFORM_XTEINKX4PRO)
 #define HEADER_H      CHAT_PX(32)
+#define FULL_TEXT_HEADER_H CHAT_PX(44)
+#define CHAT_BACK_WIDTH    CHAT_PX(38)
 #define CHAT_AVATAR_R CHAT_PX(14)
 #define CHAT_MARGIN   CHAT_PX(10)
 #define CHAT_ROW_H    CHAT_PX(46)
@@ -344,7 +352,12 @@ static const uint8_t TG_NAME_COLORS[7] = {
 // Scrolls ease out over CHAT_SCROLL_MS, however long a frame takes to draw.
 #define CHAT_SCROLL_MS 220
 #define CHAT_SCROLL_FRAME_MS 16
-#define CHAT_SCROLL_DELTA    CHAT_PX(30)
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Keep several lines in common between pages on button-only readers.
+#define CHAT_SCROLL_DELTA (PBL_DISPLAY_HEIGHT - FULL_TEXT_HEADER_H - CHAT_PX(72))
+#else
+#define CHAT_SCROLL_DELTA CHAT_PX(30)
+#endif
 #define REPEAT_SCROLL_MS 140
 #define MESSAGE_MODE_INITIAL 0
 #define MESSAGE_MODE_OLDER 1
@@ -2345,6 +2358,21 @@ static void header_update_proc(Layer *layer, GContext *ctx) {
   }
   graphics_context_set_text_color(ctx, on_header);
   int w = b.size.w - x - (CHAT_BW_EINK ? CHAT_MARGIN : CHAT_PX(4));
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  w -= CHAT_PX(20); // Keep long chat names clear of the FPS counter.
+#if CHAT_KEYBOARD_ONLY
+  if (s_view_state == ViewStateChatList && touch_keyboard_supported()) {
+    const int cx = b.size.w - CHAT_PX(51);
+    graphics_context_set_stroke_color(ctx, on_header);
+    graphics_context_set_stroke_width(ctx, CHAT_PX(2));
+    graphics_draw_circle(ctx, GPoint(cx, mid - CHAT_PX(2)), CHAT_PX(7));
+    graphics_draw_line(ctx, GPoint(cx + CHAT_PX(5), mid + CHAT_PX(3)),
+                       GPoint(cx + CHAT_PX(11), mid + CHAT_PX(9)));
+    graphics_context_set_stroke_width(ctx, 1);
+    w -= CHAT_PX(34);
+  }
+#endif
+#endif
   if (subtitle) {
     graphics_draw_text(ctx, title, font_bold18(), GRect(x, mid - CHAT_PX(17), w, CHAT_PX(22)),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -4002,13 +4030,25 @@ static void render_messages(void) {
 // ---------------------------------------------------------------------------
 
 #define KB_UNITS 20
+#if CHAT_X4_NATIVE_KB
+#ifdef CONFIG_FRAMEBUFFER_SCALE2
+#define KB_LOGICAL(px) ((px) / 2)
+#else
+#define KB_LOGICAL(px) (px)
+#endif
+#define KB_LINE_H        KB_LOGICAL(X4_KB_LINE_H)
+#define KB_FIELD_PAD     KB_LOGICAL((X4_KB_FIELD_H - X4_KB_LINE_H) / 2)
+#define KB_INPUT_TOP_GAP KB_LOGICAL(X4_KB_FIELD_Y)
+#define KB_WRAP_CAP      TOUCH_KEYBOARD_MAX_TEXT
+#else
 #define KB_LINE_H 20
 #define KB_FIELD_PAD 2
 #define KB_INPUT_TOP_GAP 3
+#define KB_WRAP_CAP      24
+#endif
 #define KB_INPUT_BOTTOM_GAP 2
 #define KB_MAX_LINES 3
 #define KB_MIN_CHAT_H 8
-#define KB_WRAP_CAP 24
 #define KB_STRIP_H 22
 #define KB_ROW_H PBL_IF_ROUND_ELSE(24, 22)
 #define KB_ROWS 4
@@ -4075,8 +4115,8 @@ static char s_kb_inflight_reply[MAX_ID];
 // Cursor (byte offset into the draft) and the word-wrapped view of the draft.
 static uint16_t s_kb_cursor;
 static uint16_t s_kb_line_start[KB_WRAP_CAP];
-static uint8_t s_kb_line_count = 1;
-static uint8_t s_kb_first_line;
+static uint16_t s_kb_line_count = 1;
+static uint16_t s_kb_first_line;
 static uint8_t s_kb_visible_lines = 1;
 
 // Suggestion strip, autocorrect undo and swipe state.
@@ -4177,7 +4217,7 @@ static int kb_block_height(void) {
 // coordinates. The keys stay at the bottom; the input field grows upward.
 static GRect touch_keyboard_rect_for_bounds(GRect bounds) {
 #if CHAT_X4_NATIVE_KB
-  int h = PG_MIN(bounds.size.h, X4_IOS_KB_LOGICAL_H);
+  int h = PG_MIN(bounds.size.h, X4_IOS_KB_LOGICAL_H + (s_kb_visible_lines - 1) * KB_LINE_H);
   return GRect(0, bounds.size.h - h, bounds.size.w, h);
 #else
   int h = kb_block_height();
@@ -4398,10 +4438,15 @@ static int kb_measure(int from, int to) {
 // Field rect span. Taken from the lowest line, the narrowest on a round
 // screen, so the wrapping never depends on how many lines are showing.
 static void kb_field_span(GRect bounds, int *x, int *w) {
+#if CHAT_X4_NATIVE_KB
+  *x = KB_LOGICAL(X4_KB_TEXT_X) - 8;
+  *w = KB_LOGICAL(X4_KB_TEXT_W) + 16;
+#else
   int bottom = kb_strip_top(touch_keyboard_rect_for_bounds(bounds)) - KB_INPUT_BOTTOM_GAP;
   kb_span(bounds, bottom - kb_field_height_for(1), bottom, x, w);
   *x += 4;
   *w -= 8;
+#endif
 }
 
 static int kb_input_text_width(void) {
@@ -4412,12 +4457,16 @@ static int kb_input_text_width(void) {
   return PG_MAX(20, w - 16);
 }
 
-static void kb_wrap(void) {
+static void kb_wrap(int first_change) {
   int len = (int)strlen(s_kb_draft);
   int width = kb_input_text_width();
+  // The preceding line may now fit the edited word. Earlier lines cannot change.
   int count = 1;
-  int start = 0;
-  s_kb_line_start[0] = 0;
+  while (count < s_kb_line_count && s_kb_line_start[count] < first_change) {
+    count++;
+  }
+  count = PG_MAX(1, count - 1);
+  int start = s_kb_line_start[count - 1];
   while (count < KB_WRAP_CAP) {
     int next = line_next(s_kb_draft, font_18(), start, width, len);
     // A trailing newline leaves one more (empty) line to type on.
@@ -4427,7 +4476,7 @@ static void kb_wrap(void) {
     s_kb_line_start[count++] = (uint16_t)next;
     start = next;
   }
-  s_kb_line_count = (uint8_t)count;
+  s_kb_line_count = (uint16_t)count;
 }
 
 static int kb_line_of(int pos) {
@@ -4462,7 +4511,10 @@ static void kb_update_cursor_view(void) {
   } else if (line >= first + visible) {
     first = line - visible + 1;
   }
-  s_kb_first_line = (uint8_t)first;
+  s_kb_first_line = (uint16_t)first;
+#if CHAT_X4_NATIVE_KB
+  x4_ios_kb_set_view(visible, s_kb_draft[s_kb_cursor] != '\0');
+#endif
   if (visible != s_kb_visible_lines) {
     s_kb_visible_lines = (uint8_t)visible;
     if (s_touch_keyboard_open && s_messages_root) {
@@ -4555,7 +4607,7 @@ static void kb_refresh_strip(void) {
 
 // The text changed in a way that is not an autocorrect or a swipe.
 static void kb_layout_changed(void) {
-  kb_wrap();
+  kb_wrap(0);
   kb_update_cursor_view();
   kb_update_auto_shift();
   kb_dirty();
@@ -4839,7 +4891,7 @@ static void kb_scroll_field(int y) {
   s_kb_drag_anchor += lines * KB_LINE_H;
   int first = PG_MAX(0, PG_MIN((int)s_kb_first_line - lines, s_kb_line_count - s_kb_visible_lines));
   if (first != s_kb_first_line) {
-    s_kb_first_line = (uint8_t)first;
+    s_kb_first_line = (uint16_t)first;
     kb_dirty();
   }
 }
@@ -4992,8 +5044,23 @@ static void touch_keyboard_draft_received(DictionaryIterator *iter) {
 static void kb_send(void);
 
 #if CHAT_X4_NATIVE_KB
-static void x4_kb_on_draft_changed(void) {
+static void x4_kb_on_draft_changed(size_t first_change) {
   s_kb_cursor = (uint16_t)strlen(s_kb_draft);
+  kb_wrap((int)first_change);
+  kb_update_cursor_view();
+}
+
+static void x4_kb_on_edit(char ch) {
+  if (ch == '\b') {
+    kb_delete();
+  } else if (kb_insert((char[]){ch, '\0'})) {
+    kb_edited();
+  }
+}
+
+static void x4_kb_on_jump(bool end) {
+  s_kb_cursor = end ? (uint16_t)strlen(s_kb_draft) : 0;
+  kb_cursor_moved();
 }
 #endif
 
@@ -5028,9 +5095,7 @@ static void kb_clear_draft_keep_open(void) {
   s_kb_cursor = 0;
   s_kb_line_count = 1;
   s_kb_first_line = 0;
-#if !CHAT_X4_NATIVE_KB
   const bool shrank = s_kb_visible_lines > 1;
-#endif
   s_kb_visible_lines = 1;
   s_kb_skip_ac_start = -1;
   s_kb_strip_mode = KbStripWords;
@@ -5039,13 +5104,13 @@ static void kb_clear_draft_keep_open(void) {
   s_touch_keyboard_symbols = false;
   s_touch_keyboard_shift = false;
   if (s_touch_keyboard_open) {
+    if (shrank && s_messages_root) {
+      recalc_message_layout();
+    }
 #if CHAT_X4_NATIVE_KB
     x4_ios_kb_set_mode("Message", kb_placeholder());
     x4_ios_kb_sync_draft();
 #else
-    if (shrank && s_messages_root) {
-      recalc_message_layout();
-    }
     kb_update_auto_shift();
     kb_refresh_strip();
 #endif
@@ -5088,7 +5153,7 @@ static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const 
   s_kb_skip_ac_start = -1;
   s_kb_strip_mode = KbStripWords;
   kb_reset_press();
-  kb_wrap();
+  kb_wrap(0);
   kb_update_cursor_view();  // sizes the field before the chat is laid out
   s_touch_keyboard_open = true;
 #if CHAT_X4_NATIVE_KB
@@ -5099,8 +5164,12 @@ static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const 
     .on_send = kb_send,
     .on_close = close_touch_keyboard,
     .on_draft_changed = x4_kb_on_draft_changed,
+    .on_edit = x4_kb_on_edit,
+    .on_jump = x4_kb_on_jump,
+    .return_label = kb_send_label,
   };
   x4_ios_kb_open(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, mode_lbl, kb_placeholder(), &x4_cbs);
+  x4_ios_kb_set_view(s_kb_visible_lines, s_kb_draft[s_kb_cursor] != '\0');
 #else
   if (!s_kb_words_ready) {
     kb_words_init();
@@ -5444,11 +5513,13 @@ static void kb_draw_field(GContext *ctx, GRect bounds, GRect keyboard_rect) {
   int span_w;
   kb_field_span(bounds, &span_x, &span_w);
   GRect field = GRect(span_x, keyboard_rect.origin.y + KB_INPUT_TOP_GAP, span_w, kb_field_height());
+#if !CHAT_X4_NATIVE_KB
   int radius = (KB_LINE_H / 2) + KB_FIELD_PAD;
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, field, radius, GCornersAll);
   graphics_context_set_stroke_color(ctx, APP_COLOR);
   graphics_draw_round_rect(ctx, field, radius);
+#endif
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
   int text_x = field.origin.x + 8;
   int text_w = field.size.w - 16;
@@ -5459,7 +5530,8 @@ static void kb_draw_field(GContext *ctx, GRect bounds, GRect keyboard_rect) {
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     return;
   }
-  graphics_context_set_text_color(ctx, GColorBlack);
+  const GColor ink = CHAT_X4_NATIVE_KB && s_appearance.dark ? GColorWhite : GColorBlack;
+  graphics_context_set_text_color(ctx, ink);
   for (int row = 0; row < s_kb_visible_lines && s_kb_first_line + row < s_kb_line_count; row++) {
     int line = s_kb_first_line + row;
     int start = s_kb_line_start[line];
@@ -5479,7 +5551,7 @@ static void kb_draw_field(GContext *ctx, GRect bounds, GRect keyboard_rect) {
   int cursor_row = cursor_line - s_kb_first_line;
   if (cursor_row >= 0 && cursor_row < s_kb_visible_lines) {
     int cursor_x = text_x + PG_MIN(text_w, kb_measure(s_kb_line_start[cursor_line], s_kb_cursor) + 1);
-    graphics_context_set_fill_color(ctx, APP_COLOR);
+    graphics_context_set_fill_color(ctx, CHAT_X4_NATIVE_KB ? ink : APP_COLOR);
     graphics_fill_rect(ctx, GRect(cursor_x, field.origin.y + KB_FIELD_PAD + (cursor_row * KB_LINE_H) + 2,
                                   2, KB_LINE_H - 4), 0, GCornerNone);
   }
@@ -5517,8 +5589,10 @@ static void kb_draw_trail(GContext *ctx) {
 
 static void draw_touch_keyboard(GContext *ctx, GRect bounds) {
 #if CHAT_X4_NATIVE_KB
-  (void)bounds;
   x4_ios_kb_draw(ctx, s_appearance.dark != 0);
+  if (s_kb_draft[0]) {
+    kb_draw_field(ctx, bounds, touch_keyboard_rect_for_bounds(bounds));
+  }
   return;
 #endif
   GRect keyboard_rect = touch_keyboard_rect_for_bounds(bounds);
@@ -5656,18 +5730,23 @@ static bool kb_handle_touch(const TouchEvent *event, GRect bounds, GPoint point)
   if (!s_touch_keyboard_open) {
     return false;
   }
-#if CHAT_X4_NATIVE_KB
-  (void)bounds;
-  (void)point;
-  return x4_ios_kb_handle_touch(event);
-#endif
   GRect keyboard_rect = touch_keyboard_rect_for_bounds(bounds);
+#if CHAT_X4_NATIVE_KB
+  const int field_y = keyboard_rect.origin.y + KB_INPUT_TOP_GAP;
+  const bool field = point.y >= field_y && point.y < field_y + kb_field_height() &&
+                     point.x < KB_LOGICAL(X4_KB_SEND_X);
+  if (event->type == TouchEvent_Touchdown ? !field : !s_kb_press_active) {
+    return x4_ios_kb_handle_touch(event);
+  }
+  KeyHit hit = {.kind = KeyText};
+#else
   bool in_keyboard = point.y >= keyboard_rect.origin.y;
   if (!in_keyboard && !s_kb_press_active) {
     return false;  // Above the keyboard: scroll the chat like normal.
   }
 
   KeyHit hit = kb_hit_test(bounds, point);
+#endif
   switch (event->type) {
     case TouchEvent_Touchdown:
       kb_reset_press();
@@ -6188,6 +6267,22 @@ static void draw_compose_bar(GContext *ctx, GRect compose, bool selected) {
   graphics_fill_circle(ctx, mc, r);
   if (s_bar_draft[0]) {
     draw_send_icon(ctx, mc, selected ? TG_ON_RING : TG_ON_ACCENT);
+  } else if (CHAT_KEYBOARD_ONLY) {
+    const GColor ink = selected ? TG_ON_RING : TG_ON_ACCENT;
+    graphics_context_set_stroke_color(ctx, ink);
+    graphics_context_set_fill_color(ctx, ink);
+    graphics_context_set_stroke_width(ctx, CHAT_PX(1));
+    graphics_draw_round_rect(ctx, GRect(mc.x - CHAT_PX(10), mc.y - CHAT_PX(7),
+                                         CHAT_PX(20), CHAT_PX(14)), CHAT_PX(2));
+    graphics_context_set_stroke_width(ctx, 1);
+    for (int row = 0; row < 2; ++row) {
+      for (int col = 0; col < 5; ++col) {
+        graphics_fill_rect(ctx, GRect(mc.x + CHAT_PX(col * 3 - 7), mc.y + CHAT_PX(row * 3 - 5),
+                                      CHAT_PX(2), CHAT_PX(2)), 0, GCornersAll);
+      }
+    }
+    graphics_fill_rect(ctx, GRect(mc.x - CHAT_PX(5), mc.y + CHAT_PX(2), CHAT_PX(10), CHAT_PX(2)),
+                       0, GCornersAll);
   } else {
     draw_mic_icon(ctx, mc, selected ? TG_ON_RING : TG_ON_ACCENT);
   }
@@ -8630,9 +8725,13 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
       }
     }
   }
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  header_h = FULL_TEXT_HEADER_H;
+#else
   if (when[0]) {
     header_h += CHAT_PX(16);
   }
+#endif
 
   GSize text_size = graphics_text_layout_get_content_size(
     text, full_font, GRect(0, 0, text_w, 4000), GTextOverflowModeWordWrap, GTextAlignmentLeft);
@@ -8645,16 +8744,32 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_draw_text(ctx, text, full_font, GRect(pad, top + header_h + 4, text_w, text_size.h + 8),
                      GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep Back accessible even at the end of a long message.
+  top = 0;
+  const int leading = CHAT_BACK_WIDTH;
+#else
   // Header scrolls away with the text, like a message card.
+  const int leading = pad;
+#endif
   graphics_context_set_fill_color(ctx, TG_HEADER);
   graphics_fill_rect(ctx, GRect(0, top, bounds.size.w, header_h), 0, GCornerNone);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  draw_back_chevron(ctx, GPoint(CHAT_BACK_WIDTH / 2, header_h / 2), TG_ON_HEADER);
+  graphics_context_set_stroke_color(ctx, TG_SEPARATOR);
+  graphics_draw_line(ctx, GPoint(0, header_h - 1), GPoint(bounds.size.w - 1, header_h - 1));
+#endif
   if (heading && heading[0]) {
     int avatar_r = CHAT_PX(10);
     if (!ROUND_UI) {
-      draw_avatar(ctx, GPoint(pad + avatar_r, top + header_h / 2), avatar_r, heading, heading, NULL, TG_HEADER);
+      draw_avatar(ctx, GPoint(leading + avatar_r, top + header_h / 2), avatar_r, heading, heading,
+                  NULL, TG_HEADER);
     }
     int name_y = top + (ROUND_UI ? CHAT_PX(22) : 3);
-    int name_x = pad + (ROUND_UI ? 0 : avatar_r * 2 + CHAT_PX(6));
+    int name_x = leading + (ROUND_UI ? 0 : avatar_r * 2 + CHAT_PX(6));
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    name_y = when[0] ? CHAT_PX(3) : (header_h - CHAT_PX(22)) / 2;
+#endif
     graphics_context_set_text_color(ctx, TG_ON_HEADER);
     graphics_draw_text(ctx, heading, font_bold18(),
                        GRect(name_x, name_y, bounds.size.w - name_x - pad, CHAT_PX(22)),
@@ -8674,9 +8789,13 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
 
   // Slim scroll indicator.
   if (max_scroll > 0 && !ROUND_UI) {
-    int track_h = bounds.size.h - 8;
-    int thumb_h = PG_MAX(CHAT_PX(16), (track_h * bounds.size.h) / s_full_text_height);
-    int thumb_y = 4 + ((track_h - thumb_h) * s_full_text_scroll_offset) / max_scroll;
+    int track_y = 4;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    track_y += header_h;
+#endif
+    int track_h = bounds.size.h - track_y - 4;
+    int thumb_h = PG_MAX(CHAT_PX(16), (track_h * track_h) / (track_h + max_scroll));
+    int thumb_y = track_y + ((track_h - thumb_h) * s_full_text_scroll_offset) / max_scroll;
     graphics_context_set_fill_color(ctx, TG_SEPARATOR);
     graphics_fill_rect(ctx, GRect(bounds.size.w - 4, thumb_y, 3, thumb_h), 1, GCornersAll);
   }
@@ -8767,7 +8886,9 @@ static ActionMenuLevel *native_create_reply_level(void) {
   if (!level) {
     return NULL;
   }
-  native_add_action(level, "Dictate Reply", ActionItemReplyDictate, -1);
+  if (!CHAT_KEYBOARD_ONLY) {
+    native_add_action(level, "Dictate Reply", ActionItemReplyDictate, -1);
+  }
   native_add_child(level, native_create_canned_level(true), "Canned Message");
   if (touch_keyboard_supported()) {
     native_add_action(level, "Emoji", ActionItemReplyEmojiGrid, -1);
@@ -8788,13 +8909,17 @@ static ActionMenuLevel *native_build_main_level(void) {
 
   if (!has_selected_message() && s_bar_draft[0]) {
     native_add_action(level, "Send", ActionItemSendDraft, -1);
-    native_add_action(level, "Retry Voice", ActionItemRetryDraft, -1);
+    if (!CHAT_KEYBOARD_ONLY) {
+      native_add_action(level, "Retry Voice", ActionItemRetryDraft, -1);
+    }
     if (touch_keyboard_supported()) {
       native_add_action(level, "Edit", ActionItemEditDraft, -1);
     }
   }
   if (!has_selected_message()) {
-    native_add_action(level, "Voice", ActionItemCompose, -1);
+    if (!CHAT_KEYBOARD_ONLY) {
+      native_add_action(level, "Voice", ActionItemCompose, -1);
+    }
     native_add_child(level, native_create_canned_level(false), "Canned Message");
     if (touch_keyboard_supported()) {
       native_add_action(level, "Emoji", ActionItemEmojiGrid, -1);
@@ -8827,9 +8952,13 @@ static ActionMenuLevel *native_build_main_level(void) {
   if (s_message_actions && s_messages[s_selected_message].outgoing) {
     if (touch_keyboard_supported()) {
       native_add_action(level, "Edit by Keyboard", ActionItemEditKeyboard, -1);
-      native_add_action(level, "Edit by Voice", ActionItemEdit, -1);
+      if (!CHAT_KEYBOARD_ONLY) {
+        native_add_action(level, "Edit by Voice", ActionItemEdit, -1);
+      }
     } else {
-      native_add_action(level, "Edit Message", ActionItemEdit, -1);
+      if (!CHAT_KEYBOARD_ONLY) {
+        native_add_action(level, "Edit Message", ActionItemEdit, -1);
+      }
     }
   }
   if (selected_message_is_truncated()) {
@@ -8854,7 +8983,9 @@ static ActionMenuLevel *native_build_chat_level(void) {
     if (send_text_service_is_send_text_supported()) {
       native_add_action(level, "Send Message", ActionItemSendMessage, -1);
     }
-    native_add_action(level, "Search", ActionItemSearch, -1);
+    if (!CHAT_KEYBOARD_ONLY || touch_keyboard_supported()) {
+      native_add_action(level, "Search", ActionItemSearch, -1);
+    }
     if (s_search_query[0] || s_archive_view) {
       native_add_action(level, "Show Inbox", ActionItemShowInbox, -1);
     } else if (network_has_feature(CHAT_NETWORK_BEEPER, "archive")) {
@@ -8943,6 +9074,101 @@ static void action_menu_show_time(ActionMenu *menu) {
   layer_add_child(root, text_layer_get_layer(s_action_time_layer));
 }
 
+#if CHAT_KEYBOARD_ONLY
+static Window *s_search_window;
+static char s_search_input[sizeof(s_search_query)];
+static bool s_deferred_search;
+
+static void search_dirty(void) {
+  if (s_search_window) {
+    layer_mark_dirty(window_get_root_layer(s_search_window));
+  }
+}
+
+static void search_close(void) {
+  if (s_search_window) {
+    window_stack_remove(s_search_window, false);
+  }
+}
+
+static void search_submit(void) {
+  char *text = s_search_input;
+  while (*text == ' ') {
+    ++text;
+  }
+  size_t len = strlen(text);
+  while (len && text[len - 1] == ' ') {
+    --len;
+  }
+  if (!len) {
+    return;
+  }
+  text[len] = '\0';
+  search_close();
+  if (phone_ready() && send_command("search_chats", NULL, text, NULL, NULL)) {
+    copy_cstr(s_search_query, sizeof(s_search_query), text);
+    s_archive_view = false;
+    show_status("Searching...");
+  }
+}
+
+static const char *search_label(void) {
+  return "Search";
+}
+
+static void search_draw(Layer *layer, GContext *ctx) {
+  const GRect bounds = layer_get_bounds(layer);
+  const int w = bounds.size.w;
+  const int mid = (bounds.size.h - X4_IOS_KB_LOGICAL_H) / 2;
+  graphics_context_set_fill_color(ctx, TG_LIST_BG);
+  graphics_fill_rect(ctx, bounds, 0, GCornersAll);
+  draw_back_chevron(ctx, GPoint(CHAT_PX(19), HEADER_H / 2), TG_TEXT);
+  graphics_context_set_stroke_color(ctx, TG_TEXT);
+  graphics_context_set_stroke_width(ctx, CHAT_PX(3));
+  graphics_draw_circle(ctx, GPoint(w / 2 - CHAT_PX(4), mid - CHAT_PX(32)), CHAT_PX(13));
+  graphics_draw_line(ctx, GPoint(w / 2 + CHAT_PX(5), mid - CHAT_PX(23)),
+                     GPoint(w / 2 + CHAT_PX(16), mid - CHAT_PX(12)));
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_context_set_text_color(ctx, TG_TEXT);
+  graphics_draw_text(ctx, "Search chats", font_bold18(), GRect(0, mid, w, CHAT_PX(26)),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, "Enter a person or group name", font_14(),
+                     GRect(0, mid + CHAT_PX(25), w, CHAT_PX(24)),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  x4_ios_kb_draw(ctx, s_appearance.dark != 0);
+}
+
+static void search_unload(Window *window) {
+  x4_ios_kb_close();
+  s_search_window = NULL;
+  window_destroy(window);
+}
+
+static void search_open(void) {
+  if (s_search_window || !touch_keyboard_supported()) {
+    return;
+  }
+  s_search_window = window_create();
+  if (!s_search_window) {
+    return;
+  }
+  window_set_background_color(s_search_window, TG_LIST_BG);
+  window_set_touch_bridge_disabled(s_search_window, true);
+  window_set_window_handlers(s_search_window, (WindowHandlers){.unload = search_unload});
+  layer_set_update_proc(window_get_root_layer(s_search_window), search_draw);
+  copy_cstr(s_search_input, sizeof(s_search_input), s_search_query);
+  const X4IosKbCallbacks callbacks = {
+    .on_dirty = search_dirty,
+    .on_send = search_submit,
+    .on_close = search_close,
+    .return_label = search_label,
+    .search = true,
+  };
+  x4_ios_kb_open(s_search_input, sizeof(s_search_input), "Search", "Name", &callbacks);
+  window_stack_push(s_search_window, false);
+}
+#endif
+
 static void native_action_menu_did_close(ActionMenu *menu, const ActionMenuItem *performed_action,
                                          void *context) {
   ActionMenuLevel *root = s_native_action_root;
@@ -8972,6 +9198,13 @@ static void native_action_menu_did_close(ActionMenu *menu, const ActionMenuItem 
 #if TOUCH_KEYBOARD_AVAILABLE
   if (grid_mode >= 0) {
     open_emoji_grid((EmojiGridMode)grid_mode, s_native_deferred_grid_reply);
+    return;
+  }
+#endif
+#if CHAT_KEYBOARD_ONLY
+  if (s_deferred_search) {
+    s_deferred_search = false;
+    search_open();
     return;
   }
 #endif
@@ -9281,8 +9514,12 @@ static void native_action_perform(ActionMenu *action_menu, const ActionMenuItem 
       break;
     case ActionItemSearch:
       if (phone_ready()) {
+#if CHAT_KEYBOARD_ONLY
+        s_deferred_search = true;
+#else
         s_search_dictation = true;
         s_native_deferred_dictation = true;
+#endif
       }
       break;
     case ActionItemShowInbox:
@@ -9438,8 +9675,10 @@ static void action_window_unload(Window *window) {
 
 static void action_up_click_handler(ClickRecognizerRef recognizer, void *context) {
   if (s_action_mode == ActionMenuFullText) {
-    s_full_text_scroll_offset = PG_MAX(0, s_full_text_scroll_offset - CHAT_SCROLL_DELTA);
-    layer_mark_dirty(s_action_layer);
+    if (s_action_layer && s_full_text_scroll_offset > 0) {
+      s_full_text_scroll_offset = PG_MAX(0, s_full_text_scroll_offset - CHAT_SCROLL_DELTA);
+      layer_mark_dirty(s_action_layer);
+    }
     return;
   }
   if (s_action_selected > 0) {
@@ -9453,8 +9692,11 @@ static void action_down_click_handler(ClickRecognizerRef recognizer, void *conte
     if (s_action_layer) {
       GRect bounds = layer_get_bounds(s_action_layer);
       int max_scroll = PG_MAX(0, s_full_text_height - bounds.size.h + 8);
-      s_full_text_scroll_offset = PG_MIN(max_scroll, s_full_text_scroll_offset + CHAT_SCROLL_DELTA);
-      layer_mark_dirty(s_action_layer);
+      if (s_full_text_scroll_offset < max_scroll) {
+        s_full_text_scroll_offset =
+            PG_MIN(max_scroll, s_full_text_scroll_offset + CHAT_SCROLL_DELTA);
+        layer_mark_dirty(s_action_layer);
+      }
     }
     return;
   }
@@ -10264,7 +10506,7 @@ static void touch_chat_tap(GRect bounds, GPoint point) {
       }
       return;
     }
-    if (grect_contains_point(&mic, &point)) {
+    if (!CHAT_KEYBOARD_ONLY && grect_contains_point(&mic, &point)) {
       // Mic button: dictate a new message.
       s_pending_edit_message_id[0] = '\0';
       s_pending_chat_command[0] = '\0';
@@ -10280,13 +10522,21 @@ static void touch_chat_tap(GRect bounds, GPoint point) {
     }
     return;
   }
+#if CHAT_X4_NATIVE_KB
+  if (s_touch_keyboard_open) {
+    close_touch_keyboard(); // Tapping the chat puts the keyboard away (draft is kept).
+    return;
+  }
+#endif
   int index = touch_message_at(bounds, point);
   if (index < 0) {
     return;
   }
+#if !CHAT_X4_NATIVE_KB
   if (s_touch_keyboard_open) {
-    close_touch_keyboard();  // Tapping the chat puts the keyboard away (draft is kept).
+    close_touch_keyboard();
   }
+#endif
   // A cut-short message ("...") waits a moment for a second tap: double tap = View Full Message
   if (s_tap_menu_timer && strcmp(s_messages[index].id, s_tap_menu_id) == 0 &&
       s_selected_message == index) {
@@ -10517,8 +10767,11 @@ static void touch_full_text_drag(int dy) {
   }
   GRect bounds = layer_get_bounds(s_action_layer);
   int max_scroll = PG_MAX(0, s_full_text_height - bounds.size.h + 8);
-  s_full_text_scroll_offset = PG_MAX(0, PG_MIN(max_scroll, s_full_text_scroll_offset - dy));
-  layer_mark_dirty(s_action_layer);
+  const int offset = PG_MAX(0, PG_MIN(max_scroll, s_full_text_scroll_offset - dy));
+  if (offset != s_full_text_scroll_offset) {
+    s_full_text_scroll_offset = offset;
+    layer_mark_dirty(s_action_layer);
+  }
 }
 
 // ---- Dispatcher -----------------------------------------------------------
@@ -10606,6 +10859,16 @@ static void touch_handler(const TouchEvent *event, void *context) {
   }
 
   Window *top = window_stack_get_top_window();
+#if CHAT_KEYBOARD_ONLY
+  if (s_search_window && top == s_search_window) {
+    if (event->type == TouchEvent_Touchdown && event->x < CHAT_PX(38) && event->y < HEADER_H) {
+      search_close();
+    } else {
+      x4_ios_kb_handle_touch(event);
+    }
+    return;
+  }
+#endif
   if (emoji_grid_on_top()) {
     touch_grid_event(event, GPoint(event->x, event->y));
     return;
@@ -10709,6 +10972,11 @@ static void touch_handler(const TouchEvent *event, void *context) {
 
       // Tap.
       if (full_text) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+        if (gesture.start.y < FULL_TEXT_HEADER_H && gesture.start.x < CHAT_BACK_WIDTH) {
+          action_back_click_handler(NULL, NULL);
+        }
+#endif
         return;
       }
       if (!ROUND_UI && s_view_state == ViewStateChat && gesture.start.y < HEADER_H &&
@@ -10720,6 +10988,14 @@ static void touch_handler(const TouchEvent *event, void *context) {
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
         if (gesture.start.x < CHAT_PX(38)) {
           main_back_click_handler(NULL, NULL);
+          return;
+        }
+#endif
+#if CHAT_KEYBOARD_ONLY
+        if (gesture.start.x >= PBL_DISPLAY_WIDTH - CHAT_PX(68)) {
+          if (phone_ready()) {
+            search_open();
+          }
           return;
         }
 #endif
@@ -10872,6 +11148,9 @@ static void init(void) {
 }
 
 static void deinit(void) {
+#if CHAT_KEYBOARD_ONLY
+  search_close();
+#endif
   dark_mode_service_unsubscribe();
   light_enable(false);
   cancel_timer(&s_startup_wake_timer);

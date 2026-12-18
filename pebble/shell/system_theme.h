@@ -93,6 +93,15 @@ void system_theme_set_content_size(PreferredContentSize content_size);
 //! @return The user's preferred content size.
 PreferredContentSize system_theme_get_content_size(void);
 
+#ifdef CONFIG_READER_GREY
+//! Watch PBWs lay out their controls before the compositor scales the framebuffer.
+bool system_theme_uses_watch_layout(void);
+#elif defined(CONFIG_PLATFORM_XTEINKX4PRO)
+static inline bool system_theme_uses_watch_layout(void) {
+  return false;
+}
+#endif
+
 //! @return The default content size for the current runtime platform
 PreferredContentSize system_theme_get_default_content_size_for_runtime_platform(void);
 
