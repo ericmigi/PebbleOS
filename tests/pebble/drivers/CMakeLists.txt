@@ -41,6 +41,18 @@ pbl_clar_test(test_accel_sim
   OVERRIDES dummy_board
 )
 
+pbl_clar_test(test_accel_sim_feed_only
+  SOURCES
+    drivers/base/device.c
+    drivers/imu/accel.c
+    drivers/imu/accel_sim.c
+    tests/fakes/fake_rtc.c
+  DEFINES
+    CONFIG_DEVICE_LOG_LEVEL=0
+    CONFIG_ACCEL_SIM_FEED_ONLY=1
+  OVERRIDES dummy_board
+)
+
 pbl_clar_test(test_mag_sim
   SOURCES
     drivers/base/device.c

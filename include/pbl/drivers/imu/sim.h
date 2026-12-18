@@ -16,6 +16,7 @@
  *
  * Fed samples are replayed one per sampling interval, the last one being latched once the queue
  * runs out: a watch lying still, face up, until the first one. The simulated part has no FIFO.
+ * With @c CONFIG_ACCEL_SIM_FEED_ONLY, the driver stops reporting when the queue empties.
  * @{
  */
 

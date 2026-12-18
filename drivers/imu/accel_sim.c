@@ -27,6 +27,14 @@ static void prv_construct_sample(struct pbl_accel_sample *sample) {
   };
 }
 
+static bool prv_should_sample(void) {
+#ifdef CONFIG_ACCEL_SIM_FEED_ONLY
+  return s_queue_count > 0U;
+#else
+  return s_queue_count > 0U || s_num_samples > 0U;
+#endif
+}
+
 static void prv_stop_timer(void) {
   s_timer_running = false;
   pbl_delayed_work_cancel(&s_timer);
@@ -42,6 +50,11 @@ static void prv_timer_fn(struct pbl_work *work) {
 
   pbl_accel_lock(accel);
 
+  // Flush can run while the callback is waiting for the device lock.
+  if (!s_timer_running) {
+    pbl_accel_unlock(accel);
+    return;
+  }
   if (s_queue_count > 0U) {
     s_latest = s_queue[s_queue_read];
     s_queue_read = (s_queue_read + 1U) % PBL_ACCEL_SIM_QUEUE_SIZE;
@@ -55,7 +68,7 @@ static void prv_timer_fn(struct pbl_work *work) {
     pbl_accel_report_sample(accel, &sample);
   }
 
-  if (s_num_samples == 0U && s_queue_count == 0U) {
+  if (!prv_should_sample()) {
     prv_stop_timer();
   } else if (s_timer_running && !pbl_delayed_work_is_pending(&s_timer)) {
     pbl_delayed_work_schedule_next(&s_timer, pbl_ms_to_ticks(s_sampling_interval_ms));
@@ -86,6 +99,9 @@ size_t pbl_accel_sim_feed(const struct pbl_accel *accel, const struct pbl_accel_
 void pbl_accel_sim_flush(const struct pbl_accel *accel) {
   pbl_accel_lock(accel);
   s_queue_count = 0U;
+  if (s_timer_running && !prv_should_sample()) {
+    prv_stop_timer();
+  }
   pbl_accel_unlock(accel);
 }
 
@@ -146,7 +162,7 @@ static uint32_t prv_get_max_num_samples(const struct pbl_accel *accel) {
 static int prv_set_num_samples(const struct pbl_accel *accel, uint32_t num_samples) {
   s_num_samples = num_samples;
 
-  if (num_samples > 0U || s_queue_count > 0U) {
+  if (prv_should_sample()) {
     prv_start_timer();
   } else {
     prv_stop_timer();

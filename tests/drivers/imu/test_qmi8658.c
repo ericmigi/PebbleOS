@@ -14,7 +14,7 @@
 extern const struct pbl_accel test_accel;
 
 static uint8_t s_regs[64];
-static unsigned s_transfers, s_fail, s_elapsed, s_shutdowns, s_disables;
+static unsigned s_transfers, s_fail, s_elapsed, s_shutdowns, s_disables, s_enabled_at;
 
 uint64_t pbl_realtime_ms(void) {
   return s_elapsed;
@@ -40,11 +40,18 @@ int pbl_i2c_transfer(const struct pbl_i2c_dev *dev, struct pbl_i2c_msg *msgs, ui
     s_shutdowns += reg == 2 && value == 0x41;
     if (!fail) {
       s_regs[reg] = value;
+      if (reg == 8 && value == 1) {
+        s_enabled_at = s_elapsed;
+      }
     }
   } else {
     cl_assert_equal_i(count, 2);
     cl_assert_equal_i(msgs[1].flags, PBL_I2C_MSG_READ);
     cl_assert(reg + msgs[1].len <= sizeof(s_regs));
+    if (reg == 0x2e) {
+      // The first sample after wake can saturate. Let the sensor settle.
+      cl_assert(s_elapsed - s_enabled_at >= 60);
+    }
     if (reg == 0x35) {
       cl_assert_equal_i(msgs[1].len, 6);
       cl_assert_equal_i(s_regs[2], 0x40);
@@ -59,7 +66,7 @@ int pbl_i2c_transfer(const struct pbl_i2c_dev *dev, struct pbl_i2c_msg *msgs, ui
 void test_qmi8658__initialize(void) {
   memset(test_accel.dev.state, 0, sizeof(*test_accel.dev.state));
   memset(s_regs, 0, sizeof(s_regs));
-  s_transfers = s_fail = s_elapsed = s_shutdowns = s_disables = 0;
+  s_transfers = s_fail = s_elapsed = s_shutdowns = s_disables = s_enabled_at = 0;
   s_regs[0] = 5;
   s_regs[0x2e] = 1;
 }
@@ -87,7 +94,7 @@ void test_qmi8658__only_wakes_on_peek(void) {
   cl_assert_equal_i(sample.x, 1000);
   cl_assert_equal_i(sample.y, -500);
   cl_assert_equal_i(sample.z, -2000);
-  cl_assert_equal_i(sample.timestamp_us, 10000);
+  cl_assert_equal_i(sample.timestamp_us, 60000);
   cl_assert_equal_i(s_regs[8], 0);
   cl_assert_equal_i(s_regs[2], 0x41);
 }
@@ -97,7 +104,7 @@ void test_qmi8658__timeout_powers_down(void) {
   s_regs[0x2e] = 0;
   struct pbl_accel_sample sample;
   cl_assert_equal_i(pbl_accel_peek(&test_accel, &sample), -ETIMEDOUT);
-  cl_assert_equal_i(s_elapsed, 50);
+  cl_assert_equal_i(s_elapsed, 100);
   cl_assert_equal_i(s_regs[8], 0);
   cl_assert_equal_i(s_regs[2], 0x41);
 }

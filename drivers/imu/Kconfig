@@ -59,6 +59,14 @@ config ACCEL_SIM
       Simulated accelerometer, replaying samples and events fed through
       its simulator API (pbl/drivers/imu/sim.h).
 
+config ACCEL_SIM_FEED_ONLY
+    bool "Only sample when replay data is queued"
+    depends on ACCEL_SIM
+    help
+      On physical devices with no accelerometer, keep the simulator API
+      available without waking the CPU to repeat its last sample. Peeks
+      still return the last value.
+
 endif # ACCEL
 
 if ACCEL_LIS2DW12
