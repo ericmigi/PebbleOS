@@ -185,13 +185,7 @@ int pin_db_read_item_header(TimelineItem *item_out, TimelineItemId *id) {
 }
 
 int pin_db_next_item_header(TimelineItem *next_item_out, TimelineItemStorageFilterCallback filter) {
-  TimelineItemId id;
-  int rv = timeline_item_storage_next_item(&s_pin_db_storage, &id, filter);
-  if (rv) {
-    return rv;
-  }
-  rv = pin_db_read_item_header(next_item_out, &id);
-  return rv;
+  return timeline_item_storage_next_item(&s_pin_db_storage, next_item_out, filter);
 }
 
 /////////////////////////

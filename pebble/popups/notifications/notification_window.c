@@ -1335,21 +1335,34 @@ static void prv_reader_footer(Layer *layer, GContext *ctx) {
   const int16_t y = (h - fonts_get_font_height(font)) / 2 - 4;
   menu_cell_draw_reader_back(ctx, nullptr, GPoint(0, (h - READER_MENU_HEADER_HEIGHT) / 2), fg);
   const int count = notifications_presented_list_count();
+  const int page_x = w - NOTIFICATION_ACTION_WIDTH - 2 * NOTIFICATION_PAGE_WIDTH;
   if (count > 1) {
     char position[32];
-    snprintf(position, sizeof(position), "%d / %d", notifications_presented_list_current_idx() + 1,
+    snprintf(position, sizeof(position), "%d/%d", notifications_presented_list_current_idx() + 1,
              count);
-    graphics_draw_text(ctx, position, font,
-                       GRect(READER_BACK_WIDTH, y, w / 2 - READER_BACK_WIDTH - 22, 44),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+    GFont small = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+    graphics_draw_text(ctx, position, small,
+                       GRect(READER_BACK_WIDTH, (h - fonts_get_font_height(small)) / 2 - 4,
+                             page_x - READER_BACK_WIDTH, 44),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
   }
-  SwapLayer *swap = &data->swap_layer;
-  if (swap->next || grect_get_max_y(&swap->current->layer.frame) > swap->layer.frame.size.h) {
+  const SwapLayer *swap = &data->swap_layer;
+  const GRect frame = swap->current->layer.frame;
+  // The next card is preloaded, but previous cards are fetched on demand.
+  const bool up_available = frame.origin.y < 0 || notifications_presented_list_current_idx() > 0;
+  const bool down_available = swap->next || grect_get_max_y(&frame) > swap->layer.frame.size.h;
+  for (int i = 0; i < 2; ++i) {
+    const bool down = i == 1;
+    if (!(down ? down_available : up_available)) {
+      continue;
+    }
+    const int dy = down ? 6 : -6;
+    const int x = page_x + i * NOTIFICATION_PAGE_WIDTH + NOTIFICATION_PAGE_WIDTH / 2;
     graphics_context_set_stroke_color(ctx, fg);
-    graphics_context_set_stroke_width(ctx, 3);
-    const GPoint mid = GPoint(w / 2, h / 2 + 6);
-    graphics_draw_line(ctx, GPoint(mid.x - 12, mid.y - 12), mid);
-    graphics_draw_line(ctx, mid, GPoint(mid.x + 12, mid.y - 12));
+    graphics_context_set_stroke_width(ctx, 4);
+    const GPoint mid = GPoint(x, h / 2 + dy);
+    graphics_draw_line(ctx, GPoint(x - 12, h / 2 - dy), mid);
+    graphics_draw_line(ctx, mid, GPoint(x + 12, h / 2 - dy));
     graphics_context_set_stroke_width(ctx, 1);
   }
   if (prv_should_provide_action_menu_for_item(data, item)) {

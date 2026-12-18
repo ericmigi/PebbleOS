@@ -26,6 +26,7 @@
 // Drawing functions
 ///////////////////////////////////////////////////////////
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 static GSize prv_get_frame_size(TimelineItemLayer *item_layer) {
   return item_layer->layer.bounds.size;
 }
@@ -166,26 +167,6 @@ PBL_T_STATIC void prv_handle_down_click(ClickRecognizerRef recognizer, void *con
   layer_mark_dirty(&item_layer->layer);
 }
 
-static void prv_handle_select_click(ClickRecognizerRef recognizer, void *context) {
-  TimelineItemLayer *item_layer = context;
-  TimelineItemActionGroup *action_group = &item_layer->item->action_group;
-  const uint8_t num_actions = action_group->num_actions;
-  ActionMenuLevel *root_level = timeline_actions_create_action_menu_root_level(
-      num_actions, 0, TimelineItemActionSourceTimeline);
-  for (int i = 0; i < num_actions; i++) {
-    timeline_actions_add_action_to_root_level(&action_group->actions[i], root_level);
-  }
-  const LayoutColors *colors = layout_get_colors((LayoutLayer *)item_layer->timeline_layout);
-  ActionMenuConfig config = {
-    .root_level = root_level,
-    .context = item_layer->item,
-    .colors.background = colors->bg_color,
-    .colors.foreground = colors->primary_color,
-  };
-  timeline_actions_push_action_menu(&config,
-                                    window_manager_get_window_stack(ModalPriorityNotification));
-}
-
 static void prv_handle_up_click(ClickRecognizerRef recognizer, void *context) {
   TimelineItemLayer *item_layer = (TimelineItemLayer *)context;
   const int16_t min_scroll = prv_get_min_scroll_offset(item_layer);
@@ -205,6 +186,59 @@ static void prv_handle_up_click(ClickRecognizerRef recognizer, void *context) {
     prv_update_scroll_offset(item_layer, current_scroll - SCROLL_AMOUNT, false);
   }
   layer_mark_dirty(&item_layer->layer);
+}
+
+#else
+static void prv_page(TimelineItemLayer *item_layer, int direction) {
+  ScrollLayer *scroll = &item_layer->scroll;
+  const int height = item_layer->layer.bounds.size.h;
+  const int limit = PBL_MAX(0, scroll_layer_get_content_size(scroll).h - height);
+  const int current = -scroll_layer_get_content_offset(scroll).y;
+  const int step = height - 128;
+  int target = current + direction * step;
+  if (direction > 0 && limit - target < 48) {
+    target = limit;
+  } else if (direction < 0 && target < 48) {
+    target = 0;
+  }
+  scroll_layer_set_content_offset(scroll, GPoint(0, -PBL_CLAMP(target, 0, limit)), false);
+}
+
+static void prv_handle_up_click(ClickRecognizerRef recognizer, void *context) {
+  prv_page(context, -1);
+}
+
+static void prv_handle_down_click(ClickRecognizerRef recognizer, void *context) {
+  prv_page(context, 1);
+}
+#endif
+
+static void prv_handle_select_click(ClickRecognizerRef recognizer, void *context) {
+  timeline_item_layer_show_actions(context);
+}
+
+void timeline_item_layer_show_actions(TimelineItemLayer *item_layer) {
+  TimelineItemActionGroup *action_group = &item_layer->item->action_group;
+  const uint8_t num_actions = action_group->num_actions;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (!num_actions) {
+    return;
+  }
+#endif
+  ActionMenuLevel *root_level = timeline_actions_create_action_menu_root_level(
+      num_actions, 0, TimelineItemActionSourceTimeline);
+  for (int i = 0; i < num_actions; i++) {
+    timeline_actions_add_action_to_root_level(&action_group->actions[i], root_level);
+  }
+  const LayoutColors *colors = layout_get_colors((LayoutLayer *)item_layer->timeline_layout);
+  ActionMenuConfig config = {
+    .root_level = root_level,
+    .context = item_layer->item,
+    .colors.background = colors->bg_color,
+    .colors.foreground = colors->primary_color,
+  };
+  timeline_actions_push_action_menu(&config,
+                                    window_manager_get_window_stack(ModalPriorityNotification));
 }
 
 static void prv_handle_back_click(ClickRecognizerRef recognizer, void *context) {
@@ -242,18 +276,30 @@ void timeline_item_layer_update_proc(Layer *layer, GContext *ctx) {
   const LayoutColors *colors = layout_get_colors((LayoutLayer *)item_layer->timeline_layout);
   graphics_context_set_fill_color(ctx, colors->bg_color);
   graphics_fill_rect(ctx, &layer->bounds);
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   prv_update_item(ctx, item_layer);
+#endif
 }
 
 void timeline_item_layer_init(TimelineItemLayer *item_layer, const GRect *frame) {
   *item_layer = (TimelineItemLayer){};
   layer_init(&item_layer->layer, frame);
   layer_set_update_proc(&item_layer->layer, timeline_item_layer_update_proc);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  scroll_layer_init(&item_layer->scroll, &item_layer->layer.bounds);
+  scroll_layer_set_shadow_hidden(&item_layer->scroll, true);
+  layer_add_child(&item_layer->layer, scroll_layer_get_layer(&item_layer->scroll));
+#else
   layer_set_clips(&item_layer->layer, false);
+#endif
 }
 
 void timeline_item_layer_deinit(TimelineItemLayer *item_layer) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  scroll_layer_deinit(&item_layer->scroll);
+#else
   property_animation_destroy(item_layer->animation);
+#endif
   layer_deinit(&item_layer->layer);
   if (item_layer->timeline_layout) {
     layout_destroy((LayoutLayer *)item_layer->timeline_layout);
@@ -277,5 +323,13 @@ void timeline_item_layer_set_item(TimelineItemLayer *item_layer, TimelineItem *i
   };
   item_layer->timeline_layout =
       (TimelineLayout *)layout_create(item_layer->item->header.layout, &config);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GSize frame = item_layer->layer.bounds.size;
+  const int height = PBL_MAX(frame.h, item_layer->timeline_layout->view_size.h);
+  scroll_layer_set_content_size(&item_layer->scroll, GSize(frame.w, height));
+
+  scroll_layer_add_child(&item_layer->scroll, (Layer *)item_layer->timeline_layout);
+#else
   layer_add_child(&item_layer->layer, (Layer *)item_layer->timeline_layout);
+#endif
 }

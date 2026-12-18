@@ -5,12 +5,16 @@
 
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/time.h>
+#include <pbl/services/clock.h>
 #include <pbl/services/time.h>
+#include <pbl/util/misc.h>
 
 #include <applib/ui/action_button.h>
 #include <applib/ui/app_window_stack.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/ui.h>
 #include <kernel/ui/modals/modal_manager.h>
+#include <shell/system_theme.h>
 
 void timeline_pin_window_set_item(TimelinePinWindow *pin_window, TimelineItem *item,
                                   time_t current_day) {
@@ -26,6 +30,61 @@ static Animation *prv_create_bounds_origin_animation(TimelinePinWindow *pin_wind
   return animation;
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static bool prv_header_tap(Window *window, GPoint point) {
+  TimelinePinWindow *pin = window_get_user_data(window);
+  if (point.x < window->layer.bounds.size.w - READER_BACK_WIDTH ||
+      !pin->item_detail_layer.item->action_group.num_actions) {
+    return false;
+  }
+  timeline_item_layer_show_actions(&pin->item_detail_layer);
+  return true;
+}
+
+static void prv_draw_reader_header(Layer *layer, GContext *ctx) {
+  TimelinePinWindow *pin = PBL_CONTAINER_OF(layer, TimelinePinWindow, layer);
+  char date[TIME_STRING_BUFFER_SIZE];
+  clock_get_month_named_date(date, sizeof(date), pin->item_detail_layer.item->header.timestamp);
+  const int width = layer->bounds.size.w;
+  const bool actions = pin->item_detail_layer.item->action_group.num_actions > 0;
+  const int title_width = width - (actions ? READER_BACK_WIDTH : 0);
+  menu_cell_draw_reader_header(ctx, layer, title_width, date);
+  RecognizerManager *manager = window_get_recognizer_manager(&pin->window);
+  if (manager && manager->window == &pin->window) {
+    manager->reader_header_tap = prv_header_tap;
+  }
+  if (actions) {
+    graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
+    graphics_fill_rect(ctx,
+                       &GRect(title_width, READER_MENU_HEADER_HEIGHT - 3, READER_BACK_WIDTH, 3));
+    for (int i = -1; i <= 1; ++i) {
+      graphics_fill_circle(
+          ctx, GPoint(width - READER_BACK_WIDTH / 2 + 13 * i, READER_MENU_HEADER_HEIGHT / 2 + 6),
+          4);
+    }
+  }
+}
+
+static void prv_draw_progress(Layer *layer, GContext *ctx) {
+  TimelinePinWindow *pin = PBL_CONTAINER_OF(layer, TimelinePinWindow, action_button_layer);
+  ScrollLayer *scroll = &pin->item_detail_layer.scroll;
+  const int height = layer->bounds.size.h;
+  const int content = scroll_layer_get_content_size(scroll).h;
+  if (content <= height) {
+    return;
+  }
+  const int thumb = PBL_MAX(24, height * height / content);
+  const int offset = -scroll_layer_get_content_offset(scroll).y;
+  const int top = PBL_CLAMP(offset, 0, content - height) * (height - thumb) / (content - height);
+  graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
+  graphics_fill_rect(ctx, &GRect(0, top, layer->bounds.size.w, thumb));
+}
+
+static void prv_scroll_changed(ScrollLayer *scroll, void *context) {
+  layer_mark_dirty(context);
+}
+#endif
+
 static void prv_pin_window_load(Window *window) {
   TimelinePinWindow *pin_window = window_get_user_data(window);
   Layer *window_layer = window_get_root_layer(window);
@@ -36,19 +95,33 @@ static void prv_pin_window_load(Window *window) {
   timeline_item_layer_set_click_config_onto_window(item_layer, window);
   layer_add_child(&pin_window->layer, &item_layer->layer);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GRect frame = item_layer->layer.frame;
+  layer_init(&pin_window->action_button_layer,
+             &GRect(window_layer->bounds.size.w - 8, frame.origin.y, 4, frame.size.h));
+  layer_set_update_proc(&pin_window->action_button_layer, prv_draw_progress);
+  scroll_layer_set_context(&item_layer->scroll, &pin_window->action_button_layer);
+  scroll_layer_set_callbacks(
+      &item_layer->scroll,
+      (ScrollLayerCallbacks){.content_offset_changed_handler = prv_scroll_changed});
+#else
   layer_init(&pin_window->action_button_layer, &window_layer->bounds);
   layer_set_clips(&pin_window->action_button_layer, false);
   pin_window->action_button_layer.update_proc = action_button_update_proc;
+#endif
   layer_add_child(&pin_window->layer, &pin_window->action_button_layer);
 
+  const LayoutColors *colors =
+      layout_get_colors((LayoutLayer *)pin_window->item_detail_layer.timeline_layout);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_update_proc(&pin_window->layer, prv_draw_reader_header);
+#else
   StatusBarLayer *status_layer = &pin_window->status_layer;
   status_bar_layer_init(status_layer);
   status_bar_layer_set_separator_mode(status_layer, StatusBarLayerSeparatorModeNone);
   layer_add_child(&pin_window->layer, &status_layer->layer);
-
-  const LayoutColors *colors =
-      layout_get_colors((LayoutLayer *)pin_window->item_detail_layer.timeline_layout);
   status_bar_layer_set_colors(status_layer, colors->bg_color, colors->primary_color);
+#endif
   window_set_background_color(window, colors->bg_color);
 
   // bounce back from the right
@@ -60,7 +133,9 @@ static void prv_pin_window_load(Window *window) {
 static void prv_pin_window_unload(Window *window) {
   TimelinePinWindow *pin_window = window_get_user_data(window);
   timeline_item_layer_deinit(&pin_window->item_detail_layer);
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   status_bar_layer_deinit(&pin_window->status_layer);
+#endif
   layer_deinit(&pin_window->action_button_layer);
   layer_deinit(&pin_window->layer);
 }
@@ -111,9 +186,16 @@ void timeline_pin_window_init(TimelinePinWindow *pin_window, TimelineItem *item,
 
   TimelineItemLayer *layer = &pin_window->item_detail_layer;
   GRect frame = window->layer.bounds;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  frame = grect_inset(frame, GEdgeInsets(READER_MENU_HEADER_HEIGHT + 20, 16, 16, 16));
+#else
   frame.origin.y += STATUS_BAR_LAYER_HEIGHT;
   frame.size.h -= STATUS_BAR_LAYER_HEIGHT;
+#endif
   timeline_item_layer_init(layer, &frame);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_clips(&layer->layer, true);
+#endif
   timeline_pin_window_set_item(pin_window, item, current_day);
 
   const LayoutColors *colors = layout_get_colors((LayoutLayer *)layer->timeline_layout);

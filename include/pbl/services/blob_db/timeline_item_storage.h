@@ -82,6 +82,10 @@ void timeline_item_storage_deinit(TimelineItemStorage *storage);
  */
 int timeline_item_storage_compact(TimelineItemStorage *storage);
 
+/** @brief Find the first child of a parent, optionally returning its ID. */
+bool timeline_item_storage_find_child(TimelineItemStorage *storage, const Uuid *parent_id,
+                                      Uuid *id);
+
 /**
  * @brief Check whether any item has a given parent.
  *
@@ -223,13 +227,13 @@ int timeline_item_storage_delete_with_parent(
  * @brief Find the earliest item that is not older than the maximum age.
  *
  * @param storage Storage.
- * @param[out] id_out UUID of the item.
+ * @param[out] item_out Header and attribute/action counts of the selected item.
  * @param filter_cb Optional filter.
  * @retval 0 Found.
  * @retval -ENOENT No matching item.
  * @return Other negative errno values on failure.
  */
-int timeline_item_storage_next_item(TimelineItemStorage *storage, Uuid *id_out,
+int timeline_item_storage_next_item(TimelineItemStorage *storage, TimelineItem *item_out,
                                     TimelineItemStorageFilterCallback filter_cb);
 
 /**

@@ -19,8 +19,9 @@
  * On the wire (BlobDB, Pebble Protocol) an attribute is a SerializedAttributeHeader followed by
  * @c length bytes of value: strings without terminator, integers little endian, string lists as
  * their serialized bytes and Uint32Lists as the struct. When deserializing, the title and subtitle
- * are truncated to 64 bytes, the body and string lists to 512 bytes and the subtitle template
- * string to 150 bytes. Attributes with an id this firmware does not know are skipped.
+ * are truncated to 64 bytes, string lists to 512 bytes and the subtitle template to 150 bytes.
+ * Bodies are limited to 512 bytes on watches and 2048 bytes on X4 Pro and Picco.
+ * Attributes with an id this firmware does not know are skipped.
  *
  * Building a list on the stack and reading it back:
  *
@@ -82,7 +83,7 @@ typedef enum {
   AttributeIdTitle = 1,
   /** (string) Auxiliary text shown under the title, at most 64 bytes. */
   AttributeIdSubtitle = 2,
-  /** (string) Body text of the view, at most 512 bytes. */
+  /** (string) Body text of the view, at most 512 bytes on watches or 2048 bytes on readers. */
   AttributeIdBody = 3,
   /** (resource id) Tiny icon, shown in the status bar or banner. */
   AttributeIdIconTiny = 4,

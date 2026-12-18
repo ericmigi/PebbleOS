@@ -34,10 +34,10 @@
 #define SCROLL_PX           512
 #define REPEATING_SCROLL_PX 512
 #else
-#define INITIAL_SCROLL_PX PBL_IF_RECT_ELSE(LAYOUT_BANNER_HEIGHT_RECT, LAYOUT_HEIGHT)
+#define INITIAL_SCROLL_PX   PBL_IF_RECT_ELSE(LAYOUT_BANNER_HEIGHT_RECT, LAYOUT_HEIGHT)
 
 // Max pixel scroll amount, paging height (LAYOUT_HEIGHT) for circular display
-#define SCROLL_PX PBL_IF_RECT_ELSE(48, LAYOUT_HEIGHT)
+#define SCROLL_PX           PBL_IF_RECT_ELSE(48, LAYOUT_HEIGHT)
 
 // Max pixel scroll for repeating scrolls (button is held)
 #define REPEATING_SCROLL_PX 24
@@ -63,7 +63,12 @@
 // Get within FUDGE_PX to the end of the layout on a scroll, and will
 // scroll the rest of the way.
 // Uses 0 for circular display to support paging
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Avoid a separate page for the last one or two lines. Keep at least 100 px of overlap.
+#define FUDGE_PX 80
+#else
 #define FUDGE_PX PBL_IF_RECT_ELSE(PEEK_PX, 0)
+#endif
 
 // Delay for the next scroll down to happen
 #define SCROLL_REPEAT_MS 200
@@ -1153,8 +1158,12 @@ static void prv_swap_ops_tap(void *w, GPoint point_on_screen) {
       prv_swap_touch_emit(swap, BUTTON_ID_BACK);
     } else if (point_on_screen.x >= PBL_DISPLAY_WIDTH - NOTIFICATION_ACTION_WIDTH) {
       prv_swap_touch_emit(swap, BUTTON_ID_SELECT);
-    } else if (PBL_ABS(point_on_screen.x - PBL_DISPLAY_WIDTH / 2) < 54) {
-      prv_swap_touch_emit(swap, BUTTON_ID_DOWN);
+    } else {
+      const int right = PBL_DISPLAY_WIDTH - NOTIFICATION_ACTION_WIDTH;
+      const bool down = point_on_screen.x >= right - NOTIFICATION_PAGE_WIDTH;
+      if (point_on_screen.x >= right - 2 * NOTIFICATION_PAGE_WIDTH) {
+        prv_swap_touch_emit(swap, down ? BUTTON_ID_DOWN : BUTTON_ID_UP);
+      }
     }
   }
 #else

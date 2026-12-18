@@ -10,9 +10,13 @@
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
 
-#define MAX_LENGTH_TITLE            (64)
-#define MAX_LENGTH_SUBTITLE         (64)
-#define MAX_LENGTH_BODY             (512)
+#define MAX_LENGTH_TITLE    (64)
+#define MAX_LENGTH_SUBTITLE (64)
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define MAX_LENGTH_BODY (2048)
+#else
+#define MAX_LENGTH_BODY (512)
+#endif
 #define MAX_LENGTH_ANCS_ACTION      (1)
 #define MAX_LENGTH_CANNED_RESPONSES (512)
 
@@ -121,6 +125,19 @@ static bool prv_deserialize_attribute(char **buffer, char *const buf_end, const 
       }
       *buffer += attr_length + 1;
       PBL_ASSERTN(*buffer <= buf_end);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      // Keep the packed buffer size, but never split a UTF-8 character.
+      if (attribute->id <= AttributeIdBody && attr_length < attribute->length && attr_length >= 3) {
+        size_t end = attr_length - 3;
+        while (end && ((*cursor)[end] & 0xc0) == 0x80) {
+          --end;
+        }
+        memcpy(notif_attr->cstring, *cursor, end);
+        memcpy(notif_attr->cstring + end, "...", 3);
+        memset(notif_attr->cstring + end + 3, 0, attr_length + 1 - (end + 3));
+        break;
+      }
+#endif
       memcpy(notif_attr->cstring, *cursor, attr_length);
       notif_attr->cstring[attr_length] = '\0';
       break;

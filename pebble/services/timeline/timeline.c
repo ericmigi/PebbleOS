@@ -10,6 +10,7 @@
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
+#include <pbl/pp/session.h>
 #include <pbl/services/activity/activity_insights.h>
 #include <pbl/services/blob_db/api.h>
 #include <pbl/services/blob_db/pin_db.h>
@@ -21,6 +22,7 @@
 #include <pbl/services/phone_call_util.h>
 #include <pbl/services/time.h>
 #include <pbl/services/timeline/actions_endpoint.h>
+#include <pbl/services/timeline/reminders.h>
 #include <pbl/services/timeline/timeline.h>
 #include <pbl/util/list.h>
 #include <pbl/util/math.h>
@@ -833,11 +835,112 @@ static void prv_open_app(AppInstallId install_id, uint32_t launch_code) {
   event_service_client_subscribe(&ctx->event_info);
 }
 
+#ifdef CONFIG_READER_TYPED_REPLY
+static bool prv_postpone_reader_reminder(TimelineItem *pin, const AttributeList *attributes) {
+  const time_t due = attributes ? attribute_get_uint32(attributes, AttributeIdTimestamp, 0) : 0;
+  TimelineItemId id;
+  TimelineItem reminder = {};
+  if (due <= pbl_realtime() || !reminder_db_find_child(&pin->header.id, &id) ||
+      reminder_db_read_item(&reminder, &id) != 0) {
+    return false;
+  }
+  bool saved = false;
+  const time_t previous = pin->header.timestamp;
+  pin->header.timestamp = due;
+  if (reminder.header.from_watch && uuid_equal(&reminder.header.parent_id, &pin->header.id) &&
+      timeline_add(pin)) {
+    reminder.header.timestamp = due;
+    reminder.header.reminded = false;
+    saved = reminders_insert(&reminder) == 0;
+    if (!saved) {
+      pin->header.timestamp = previous;
+      timeline_add(pin);
+    }
+  }
+  timeline_item_free_allocated_buffer(&reminder);
+  return saved;
+}
+
+static bool prv_complete_reader_reminder(TimelineItem *pin) {
+  // Keep the completed pin in history with only its Remove action.
+  TimelineItem done = *pin;
+  done.header.timestamp = pbl_realtime();
+  done.attr_list = (AttributeList){};
+  attribute_list_add_resource_id(&done.attr_list, AttributeIdIconTiny,
+                                 TIMELINE_RESOURCE_GENERIC_CONFIRMATION);
+  attribute_list_add_cstring(&done.attr_list, AttributeIdTitle,
+                             attribute_get_string(&pin->attr_list, AttributeIdTitle, ""));
+  attribute_list_add_cstring(&done.attr_list, AttributeIdSubtitle, "Completed");
+  done.action_group = (TimelineItemActionGroup){};
+  for (int i = 0; i < pin->action_group.num_actions; ++i) {
+    TimelineItemAction *action = &pin->action_group.actions[i];
+    if (action->type == TimelineItemActionTypeRemoteRemove) {
+      done.action_group.actions = action;
+      done.action_group.num_actions = 1;
+      break;
+    }
+  }
+  bool saved = timeline_add(&done);
+  attribute_list_destroy_list(&done.attr_list);
+  if (saved && reminder_db_delete_with_parent(&pin->header.id) != 0) {
+    timeline_add(pin);
+    saved = false;
+  }
+  return saved;
+}
+
+static bool prv_reader_reminder_action(const TimelineItem *item, TimelineItemActionType type,
+                                       const AttributeList *attributes) {
+  if (!item->header.from_watch ||
+      (item->header.type != TimelineItemTypePin && item->header.type != TimelineItemTypeReminder) ||
+      pbl_pp_session_has_capability(pbl_pp_session_get_system(), PBL_PP_CAP_REMINDERS_APP)) {
+    return false;
+  }
+  const Uuid *id =
+      item->header.type == TimelineItemTypePin ? &item->header.id : &item->header.parent_id;
+  TimelineItem pin = {};
+  if (pin_db_get(id, &pin) != 0) {
+    return false;
+  }
+  if (!pin.header.from_watch ||
+      !uuid_equal(&pin.header.parent_id, &(Uuid)UUID_REMINDERS_DATA_SOURCE)) {
+    timeline_item_free_allocated_buffer(&pin);
+    return false;
+  }
+  bool ok;
+  const char *message;
+  if (type == TimelineItemActionTypePostpone) {
+    ok = prv_postpone_reader_reminder(&pin, attributes);
+    message = "Postponed";
+  } else {
+    const bool complete = type == TimelineItemActionTypeComplete;
+    ok = complete ? prv_complete_reader_reminder(&pin) : timeline_remove(id);
+    message = complete ? "Completed" : "Removed";
+    // Deleting the earliest pending alert must arm the next one.
+    reminders_update_timer();
+  }
+  timeline_item_free_allocated_buffer(&pin);
+  prv_put_notification_action_result(
+      &item->header.id, ok ? message : "Could not update reminder",
+      ok ? TIMELINE_RESOURCE_GENERIC_CONFIRMATION : TIMELINE_RESOURCE_GENERIC_WARNING,
+      ok ? ActionResultTypeSuccess : ActionResultTypeFailure);
+  return true;
+}
+#endif
+
 void timeline_invoke_action(const TimelineItem *item, const TimelineItemAction *action,
                             const AttributeList *attributes) {
   char uuid_buffer[UUID_STRING_BUFFER_LENGTH];
   uuid_to_string(&item->header.parent_id, uuid_buffer);
 
+#ifdef CONFIG_READER_TYPED_REPLY
+  if ((action->type == TimelineItemActionTypeComplete ||
+       action->type == TimelineItemActionTypePostpone ||
+       action->type == TimelineItemActionTypeRemoteRemove) &&
+      prv_reader_reminder_action(item, action->type, attributes)) {
+    return;
+  }
+#endif
   switch (action->type) {
     case TimelineItemActionTypeOpenWatchApp: {
       // find parent app

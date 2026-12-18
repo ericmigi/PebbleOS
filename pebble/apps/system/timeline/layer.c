@@ -6,12 +6,16 @@
 #include "animations.h"
 #include "model.h"
 #include "relbar.h"
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#include "timeline.h"
+#endif
 
 #include <stdint.h>
 #include <time.h>
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
+#include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
 #include <pbl/services/clock.h>
 #include <pbl/services/timeline/layout_layer.h>
@@ -117,7 +121,9 @@ static const TimelineLayerStyle *const s_styles[NumPreferredContentSizes] = {
 };
 
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
+enum { READER_DATE_GAP = 64 };
 static const TimelineLayerStyle s_reader_style = {
+  .past_thin_pin_margin = READER_DATE_GAP,
   .sidebar_arrow_size = {16, 32},
   .sidebar_width = 62,
   .past_top_margin = READER_MENU_HEADER_HEIGHT + 24,
@@ -238,7 +244,11 @@ static int16_t prv_get_height_offset(TimelineLayer *layer, const TimelineLayerSt
     case 1:
       return style->future_top_margin;
     case 2:
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      return style->future_top_margin + style->fat_pin_height + READER_DATE_GAP;
+#else
       return style->future_top_margin + style->fat_pin_height;
+#endif
     default:
       return style->future_top_margin + 3 * style->fat_pin_height;
   }
@@ -391,6 +401,14 @@ static void prv_set_layouts_to_final_position(TimelineLayer *layer) {
 }
 
 static void prv_hide_non_current_day_items(TimelineLayer *layer) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep both dates visible. The reader has space for the divider and the next pin.
+  if (layer->layouts[1]) {
+    layer->current_day = layer->layouts[1]->info->current_day;
+  }
+  layer_mark_dirty(&layer->layer);
+  return;
+#endif
   for (int i = 0; i < TIMELINE_NUM_ITEMS_IN_TIMELINE_LAYER; i++) {
     TimelineLayout *layout = layer->layouts[i];
     TimelineIterState *state = timeline_model_get_iter_state(i - 1);
@@ -713,6 +731,36 @@ static void prv_draw_round_flip(GContext *ctx, const GRect *layer_bounds, const 
 }
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static time_t prv_reader_draw_dates(TimelineLayer *layer, GContext *ctx, int width) {
+  const bool past = layer->scroll_direction == TimelineScrollDirectionUp;
+  const int upper = past ? 2 : 1;
+  const int lower = past ? 1 : 2;
+  if (!layer->layouts[upper] || !layer->layouts[lower]) {
+    return layer->current_day;
+  }
+  const time_t first = layer->layouts[upper]->info->current_day;
+  const time_t second = layer->layouts[lower]->info->current_day;
+  const int middle = prv_get_height_offset(layer, &s_reader_style, lower) - READER_DATE_GAP / 2;
+  const int inset = s_reader_style.left_margin;
+  graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
+  int line_start = inset;
+  if (first != second) {
+    char date[TIME_STRING_BUFFER_SIZE];
+    clock_get_month_named_abbrev_date(date, sizeof(date), second);
+    const GFont font = system_theme_get_font(TextStyleFont_MenuCellSubtitle);
+    const int height = fonts_get_font_height(font);
+    const int top = middle - height / 2 - fonts_get_font_cap_offset(font);
+    graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+    graphics_draw_text(ctx, date, font, GRect(inset, top, 144, height + 4),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+    line_start += 152;
+  }
+  graphics_fill_rect(ctx, &GRect(line_start, middle, width - inset - line_start, 2));
+  return first;
+}
+#endif
+
 static void prv_update_proc(struct Layer *layer, GContext *ctx) {
   TimelineLayer *timeline_layer = (TimelineLayer *)layer;
   const GRect *bounds = &layer->bounds;
@@ -737,7 +785,13 @@ static void prv_update_proc(struct Layer *layer, GContext *ctx) {
     peek_animations_draw_timeline_speed_lines(ctx, offset);
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Empty peeks start with a full-screen sidebar. Leave space for the heading and Back.
+  const bool empty = timeline_model_is_empty();
+  const int16_t sidebar_width = empty ? 0 : timeline_layer->sidebar_width;
+#else
   const int16_t sidebar_width = timeline_layer->sidebar_width;
+#endif
   const int16_t sidebar_x =
       timeline_layer_sidebar_is_on_right() ? (bounds->size.w - sidebar_width) : 0;
   const GRect sidebar_rect = GRect(sidebar_x, 0, sidebar_width, bounds->size.h);
@@ -762,16 +816,44 @@ static void prv_update_proc(struct Layer *layer, GContext *ctx) {
   const TimelineLayerStyle *style = prv_get_style();
   const GSize arrow_size = style->sidebar_arrow_size;
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-  if (sidebar_width == style->sidebar_width) {
+  if (sidebar_width == style->sidebar_width || empty) {
     const char *heading = timeline_layer->scroll_direction == TimelineScrollDirectionUp
                               ? pbl_i18n_noop("Timeline Past")
                               : pbl_i18n_noop("Timeline");
     GPoint *origin = &ctx->draw_state.drawing_box.origin;
     const int offset = sidebar_on_right ? 0 : sidebar_width;
     origin->x += offset;
-    menu_cell_draw_reader_header(ctx, layer, bounds->size.w - sidebar_width,
-                                 pbl_i18n_get(heading, layer));
+    const int width = bounds->size.w - sidebar_width;
+    const int date_width = empty ? 0 : 132;
+    menu_cell_draw_reader_header(ctx, layer, width - date_width, pbl_i18n_get(heading, layer));
+    if (!empty) {
+      char date[TIME_STRING_BUFFER_SIZE];
+      const time_t upper_day = prv_reader_draw_dates(timeline_layer, ctx, width);
+      clock_get_month_named_abbrev_date(date, sizeof(date), upper_day);
+      const GFont font = system_theme_get_font(TextStyleFont_MenuCellSubtitle);
+      const int height = fonts_get_font_height(font);
+      const int top = (READER_MENU_HEADER_HEIGHT - height) / 2 - fonts_get_font_cap_offset(font);
+      graphics_draw_text(ctx, date, font,
+                         GRect(width - date_width, top, date_width - 16, height + 4),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+      graphics_fill_rect(ctx,
+                         &GRect(width - date_width, READER_MENU_HEADER_HEIGHT - 3, date_width, 3));
+    }
     origin->x -= offset;
+    Window *window = layer_get_window(layer);
+    RecognizerManager *manager = window_get_recognizer_manager(window);
+    if (manager && manager->window == window) {
+      manager->reader_content_tap = timeline_reader_tap;
+    }
+  }
+  if (empty) {
+    char date[TIME_STRING_BUFFER_SIZE];
+    clock_get_month_named_date(date, sizeof(date), pbl_realtime());
+    graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+    graphics_draw_text(ctx, date, fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                       GRect(20, bounds->size.h / 2 + 82, bounds->size.w - 40, 54),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+    return;
   }
   const int16_t arrow_base_center_y = style->future_top_margin + 22;
 #else
@@ -834,6 +916,7 @@ void timeline_layer_set_prev_item(TimelineLayer *layer, int index) {
   }
   prv_create_layout(layer, iter_state, s_nonvisible_items[0]);
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   if (iter_state->current_day != layer->current_day) {
     // we moved back to an item from the previous day, display the day separator
     // by first hiding the pin of the "last" day that is about to come in and placing it there
@@ -845,6 +928,7 @@ void timeline_layer_set_prev_item(TimelineLayer *layer, int index) {
     // continue to hide the day separator
     layer_set_hidden((Layer *)&layer->day_separator, true);
   }
+#endif
 }
 
 bool timeline_layer_should_animate_day_separator(TimelineLayer *layer) {

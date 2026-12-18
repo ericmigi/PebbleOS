@@ -71,6 +71,9 @@ bool alerts_should_enable_backlight_for_type(AlertType type) {
 }
 
 bool alerts_should_vibrate_for_type(AlertType type) {
+#ifdef CONFIG_EINK_NO_VIBRATION
+  return false;
+#endif
   if (do_not_disturb_is_active() && !(alerts_preferences_dnd_get_mask() & type)) {
     PBL_LOG_DBG("Alert vibe suppressed: type=%d, DND", type);
     return false;

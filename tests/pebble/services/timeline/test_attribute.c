@@ -807,3 +807,48 @@ void test_attribute__weather_pin_kind_deserializes(void) {
   cl_assert_equal_i(result.num_attributes, 2);
   cl_assert_equal_i(attribute_get_uint8(&result, AttributeIdWeatherPinKind, 0), 2);
 }
+
+void test_attribute__capped_body_keeps_following_attribute(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  enum {
+    limit = 2048
+  };
+#else
+  enum {
+    limit = 512
+  };
+#endif
+  char body[limit + 13];
+  memset(body, 'x', sizeof(body) - 1);
+  body[sizeof(body) - 1] = '\0';
+  // The ellipsis would start in the middle of this four-byte character.
+  memcpy(body + limit - 5, "\xf0\x9f\x8c\xb1", 4);
+  Attribute src[] = {
+    {.id = AttributeIdBody, .cstring = body},
+    {.id = AttributeIdAppName, .cstring = "Mail"},
+  };
+  AttributeList list = {.num_attributes = 2, .attributes = src};
+  uint8_t serialized[limit + 38];
+  const size_t size = attribute_list_serialize(&list, serialized, serialized + sizeof(serialized));
+  const uint8_t *cursor = serialized;
+  const uint8_t *end = serialized + size;
+  char storage[limit + 1 + sizeof("Mail")];
+  memset(storage, 0xcc, sizeof(storage));
+  cl_assert_equal_i(attribute_get_buffer_size_for_serialized_attributes(2, &cursor, end),
+                    sizeof(storage));
+  Attribute dst[2] = {};
+  AttributeList result = {.num_attributes = 2, .attributes = dst};
+  cursor = serialized;
+  char *buffer = storage;
+  cl_assert(attribute_deserialize_list(&buffer, storage + sizeof(storage), &cursor, end, &result));
+  cl_assert(cursor == end);
+  cl_assert(buffer == storage + sizeof(storage));
+  cl_assert_equal_s(dst[1].cstring, "Mail");
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  cl_assert_equal_m(dst[0].cstring, body, limit - 5);
+  cl_assert_equal_m(dst[0].cstring + limit - 5, "...\0\0", 6);
+#else
+  cl_assert_equal_m(dst[0].cstring, body, 512);
+  cl_assert_equal_i(dst[0].cstring[512], 0);
+#endif
+}

@@ -396,6 +396,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
     .extent.node.type = LayoutNodeType_Constructor,
     .constructor = prv_construct_if_not_recurring,
   };
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   static const LayoutNodeTextAttributeConfig s_glance_title_config = {
     .attr_id = AttributeIdTitle,
     .text.style = LayoutContentSize_Auto,
@@ -417,11 +418,12 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
     .text.style_font = TextStyleFont_Header,
     .text.fixed_lines = 1, // glance location fixed lines
   };
+#endif
   static const LayoutNodeConstructorConfig s_digit_config = {
     .extent.node.type = LayoutNodeType_Constructor,
     .constructor = prv_day_node_constructor,
   };
-  static const LayoutNodeConfig s_page_break_config = {
+  [[maybe_unused]] static const LayoutNodeConfig s_page_break_config = {
     .type = LayoutNodeType_TimelinePageBreak,
   };
   static const LayoutNodeTextAttributeConfig s_title_config = {
@@ -505,6 +507,12 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   static const LayoutNodeConfig *const s_vertical_config_nodes[] = {
 #if PBL_RECT
     &s_horizontal_config.container.extent.node,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    // Keep the calendar icon and times, then show the full event without a duplicate glance.
+    &s_digit_config.extent.node,
+    &s_title_config.text.extent.node,
+    &s_location_config.text.extent.node,
+#else
     &s_glance_title_config.text.extent.node,
     &s_glance_location_config.text.extent.node,
     &s_digit_config.extent.node,
@@ -513,6 +521,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
     &s_location_config.text.extent.node,
     &s_start_time_with_icon_config.extent.node,
     &s_end_time_with_icon_config.extent.node,
+#endif
     &s_body_config.text.extent.node,
     &s_sender_config.text.extent.node,
 #else

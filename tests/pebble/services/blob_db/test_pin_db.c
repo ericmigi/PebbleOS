@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <errno.h>
 #include <stdio.h>
 
 #include <pbl/services/blob_db/pin_db.h>
@@ -193,4 +194,26 @@ void test_pin_db__flush_keeps_watch_pins(void) {
   TimelineItem item;
   cl_must_pass(pin_db_read_item_header(&item, &watch_item.header.id));
   cl_assert(item.header.from_watch);
+}
+
+static bool prv_skip_first(SerializedTimelineItemHeader *header, void *context) {
+  return !uuid_equal(&header->common.id, &item1.header.id);
+}
+
+void test_pin_db__next_header_keeps_selected_record(void) {
+  TimelineItem result = {};
+  cl_assert_equal_i(-ENOENT, pin_db_next_item_header(&result, nullptr));
+  SerializedTimelineItemHeader later = {.common = item2.header};
+  SerializedTimelineItemHeader earlier = {.common = item1.header};
+  earlier.common.dismissed = true;
+  cl_assert_equal_i(0, pin_db_insert((uint8_t *)&later.common.id, sizeof(Uuid), (uint8_t *)&later,
+                                     sizeof(later)));
+  cl_assert_equal_i(0, pin_db_insert((uint8_t *)&earlier.common.id, sizeof(Uuid),
+                                     (uint8_t *)&earlier, sizeof(earlier)));
+  cl_assert_equal_i(0, pin_db_next_item_header(&result, nullptr));
+  cl_assert(uuid_equal(&result.header.id, &item1.header.id));
+  cl_assert(result.header.dismissed);
+  cl_assert_equal_i(0, pin_db_next_item_header(&result, prv_skip_first));
+  cl_assert(uuid_equal(&result.header.id, &item2.header.id));
+  cl_assert(!result.header.dismissed);
 }

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <pbl/services/time.h>
+#include <pbl/util/time.h>
 #include <pbl/util/units.h>
 
 #include <clar.h>
@@ -106,4 +107,35 @@ void test_clock_time__day_helpers(void) {
   cl_assert(time_util_range_spans_day(SUMMER_UTC - PBL_SEC_PER_HOUR, SUMMER_UTC + PBL_SEC_PER_DAY,
                                       SUMMER_UTC));
   cl_assert(!time_util_range_spans_day(SUMMER_UTC, SUMMER_UTC + PBL_SEC_PER_HOUR, SUMMER_UTC));
+}
+
+void test_clock_time__midnight_matches_calendar_conversion(void) {
+  const time_t samples[] = {
+    DST_START - 1,
+    DST_START,
+    DST_END - 1,
+    DST_END,
+    SUMMER_UTC,
+    WINTER_UTC,
+    SUMMER_UTC - 5 * PBL_SEC_PER_HOUR - 1,
+    SUMMER_UTC - 5 * PBL_SEC_PER_HOUR,
+  };
+  for (int zone = 0; zone < 2; ++zone) {
+    if (zone) {
+      const TimezoneInfo tz = {
+        .tm_zone = "LHST",
+        .dst_id = DSTID_LORDHOWE,
+        .tm_gmtoff = 10 * PBL_SEC_PER_HOUR + 30 * PBL_SEC_PER_MIN,
+        .dst_start = DST_START,
+        .dst_end = DST_END,
+      };
+      time_util_update_timezone(&tz, 0, 0);
+    }
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+      struct pbl_tm tm;
+      pbl_localtime_r(&samples[i], &tm);
+      tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+      cl_assert_equal_i(time_util_get_midnight_of(samples[i]), pbl_mktime(&tm));
+    }
+  }
 }

@@ -32,6 +32,7 @@
 #define LAYOUT_BANNER_HEIGHT_RECT  84
 #define NOTIFICATION_FOOTER_HEIGHT 72
 #define NOTIFICATION_ACTION_WIDTH  176
+#define NOTIFICATION_PAGE_WIDTH    72
 #else
 #define LAYOUT_BANNER_HEIGHT_RECT                                                               \
   PREFERRED_CONTENT_SIZE_SWITCH(                                                                \

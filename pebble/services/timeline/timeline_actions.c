@@ -50,7 +50,22 @@
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
 
+#ifdef CONFIG_READER_TYPED_REPLY
+#include <stdio.h>
+
+#include <applib/fonts/fonts.h>
+#include <applib/graphics/graphics.h>
+#include <applib/graphics/text.h>
+#include <applib/ui/menu_cell_layer.h>
+#include <apps/system/chat/x4_ios_keyboard.h>
+#include <shell/system_theme.h>
+#endif
+
 #define FAST_LINK_TIMEOUT_S 10
+
+#if defined(CONFIG_MIC) && !defined(CONFIG_EINK_NO_MIC)
+#define TIMELINE_VOICE_REPLY
+#endif
 
 static struct pbl_bt_responsiveness_req s_response_time_req;
 
@@ -58,7 +73,7 @@ typedef struct {
   void *action_data;
   void *context;
   ActionMenu *action_menu;
-#ifdef CONFIG_MIC
+#ifdef TIMELINE_VOICE_REPLY
   VoiceWindow *voice_window;
 #endif
   EventServiceInfo event_service_info;
@@ -69,6 +84,9 @@ typedef struct ActionResultData {
   ActionMenu *action_menu;
   ProgressWindow *progress_window; //!< For showing progress of long requests
   VoiceResponseData *voice_data;
+#ifdef CONFIG_READER_TYPED_REPLY
+  char *typed_response;
+#endif
   bool standalone_action; //!< This action was performed without a previous action menu
 
   struct {
@@ -99,6 +117,9 @@ typedef struct TimelineActionMenu {
   TimelineItem *item;
   ActionResultData *action_result;
   ActionMenuDidCloseCb did_close;
+#ifdef CONFIG_READER_TYPED_REPLY
+  RecognizerManager *keyboard_manager;
+#endif
 } TimelineActionMenu;
 
 static void prv_subscribe_to_action_results_and_timeouts(ActionResultData *data,
@@ -122,7 +143,7 @@ static WindowStack *prv_get_window_stack(ActionResultData *data) {
 
 static void prv_cleanup_voice_data(VoiceResponseData *data) {
   event_service_client_unsubscribe(&data->event_service_info);
-#ifdef CONFIG_MIC
+#ifdef TIMELINE_VOICE_REPLY
   voice_window_destroy(data->voice_window);
 #endif
   // Free the copied TimelineItem that was created in prv_start_voice_reply()
@@ -177,6 +198,9 @@ static void prv_cleanup_action_result(ActionResultData *data, bool succeeded) {
 
   event_service_client_unsubscribe(&data->event_service_info);
   prv_cancel_response_timer(data);
+#ifdef CONFIG_READER_TYPED_REPLY
+  applib_free(data->typed_response);
+#endif
   applib_free(data);
 }
 
@@ -265,10 +289,22 @@ static bool prv_show_result_window_with_progress(ActionResultData *data,
   return true;
 }
 
+#ifdef CONFIG_READER_TYPED_REPLY
+static bool prv_reply_recover(ActionResultData *data, bool timed_out);
+#endif
+
 static void prv_timeout_handler(void *context) {
   ActionResultData *data = context;
   // we failed to perform action since we timed out.
   const char *msg = pbl_i18n_noop("Failed");
+#ifdef CONFIG_READER_TYPED_REPLY
+  if (prv_reply_recover(data, true)) {
+    return;
+  }
+  if (data->typed_response) {
+    msg = "Reply not confirmed";
+  }
+#endif
   const bool succeeded = false;
   PBL_LOG_WRN("Timed out waiting for action result");
   prv_show_result_window_with_progress(data, TIMELINE_RESOURCE_GENERIC_WARNING, msg, succeeded);
@@ -433,6 +469,16 @@ static void prv_action_handle_response(PebbleEvent *e, void *context) {
 
   PebbleSysNotificationActionResult *action_result = e->sys_notification.action_result;
 
+#ifdef CONFIG_READER_TYPED_REPLY
+  if (data->typed_response && action_result && data->chaining_data.notif &&
+      !uuid_equal(&action_result->id, &data->chaining_data.notif->header.id)) {
+    return;
+  }
+  if ((!action_result || action_result->type == ActionResultTypeFailure) &&
+      prv_reply_recover(data, !action_result)) {
+    return;
+  }
+#endif
   if (action_result == nullptr ||
       (data->response.ignore_failures && action_result->type != ActionResultTypeSuccess)) {
     const bool success = false;
@@ -696,6 +742,10 @@ void timeline_actions_invoke_action(const TimelineItemAction *action, const Time
 }
 
 static void prv_push_dismiss_first_use_dialog(ActionMenu *action_menu) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // The reader presents Dismiss All in Actions. Holding Select requires a watch button.
+  return;
+#else
   if (alerts_preferences_check_and_set_first_use_complete(FirstUseSourceDismiss)) {
     return;
   }
@@ -712,6 +762,7 @@ static void prv_push_dismiss_first_use_dialog(ActionMenu *action_menu) {
       RESOURCE_ID_ACTION_BAR_ICON_CHECK, expandable_dialog_close_cb);
   pbl_i18n_free(tutorial_msg, action_menu);
   expandable_dialog_push(first_use_dialog, action_menu->window.parent_window_stack);
+#endif
 }
 
 static void prv_action_menu_cb(ActionMenu *action_menu, const ActionMenuItem *item, void *context) {
@@ -744,7 +795,7 @@ static void prv_action_menu_cb(ActionMenu *action_menu, const ActionMenuItem *it
   prv_invoke_action(action_menu, action, pin, item->label);
 }
 
-#ifdef CONFIG_MIC
+#ifdef TIMELINE_VOICE_REPLY
 static void prv_invoke_voice_response(VoiceResponseData *voice_data, char *transcription) {
   // This is a bit of a hack, but we need all the behaviour of timeline_actions_invoke_action and
   // this allows voice responses to be used for other types of responses (i.e. ANCS in the future)
@@ -823,7 +874,7 @@ static ActionMenuLevel *prv_create_emoji_level_from_action(ActionMenuLevel *pare
   return emoji_level;
 }
 
-#ifdef CONFIG_MIC
+#ifdef TIMELINE_VOICE_REPLY
 static void prv_handle_voice_transcription_result(PebbleEvent *e, void *context) {
   DictationSessionStatus status = e->dictation.result;
   char *transcription = e->dictation.text;
@@ -839,7 +890,7 @@ static void prv_handle_voice_transcription_result(PebbleEvent *e, void *context)
 }
 #endif
 
-#ifdef CONFIG_MIC
+#ifdef TIMELINE_VOICE_REPLY
 static void prv_start_voice_reply(ActionMenu *action_menu, const ActionMenuItem *item,
                                   void *context) {
   TimelineActionMenu *timeline_action_menu = context;
@@ -872,7 +923,355 @@ static void prv_start_voice_reply(ActionMenu *action_menu, const ActionMenuItem 
 }
 #endif
 
+#ifdef CONFIG_READER_TYPED_REPLY
+typedef struct {
+  ActionMenu *menu;
+  Layer *layer;
+  const TimelineItemAction *action;
+  TimelineItem *notification;
+  enum {
+    ReplyEditing,
+    ReplySending,
+    ReplyFailed,
+    ReplyUnconfirmed
+  } state;
+  bool reading;
+  int page;
+  int last_page;
+  char text[X4_REPLY_CAPACITY];
+} TypedReply;
+
+static void prv_reply_dirty(void) {
+  TypedReply *reply = x4_ios_kb_context();
+  if (reply) {
+    layer_mark_dirty(reply->layer);
+  }
+}
+
+static void prv_reply_clicks(void *context);
+
+static bool prv_reply_recover(ActionResultData *data, bool timed_out) {
+  if (!data->typed_response || !data->action_menu) {
+    return false;
+  }
+  TimelineActionMenu *actions = action_menu_get_context(data->action_menu);
+  TypedReply *reply = x4_ios_kb_context();
+  if (!actions->keyboard_manager || actions->action_result != data || !reply ||
+      reply->menu != data->action_menu) {
+    return false;
+  }
+  // Release the completed request without closing the menu that owns the draft.
+  actions->action_result = nullptr;
+  data->action_menu = nullptr;
+  prv_cleanup_action_result(data, false);
+  reply->state = timed_out ? ReplyUnconfirmed : ReplyFailed;
+  window_set_click_config_provider(&reply->menu->window, prv_reply_clicks);
+  prv_reply_dirty();
+  return true;
+}
+
+enum {
+  ReplyEditY = 636,
+  ReplyEditHeight = 84,
+  ReplyFooter = 80,
+  ReplyReadWidth = 144
+};
+
+static void prv_reply_read(TypedReply *reply, GContext *ctx, const AttributeList *attrs) {
+  const GSize size = reply->layer->bounds.size;
+  const int bottom = size.h - ReplyFooter;
+  const int width = size.w - 48;
+  const char *fields[] = {
+    attribute_get_string(attrs, AttributeIdTitle, "Message"),
+    attribute_get_string(attrs, AttributeIdSubtitle, ""),
+    attribute_get_string(attrs, AttributeIdBody, "")
+  };
+  const GFont fonts[] = {
+    fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+    fonts_get_system_font(FONT_KEY_GOTHIC_18)
+  };
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  const int top = READER_MENU_HEADER_HEIGHT + 16;
+  int page = 0;
+  int page_bottom = bottom;
+  int y = top;
+  for (unsigned i = 0; i < PBL_ARRAY_SIZE(fields); ++i) {
+    if (!fields[i][0]) {
+      continue;
+    }
+    const int h = graphics_text_layout_get_text_height(
+        ctx, fields[i], fonts[i], width, GTextOverflowModeWordWrap, GTextAlignmentLeft);
+    const int line = fonts_get_font_height(fonts[i]);
+    // Break on whole lines. Keep the original text and wrapping when a field spans pages.
+    int used = 0;
+    while (used < h) {
+      if (y + line > bottom - 8) {
+        y = top;
+        ++page;
+      }
+      const int available = (bottom - 8 - y) / line * line;
+      const int chunk = PBL_MIN(h - used, available);
+      if (page == reply->page) {
+        if (used + chunk < h) {
+          page_bottom = y + chunk;
+        }
+        graphics_draw_text(ctx, fields[i], fonts[i], GRect(24, y - used, width, h + 4),
+                           GTextOverflowModeWordWrap, GTextAlignmentLeft, nullptr);
+      }
+      y += chunk;
+      used += chunk;
+    }
+    y += 12;
+  }
+  reply->last_page = page;
+  graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+  graphics_fill_rect(ctx, &GRect(0, 0, size.w, top));
+  graphics_fill_rect(ctx, &GRect(0, page_bottom, size.w, size.h - page_bottom));
+  menu_cell_draw_reader_header(ctx, reply->layer, size.w, "Message");
+  if (page) {
+    char number[32];
+    snprintf(number, sizeof(number), "%d / %d", reply->page + 1, page + 1);
+    graphics_draw_text(ctx, number, fonts[2], GRect(size.w - 168, 24, 144, 52),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+  }
+  graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
+  graphics_fill_rect(ctx, &GRect(0, bottom, size.w, 3));
+  const char *labels[] = {
+    reply->page ? "Previous" : "", "Reply", reply->page < reply->last_page ? "Next" : ""
+  };
+  for (unsigned i = 0; i < PBL_ARRAY_SIZE(labels); ++i) {
+    graphics_draw_text(ctx, labels[i], fonts[1], GRect(i * size.w / 3, bottom + 18, size.w / 3, 52),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  }
+}
+
+static void prv_reply_draw(Layer *layer, GContext *ctx) {
+  TypedReply *reply = layer_get_data(layer);
+  const GRect bounds = layer->bounds;
+  const AttributeList *attrs = &reply->notification->attr_list;
+  graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+  graphics_fill_rect(ctx, &bounds);
+  if (reply->state != ReplyEditing) {
+    const bool sending = reply->state == ReplySending;
+    const bool uncertain = reply->state == ReplyUnconfirmed;
+    const char *title = sending     ? "Sending reply…"
+                        : uncertain ? "Delivery unknown"
+                                    : "Reply failed";
+    graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+    graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(16, 100, bounds.size.w - 32, 66), GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentCenter, nullptr);
+    if (!sending) {
+      const char *hint =
+          uncertain ? "Check your phone before sending again." : "Your draft is still here.";
+      graphics_draw_text(ctx, hint, fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                         GRect(28, 185, bounds.size.w - 56, 114), GTextOverflowModeWordWrap,
+                         GTextAlignmentCenter, nullptr);
+      graphics_context_set_fill_color(ctx, system_theme_get_fg_color());
+      graphics_fill_round_rect(ctx, &GRect(56, ReplyEditY, bounds.size.w - 112, ReplyEditHeight),
+                               16, GCornersAll);
+      graphics_context_set_text_color(ctx, system_theme_get_bg_color());
+      graphics_draw_text(ctx, "Edit reply", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                         GRect(56, ReplyEditY + 20, bounds.size.w - 112, 50),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+      graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+    }
+    graphics_draw_text(ctx, reply->text, fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                       GRect(32, sending ? 212 : 310, bounds.size.w - 64, sending ? 490 : 300),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+    return;
+  }
+  if (reply->reading) {
+    prv_reply_read(reply, ctx, attrs);
+    return;
+  }
+  menu_cell_draw_reader_header(ctx, layer, bounds.size.w, "Reply");
+  graphics_draw_text(ctx, "Read", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(bounds.size.w - ReplyReadWidth, 24, ReplyReadWidth - 20, 52),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  graphics_draw_text(ctx, attribute_get_string(attrs, AttributeIdTitle, "Message"),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                     GRect(24, 102, bounds.size.w - 48, 58), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentLeft, nullptr);
+  const char *subject = attribute_get_string(attrs, AttributeIdSubtitle, "");
+  const int bottom = bounds.size.h - X4_IOS_KB_LOGICAL_H - x4_ios_kb_extra_height() - 10;
+  int top = 164;
+  if (subject[0] && bottom - top >= 48) {
+    graphics_draw_text(ctx, subject, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(24, top, bounds.size.w - 48, 46), GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentLeft, nullptr);
+    top += 50;
+  }
+  if (bottom - top >= 44) {
+    graphics_draw_text(ctx, attribute_get_string(attrs, AttributeIdBody, ""),
+                       fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                       GRect(24, top, bounds.size.w - 48, bottom - top),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  }
+  x4_ios_kb_draw(ctx, gcolor_equal(system_theme_get_bg_color(), GColorBlack));
+}
+
+static void prv_reply_remove(TypedReply *reply) {
+  TimelineActionMenu *actions = action_menu_get_context(reply->menu);
+  actions->keyboard_manager->keyboard_touch = nullptr;
+  actions->keyboard_manager->keyboard_window = nullptr;
+  actions->keyboard_manager = nullptr;
+  x4_ios_kb_close();
+  timeline_item_destroy(reply->notification);
+  layer_destroy(reply->layer);
+}
+
+static void prv_reply_cancel(void) {
+  TypedReply *reply = x4_ios_kb_context();
+  ActionMenu *menu = reply->menu;
+  prv_reply_remove(reply);
+  action_menu_unfreeze(menu);
+}
+
+static void prv_reply_send(void) {
+  TypedReply *reply = x4_ios_kb_context();
+  if (reply->state != ReplyEditing || !reply->text[strspn(reply->text, " ")]) {
+    return;
+  }
+  char *text = applib_malloc(strlen(reply->text) + 1);
+  if (!text) {
+    reply->state = ReplyFailed;
+    prv_reply_dirty();
+    return;
+  }
+  strcpy(text, reply->text);
+  ActionResultData *result =
+      prv_invoke_remote_action(reply->menu, reply->action, reply->notification, text);
+  if (!result) {
+    applib_free(text);
+    reply->state = ReplyFailed;
+    prv_reply_dirty();
+    return;
+  }
+  result->typed_response = text;
+  // Keep the reply visible without the animated progress bar. Preserve its 1 + 5 s timeout.
+  prv_cancel_response_timer(result);
+  result->response.timer =
+      evented_timer_register(6 * PBL_MSEC_PER_SEC, false, prv_timeout_handler, result);
+  reply->state = ReplySending;
+  prv_reply_dirty();
+}
+
+static void prv_reply_button(ButtonId button) {
+  TypedReply *reply = x4_ios_kb_context();
+  if (!reply || reply->state == ReplySending) {
+    return;
+  }
+  if (reply->state != ReplyEditing) {
+    if (button == BUTTON_ID_BACK || button == BUTTON_ID_SELECT) {
+      reply->state = ReplyEditing;
+      prv_reply_dirty();
+    }
+    return;
+  }
+  if (button == BUTTON_ID_BACK && !reply->reading) {
+    prv_reply_cancel();
+  } else if (button == BUTTON_ID_BACK || button == BUTTON_ID_SELECT) {
+    reply->reading = !reply->reading;
+    prv_reply_dirty();
+  } else if (reply->reading) {
+    int next = reply->page + (button == BUTTON_ID_UP ? -1 : 1);
+    if (next >= 0 && next <= reply->last_page) {
+      reply->page = next;
+      prv_reply_dirty();
+    }
+  }
+}
+
+static void prv_reply_click(ClickRecognizerRef recognizer, void *context) {
+  prv_reply_button(click_recognizer_get_button_id(recognizer));
+}
+
+static void prv_reply_clicks(void *context) {
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_reply_click);
+  window_single_click_subscribe(BUTTON_ID_SELECT, prv_reply_click);
+  window_single_click_subscribe(BUTTON_ID_UP, prv_reply_click);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_reply_click);
+}
+
+static void prv_reply_touch(const TouchEvent *event) {
+  TypedReply *reply = x4_ios_kb_context();
+  if (!reply || reply->state == ReplySending) {
+    return;
+  }
+  const GSize size = reply->layer->bounds.size;
+  if (reply->state != ReplyEditing) {
+    if (event->type == TouchEvent_Touchdown && event->x >= 56 && event->x < size.w - 56 &&
+        event->y >= ReplyEditY && event->y < ReplyEditY + ReplyEditHeight) {
+      prv_reply_button(BUTTON_ID_SELECT);
+    }
+    return;
+  }
+  if (event->type == TouchEvent_Touchdown && event->y < READER_MENU_HEADER_HEIGHT) {
+    if (event->x < READER_BACK_WIDTH) {
+      prv_reply_button(BUTTON_ID_BACK);
+    } else if (!reply->reading && event->x >= size.w - ReplyReadWidth) {
+      prv_reply_button(BUTTON_ID_SELECT);
+    }
+    return;
+  }
+  if (reply->reading) {
+    if (event->type == TouchEvent_Touchdown && event->y >= size.h - ReplyFooter) {
+      prv_reply_button(event->x < size.w / 3       ? BUTTON_ID_UP
+                       : event->x < size.w * 2 / 3 ? BUTTON_ID_SELECT
+                                                   : BUTTON_ID_DOWN);
+    }
+    return;
+  }
+  x4_ios_kb_handle_touch(event);
+}
+
+static void prv_start_typed_reply(ActionMenu *menu, const ActionMenuItem *item, void *context) {
+  TimelineActionMenu *actions = context;
+  const TimelineItemAction *action = item->action_data;
+  RecognizerManager *manager = window_get_recognizer_manager(&menu->window);
+  if (!manager || x4_ios_kb_is_open()) {
+    return;
+  }
+  // The notification list can reload while the user types. Pin both the item and its action.
+  TimelineItem *copy = timeline_item_copy(actions->item);
+  if (!copy) {
+    return;
+  }
+  const TimelineItemAction *target = timeline_item_find_action_with_id(copy, action->id);
+  Layer *root = window_get_root_layer(&menu->window);
+  Layer *layer = target && target->type == TimelineItemActionTypeResponse
+                     ? layer_create_with_data(root->bounds, sizeof(TypedReply))
+                     : nullptr;
+  if (!layer) {
+    timeline_item_destroy(copy);
+    return;
+  }
+  TypedReply *reply = layer_get_data(layer);
+  *reply = (TypedReply){.menu = menu, .layer = layer, .notification = copy, .action = target};
+  const X4IosKbCallbacks callbacks = {
+    .on_dirty = prv_reply_dirty,
+    .on_close = prv_reply_cancel,
+    .on_send = prv_reply_send,
+    .context = reply,
+    .reply = true,
+  };
+  action_menu_freeze(menu);
+  layer_set_update_proc(layer, prv_reply_draw);
+  layer_add_child(root, layer);
+  window_set_click_config_provider(&menu->window, prv_reply_clicks);
+  actions->keyboard_manager = manager;
+  manager->keyboard_window = &menu->window;
+  manager->keyboard_touch = prv_reply_touch;
+  x4_ios_kb_open(reply->text, sizeof(reply->text), "Reply", "Message", &callbacks);
+}
+#endif
+
 typedef enum ReplyOption {
+#ifdef CONFIG_READER_TYPED_REPLY
+  ReplyOption_Keyboard,
+#endif
   ReplyOption_Voice,
   ReplyOption_Template,
   ReplyOption_Emoji,
@@ -881,8 +1280,12 @@ typedef enum ReplyOption {
 
 static bool prv_is_reply_option_supported(ReplyOption option, TimelineItemAction *action) {
   switch (option) {
+#ifdef CONFIG_READER_TYPED_REPLY
+    case ReplyOption_Keyboard:
+      return action->type == TimelineItemActionTypeResponse;
+#endif
     case ReplyOption_Voice:
-#ifdef CONFIG_MIC
+#ifdef TIMELINE_VOICE_REPLY
       return true;
 #else
       return false;
@@ -915,7 +1318,14 @@ static ActionMenuLevel *prv_create_responses_level(TimelineItemAction *action,
   }
 
   ActionMenuItem reply_options[ReplyOptionCount] = {
-#ifdef CONFIG_MIC
+#ifdef CONFIG_READER_TYPED_REPLY
+    {
+      .label = "Type Reply",
+      .perform_action = prv_start_typed_reply,
+      .action_data = action,
+    },
+#endif
+#ifdef TIMELINE_VOICE_REPLY
     {
       .label = (reply_prefix ? pbl_i18n_get("Reply with Voice", root_level)
                              : pbl_i18n_get("Voice", root_level)),
@@ -938,6 +1348,9 @@ static ActionMenuLevel *prv_create_responses_level(TimelineItemAction *action,
   };
   ActionMenuLevel *(*level_getters[ReplyOptionCount])(ActionMenuLevel *, TimelineItemAction *,
                                                       void *) = {
+#ifdef CONFIG_READER_TYPED_REPLY
+    nullptr,
+#endif
     nullptr,
     prv_create_template_level_from_action,
     prv_create_emoji_level_from_action,
@@ -1088,6 +1501,11 @@ static void prv_cleanup_action_menu(ActionMenu *action_menu) {
 static void prv_timeline_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item,
                                                void *context) {
   TimelineActionMenu *timeline_action_menu = context;
+#ifdef CONFIG_READER_TYPED_REPLY
+  if (timeline_action_menu->keyboard_manager) {
+    prv_reply_remove(x4_ios_kb_context());
+  }
+#endif
   if (timeline_action_menu->did_close) {
     timeline_action_menu->did_close(action_menu, item, timeline_action_menu->item);
   }
@@ -1144,7 +1562,7 @@ ActionMenu *timeline_actions_push_voice_reply(TimelineItem *item, TimelineItemAc
   const bool standalone_reply = true;
   ActionMenu *menu = timeline_actions_push_response_menu(item, reply_action, bg_color, did_close_cb,
                                                          window_stack, source, standalone_reply);
-#ifdef CONFIG_MIC
+#ifdef TIMELINE_VOICE_REPLY
   // Voice is the first option; the reply menu stays under the voice window, so a cancelled
   // dictation lands on the other ways to reply
   if (menu) {

@@ -76,7 +76,7 @@ static uint32_t prv_calc_timeout(const TimelineItem *item) {
 
 static void prv_set_timer(unsigned int timeout_ms) {
   if (!timeout_ms) {
-    PBL_LOG_ERR("Not setting timer");
+    PBL_LOG_DBG("No upcoming timeline event");
     return;
   }
 

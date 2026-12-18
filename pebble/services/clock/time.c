@@ -110,6 +110,14 @@ void time_util_update_timezone(const TimezoneInfo *tz_info, time_t prev_dst_star
 }
 
 time_t time_util_get_midnight_of(time_t ts) {
+  // Timeline checks this for every pin. Keep the offset at ts, as pbl_mktime
+  // does, even if a daylight saving transition occurred earlier that day.
+  const time_t local = time_utc_to_local(ts);
+  if (local >= 0 && local <= INT32_MAX) {
+    return ts - (time_t)((uint32_t)local % PBL_SEC_PER_DAY);
+  }
+
+  // Preserve the calendar conversion's range checks for dates outside that span.
   struct pbl_tm tm;
   pbl_localtime_r(&ts, &tm);
   tm.tm_hour = 0;

@@ -43,17 +43,15 @@
 // Footer -> Location
 
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-#define LAYOUT_MAX_HEIGHT 5000
-#define CARD_MARGIN       20
+#define CARD_MARGIN 20
 #else
-#define LAYOUT_MAX_HEIGHT 2500
-#define CARD_MARGIN       PBL_IF_ROUND_ELSE(12, 10)
+#define CARD_MARGIN PBL_IF_ROUND_ELSE(12, 10)
 #endif
 // All paddings relate to padding above the object unless othersize noted
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
 #define CARD_BOTTOM_PADDING (NOTIFICATION_FOOTER_HEIGHT + 24)
 #else
-#define CARD_BOTTOM_PADDING         18
+#define CARD_BOTTOM_PADDING 18
 #endif
 #define BOTTOM_BANNER_CIRCLE_RADIUS 8
 
@@ -701,7 +699,7 @@ static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GC
 #endif
   static const GRect box = {
     .origin = {CARD_MARGIN, LAYOUT_TOP_BANNER_HEIGHT},
-    .size = {PBL_DISPLAY_WIDTH - 2 * CARD_MARGIN, LAYOUT_MAX_HEIGHT},
+    .size = {PBL_DISPLAY_WIDTH - 2 * CARD_MARGIN, TIMELINE_MAX_BOX_HEIGHT},
   };
   static const GRect page_frame_on_screen = {
     .origin = {0, STATUS_BAR_LAYER_HEIGHT},

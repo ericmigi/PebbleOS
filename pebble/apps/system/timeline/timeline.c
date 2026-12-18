@@ -577,14 +577,17 @@ static void prv_day_sep_show_stopped(Animation *animation, bool finished, void *
   prv_set_day_sep_timer(data);
 }
 
-static void prv_up_down_click_handler(ClickRecognizerRef recognizer, void *context) {
+static void prv_open_next_pin(Animation *animation, bool finished, void *context) {
+  prv_up_down_stopped(animation, finished, context);
   TimelineAppData *data = context;
+  if (finished && data->state == TimelineAppStateStationary) {
+    data->current_animation = nullptr;
+    prv_select_click_handler(nullptr, data);
+  }
+}
 
+static void prv_navigate(TimelineAppData *data, bool next, bool open_pin) {
   prv_inactive_timer_refresh(data);
-
-  ButtonId button = click_recognizer_get_button_id(recognizer);
-  const bool next =
-      (button == BUTTON_ID_UP) ^ (data->timeline_model.direction == TimelineIterDirectionFuture);
 
   // We want to know if it was stationary before transitioning
   const bool was_stationary = (data->state == TimelineAppStateStationary);
@@ -655,7 +658,7 @@ static void prv_up_down_click_handler(ClickRecognizerRef recognizer, void *conte
   } else {
     animation_set_handlers(move_animation,
                            (AnimationHandlers){
-                             .stopped = prv_up_down_stopped,
+                             .stopped = open_pin ? prv_open_next_pin : prv_up_down_stopped,
                            },
                            data);
   }
@@ -668,6 +671,41 @@ done:
   } else {
   }
 }
+
+static void prv_up_down_click_handler(ClickRecognizerRef recognizer, void *context) {
+  TimelineAppData *data = context;
+  ButtonId button = click_recognizer_get_button_id(recognizer);
+  const bool next =
+      (button == BUTTON_ID_UP) ^ (data->timeline_model.direction == TimelineIterDirectionFuture);
+  prv_navigate(data, next, false);
+}
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+ButtonId timeline_reader_tap(Window *window, GPoint point) {
+  TimelineAppData *data = window_get_click_config_context(window);
+  if (!data || data->state != TimelineAppStateStationary) {
+    return NUM_BUTTONS;
+  }
+  TimelineLayer *layer = &data->timeline_layer;
+  for (int i = 0; i < TIMELINE_NUM_VISIBLE_ITEMS; ++i) {
+    TimelineLayout *layout = layer->layouts[TIMELINE_LAYER_FIRST_VISIBLE_LAYOUT + i];
+    if (!layout || layer_get_hidden((Layer *)layout)) {
+      continue;
+    }
+    const GRect frame = layout->layout_layer.layer.frame;
+    if (point.y < frame.origin.y || point.y >= grect_get_max_y(&frame)) {
+      continue;
+    }
+    if (i == 0) {
+      return BUTTON_ID_SELECT;
+    }
+    // Promote the second pin before opening it so updates and Back use the same model cursor.
+    prv_navigate(data, true, true);
+    break;
+  }
+  return NUM_BUTTONS;
+}
+#endif
 
 static void prv_click_config_provider(void *context) {
   TimelineAppData *data = (TimelineAppData *)context;
@@ -971,11 +1009,12 @@ static void PBL_NOINLINE prv_setup_peek(TimelineAppData *data) {
   EventServiceEventHandler focus_handler = prv_open_did_focus_handler;
 
   // we'll only show the first pin peek if timeline peek (aka quick view) isn't enabled
-  time_t now = pbl_realtime();
+  [[maybe_unused]] time_t now = pbl_realtime();
   if (!first_pin && prv_set_state(s_app_data, TimelineAppStateNoEvents)) {
     layer_set_hidden((Layer *)&data->peek_layer, false);
     prv_setup_no_events_peek(data);
     focus_handler = prv_peek_did_focus_handler;
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   } else if (state &&
              ((state->current_day != time_util_get_midnight_of(now)) ||
               (data->force_display_day_sep == true)) &&
@@ -997,6 +1036,7 @@ static void PBL_NOINLINE prv_setup_peek(TimelineAppData *data) {
     timeline_layer_set_day_sep_frame(&data->timeline_layer, &frame);
 #endif
     focus_handler = prv_open_did_focus_handler;
+#endif
   } else if (prv_set_state(data, TimelineAppStateHidePeek)) {
     // setup mini-peek where the icon animates directly into the pin position
     prv_setup_first_pin_peek(data);

@@ -31,6 +31,7 @@
 #include <resource/resource_ids.auto.h>
 #include <resource/timeline_resource_ids.auto.h>
 
+#ifndef CONFIG_READER_TYPED_REPLY
 typedef enum ReminderAppUIState {
   ReminderAppUIState_Start,
   ReminderAppUIState_WaitForDictationEvent,
@@ -47,12 +48,13 @@ typedef struct ReminderAppData {
   time_t timestamp;
   ReminderAppUIState ui_state;
 } ReminderAppData;
+#endif
 
-static void prv_create_reminder(ReminderAppData *data) {
+bool reminder_create(const char *title, time_t timestamp) {
   AttributeList pin_attr_list = {};
-  attribute_list_add_uint32(&pin_attr_list, AttributeIdIconTiny,
-                            TIMELINE_RESOURCE_NOTIFICATION_REMINDER);
-  attribute_list_add_cstring(&pin_attr_list, AttributeIdTitle, data->reminder_str);
+  attribute_list_add_resource_id(&pin_attr_list, AttributeIdIconTiny,
+                                 TIMELINE_RESOURCE_NOTIFICATION_REMINDER);
+  attribute_list_add_cstring(&pin_attr_list, AttributeIdTitle, title);
   attribute_list_add_uint8(&pin_attr_list, AttributeIdBgColor, GColorChromeYellowARGB8);
 
   AttributeList completed_attr_list = {};
@@ -89,29 +91,38 @@ static void prv_create_reminder(ReminderAppData *data) {
     },
   };
 
-  TimelineItem *item = timeline_item_create_with_attributes(data->timestamp,
+  TimelineItem *item = timeline_item_create_with_attributes(timestamp,
                                                             0, // duration
                                                             TimelineItemTypePin, LayoutIdGeneric,
                                                             &pin_attr_list, &action_group);
-  item->header.from_watch = true;
-  item->header.parent_id = (Uuid)UUID_REMINDERS_DATA_SOURCE;
-  timeline_add(item);
-
-  // Tweak the item before adding the reminder
-  item->header.parent_id = item->header.id;
-  uuid_generate(&item->header.id);
-  item->header.type = TimelineItemTypeReminder;
-  item->header.layout = LayoutIdReminder;
-  reminders_insert(item);
+  bool saved = false;
+  if (item) {
+    item->header.from_watch = true;
+    item->header.parent_id = (Uuid)UUID_REMINDERS_DATA_SOURCE;
+    if (timeline_add(item)) {
+      // Tweak the item before adding the reminder
+      item->header.parent_id = item->header.id;
+      uuid_generate(&item->header.id);
+      item->header.type = TimelineItemTypeReminder;
+      item->header.layout = LayoutIdReminder;
+      saved = reminders_insert(item) == 0;
+      if (!saved) {
+        reminders_delete(&item->header.id);
+        timeline_remove(&item->header.parent_id);
+      }
+    }
+    timeline_item_destroy(item);
+  }
 
   pbl_i18n_free_all(&pin_attr_list);
   attribute_list_destroy_list(&pin_attr_list);
   attribute_list_destroy_list(&completed_attr_list);
   attribute_list_destroy_list(&postpone_attr_list);
   attribute_list_destroy_list(&remove_attr_list);
-  timeline_item_destroy(item);
+  return saved;
 }
 
+#ifndef CONFIG_READER_TYPED_REPLY
 static void prv_push_success_dialog(void) {
   SimpleDialog *simple_dialog = simple_dialog_create("Reminder Added");
   Dialog *dialog = simple_dialog_get_dialog(simple_dialog);
@@ -126,7 +137,7 @@ static void prv_push_success_dialog(void) {
 static void prv_confirm_cb(void *context) {
   ReminderAppData *data = context;
   data->ui_state = ReminderAppUIState_Exit;
-  prv_create_reminder(data);
+  reminder_create(data->reminder_str, data->timestamp);
   prv_push_success_dialog();
 }
 
@@ -284,7 +295,12 @@ static void prv_main(void) {
   prv_deinit();
 }
 
+#endif
+
 const PebbleProcessMd *reminder_app_get_info(void) {
+#ifdef CONFIG_READER_TYPED_REPLY
+  const bool is_visible_in_launcher = true;
+#else
   struct pbl_pp_capabilities capabilities;
   bt_settings_get_capabilities(&capabilities);
   SerializedReminderAppPrefs *prefs = watch_app_prefs_get_reminder();
@@ -294,11 +310,16 @@ const PebbleProcessMd *reminder_app_get_info(void) {
       (prefs ? (prefs->appState == ReminderAppState_Enabled) : false);
 
   pbl_free(prefs);
+#endif
 
   static const PebbleProcessMdSystem s_reminder_app_info = {
     .common =
         {
+#ifdef CONFIG_READER_TYPED_REPLY
+          .main_func = reader_reminder_main,
+#else
           .main_func = prv_main,
+#endif
           .uuid = UUID_REMINDERS_DATA_SOURCE,
         },
     .name = pbl_i18n_noop("Reminder"),

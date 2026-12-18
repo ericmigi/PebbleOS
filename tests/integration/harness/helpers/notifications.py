@@ -16,6 +16,7 @@ TITLE, BODY, SENDER, APP_NAME = 1, 3, 12, 30
 TYPE_NOTIFICATION = 1
 LAYOUT_NOTIFICATION = 4
 FLAG_VISIBLE = 1 << 0
+ACTION_RESPONSE = 0x03
 ACTION_DISMISS = 0x04
 
 
@@ -25,9 +26,16 @@ def _attribute(attr_id, text):
 
 
 def serialize(
-    notification_id, timestamp, body, title=None, sender=None, app="WhatsApp"
+    notification_id,
+    timestamp,
+    body,
+    title=None,
+    sender=None,
+    app="WhatsApp",
+    *,
+    reply=False,
 ):
-    """A notification timeline item with a Dismiss action."""
+    """A notification timeline item with Dismiss and optionally Reply."""
     attributes = [
         _attribute(TITLE, title or sender or app),
         _attribute(BODY, body),
@@ -36,7 +44,12 @@ def serialize(
     if sender:
         attributes.insert(0, _attribute(SENDER, sender))
     dismiss = struct.pack("<BBB", 0, ACTION_DISMISS, 1) + _attribute(TITLE, "Dismiss")
-    payload = b"".join(attributes) + dismiss
+    actions = [dismiss]
+    if reply:
+        actions.append(
+            struct.pack("<BBB", 1, ACTION_RESPONSE, 1) + _attribute(TITLE, "Reply")
+        )
+    payload = b"".join(attributes + actions)
     header = struct.pack(
         "<16s16sIHBBBBHBB",
         notification_id.bytes,
@@ -49,7 +62,7 @@ def serialize(
         LAYOUT_NOTIFICATION,
         len(payload),
         len(attributes),
-        1,
+        len(actions),
     )
     return header + payload
 
@@ -69,12 +82,14 @@ def _blobdb(pebble, method, *args):
         raise HarnessError(f"blob DB {method}: {name}")
 
 
-def send(dut, body, title=None, sender=None, app="WhatsApp", timestamp=None):
+def send(
+    dut, body, title=None, sender=None, app="WhatsApp", timestamp=None, *, reply=False
+):
     """Insert a notification, received at ``timestamp`` (default: the host's
     now); returns its id."""
     notification_id = uuid.uuid4()
     when = int(time.time()) if timestamp is None else int(timestamp)
-    item = serialize(notification_id, when, body, title, sender, app)
+    item = serialize(notification_id, when, body, title, sender, app, reply=reply)
     _blobdb(dut.protocol, "insert", BLOBDB_NOTIFS, notification_id, item)
     return notification_id
 

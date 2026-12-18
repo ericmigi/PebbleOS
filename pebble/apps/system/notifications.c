@@ -25,6 +25,7 @@
 #include <applib/app.h>
 #include <applib/app_exit_reason.h>
 #include <applib/app_malloc.h>
+#include <applib/connection_service.h>
 #include <applib/fonts/fonts.h>
 #include <applib/graphics/gdraw_command_image.h>
 #include <applib/graphics/gdraw_command_list.h>
@@ -57,8 +58,16 @@ typedef struct NotificationGroupWindow NotificationGroupWindow;
 typedef struct NotificationsData {
   Window window;
   MenuLayer menu_layer;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  Layer empty_layer;
+  GDrawCommandImage *empty_icon;
+#else
   TextLayer text_layer;
+#endif
   NotificationHistory history;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  uint16_t clear_row;
+#endif
   LoadedNotificationNode *loaded_notification_list;
   EventServiceInfo notification_event_info;
   ActionableDialog *actionable_dialog;
@@ -106,6 +115,40 @@ static void prv_draw_header(Layer *layer, GContext *ctx) {
 
 static void prv_draw_notification_icon(GContext *ctx, const Layer *cell_layer,
                                        GDrawCommandImage *icon, GPoint origin);
+
+static void prv_draw_empty(Layer *layer, GContext *ctx) {
+  GRect box = grect_inset(layer->bounds, GEdgeInsets(0, READER_MENU_INSET));
+  const GFont title = system_theme_get_font(TextStyleFont_Header);
+  const GFont caption = system_theme_get_font(TextStyleFont_MenuCellSubtitle);
+  const int16_t center = box.size.h / 2;
+  if (!s_data->empty_icon) {
+    s_data->empty_icon =
+        gdraw_command_image_create_with_resource(RESOURCE_ID_NOTIFICATION_GENERIC_LARGE);
+  }
+  if (s_data->empty_icon) {
+    GRect icon = {.size = gdraw_command_image_get_bounds_size(s_data->empty_icon)};
+    grect_align(&icon, &box, GAlignCenter, false);
+    icon.origin.y = center - icon.size.h - 42;
+    prv_draw_notification_icon(ctx, layer, s_data->empty_icon, icon.origin);
+  }
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  box.origin.y = center - 24;
+  box.size.h = fonts_get_font_height(title) + 10;
+  graphics_draw_text(ctx, pbl_i18n_get("No notifications", s_data), title, box,
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  if (!connection_service_peek_pebble_app_connection()) {
+    box.origin.y += box.size.h + 4;
+    box.size.h = layer->bounds.size.h - box.origin.y;
+    graphics_draw_text(ctx, pbl_i18n_get("Connect your phone to receive notifications.", s_data),
+                       caption, box, GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
+  }
+}
+
+static void prv_connection_changed(bool connected) {
+  if (!s_data->history.rows) {
+    layer_mark_dirty(&s_data->empty_layer);
+  }
+}
 
 static int16_t prv_reader_row_height(bool grouped) {
   // The menu iterator asks for heights even for rows outside the viewport.
@@ -564,12 +607,25 @@ static void prv_dialog_click_config(void *context) {
   window_set_click_context(BUTTON_ID_SELECT, data);
 }
 
+#ifdef CONFIG_READER_GREY
+static void prv_clear_header(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w,
+                               pbl_i18n_get("Notifications", app_state_get_user_data()));
+}
+#endif
+
 static void prv_settings_clear_history_window_push(NotificationsData *data) {
   ActionableDialog *actionable_dialog = actionable_dialog_create("Clear Notifications");
   actionable_dialog_set_click_config_provider(actionable_dialog, prv_dialog_click_config);
   actionable_dialog_set_action_bar_type(actionable_dialog, DialogActionBarConfirm, nullptr);
   Dialog *dialog = actionable_dialog_get_dialog(actionable_dialog);
+#ifdef CONFIG_READER_GREY
+  layer_set_update_proc(window_get_root_layer(&dialog->window), prv_clear_header);
+  dialog_set_text(dialog, pbl_i18n_get("Clear all notifications?", data));
+#else
   dialog_set_text(dialog, pbl_i18n_get("Clear history?", data));
+#endif
   TimelineResourceInfo timeline_res = {
     .res_id = TIMELINE_RESOURCE_GENERIC_QUESTION,
   };
@@ -767,17 +823,27 @@ static void prv_draw_notification_cell_round_unselected(GContext *ctx, const Lay
 }
 #endif
 
+// Readers put Clear All below the messages so the first tap opens the newest item.
+static int prv_history_index(const NotificationsData *data, uint16_t row) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return row == data->clear_row ? -1 : row;
+#else
+  return (int)row - 1;
+#endif
+}
+
 static void prv_select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
   NotificationsData *notifications_data = data;
 
-  if (notifications_data->history.rows && (cell_index->row == 0)) {
+  if (!notifications_data->history.rows) {
+    return;
+  }
+  const int notif_idx = prv_history_index(notifications_data, cell_index->row);
+  if (notif_idx < 0) {
     // Clear All button selected
     prv_settings_clear_history_window_push(notifications_data);
     return;
   }
-
-  // shift index since the first one is hard coded to Clear
-  int16_t notif_idx = cell_index->row - 1;
 
   NotificationHistoryRow *row =
       notifications_history_get_row(&notifications_data->history, notif_idx);
@@ -810,8 +876,11 @@ static uint16_t prv_get_num_rows_callback(struct MenuLayer *menu_layer, uint16_t
     return 0;
   }
 
-  // add one for the CLEAR ALL at the top
-  return notifications_history_get_row_count(&notifications_data->history) + 1;
+  const uint16_t count = notifications_history_get_row_count(&notifications_data->history);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  notifications_data->clear_row = count;
+#endif
+  return count + 1;
 }
 
 static int16_t prv_get_cell_height(struct MenuLayer *menu_layer, MenuIndex *cell_index,
@@ -832,7 +901,7 @@ static int16_t prv_get_cell_height(struct MenuLayer *menu_layer, MenuIndex *cell
 #endif
 #endif
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-  return cell_index->row == 0 ? 64 : prv_reader_row_height(false);
+  return prv_history_index(data, cell_index->row) < 0 ? 76 : prv_reader_row_height(false);
 #else
   return ((int16_t[NumPreferredContentSizes]){
     //! @note this is the same as Medium until Small is designed
@@ -885,9 +954,8 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
   }
 #endif
 #endif
-  bool first_row = (cell_index->row == 0);
-  // Test if there are any notifications in the list.
-  if (first_row) {
+  const int notif_idx = prv_history_index(notifications_data, cell_index->row);
+  if (notif_idx < 0) {
     // Draw "Clear all" box and exit
 #if PBL_ROUND
     draw_cell(ctx, cell_layer, pbl_i18n_get("Clear All", data), nullptr, nullptr);
@@ -902,9 +970,6 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
 #endif
     return;
   }
-
-  // shift index since the first one is hard coded to Clear
-  const int16_t notif_idx = cell_index->row - 1;
 
   NotificationHistoryRow *row =
       notifications_history_get_row(&notifications_data->history, notif_idx);
@@ -971,17 +1036,14 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
 }
 
 // Display the appropriate layer
-static void prv_update_text_layer_visibility(NotificationsData *data) {
-  NotificationHistoryRow *row = data->history.rows;
-
-  // Toggle which layer is visible
-  if (row == nullptr) {
-    layer_set_hidden((Layer *)&data->menu_layer, true);
-    layer_set_hidden((Layer *)&data->text_layer, false);
-  } else {
-    layer_set_hidden((Layer *)&data->menu_layer, false);
-    layer_set_hidden((Layer *)&data->text_layer, true);
-  }
+static void prv_update_empty_state(NotificationsData *data) {
+  const bool empty = !data->history.rows;
+  layer_set_hidden(menu_layer_get_layer(&data->menu_layer), empty);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_set_hidden(&data->empty_layer, !empty);
+#else
+  layer_set_hidden(text_layer_get_layer(&data->text_layer), !empty);
+#endif
 }
 
 static void prv_group_window_remove_notification(NotificationsData *data, const Uuid *id) {
@@ -1104,7 +1166,7 @@ static void prv_handle_notification(PebbleEvent *e, void *context) {
         // Not implemented
     }
     menu_layer_reload_data(&s_data->menu_layer);
-    prv_update_text_layer_visibility(s_data);
+    prv_update_empty_state(s_data);
   }
   // we don't handle reminders within the notifications app
 }
@@ -1115,7 +1177,7 @@ static void prv_handle_notification(PebbleEvent *e, void *context) {
 static void prv_window_appear(Window *window) {
   NotificationsData *data = window_get_user_data(window);
 
-  prv_update_text_layer_visibility(data);
+  prv_update_empty_state(data);
 }
 
 static void prv_window_disappear(Window *window) {
@@ -1156,14 +1218,16 @@ static void prv_window_load(Window *window) {
       menu_layer, shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnLocked);
   layer_add_child(&window->layer, menu_layer_get_layer(menu_layer));
 
-  TextLayer *text_layer = &data->text_layer;
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-  const int16_t horizontal_margin = 0;
-  const int16_t vertical_offset = 30;
+  layer_init(&data->empty_layer, &menu_layer_frame);
+  layer_set_update_proc(&data->empty_layer, prv_draw_empty);
+  layer_add_child(&window->layer, &data->empty_layer);
+  connection_service_subscribe(
+      (ConnectionHandlers){.pebble_app_connection_handler = prv_connection_changed});
 #else
+  TextLayer *text_layer = &data->text_layer;
   const int16_t horizontal_margin = 5;
   const int16_t vertical_offset = 15;
-#endif
   const GFont font = system_theme_get_font(TextStyleFont_MenuCellTitle);
   // configure text layer to be vertically aligned (15 is hacking around our poor fonts)
   text_layer_init_with_parameters(
@@ -1174,6 +1238,7 @@ static void prv_window_load(Window *window) {
       GTextOverflowModeTrailingEllipsis);
   text_layer_set_text_color_follows_theme(text_layer);
   layer_add_child(&window->layer, text_layer_get_layer(text_layer));
+#endif
 
 #if PBL_ROUND
   StatusBarLayer *status_bar = &data->status_bar_layer;
@@ -1182,8 +1247,12 @@ static void prv_window_load(Window *window) {
   layer_add_child(&window->layer, &status_bar->layer);
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_layer_set_selected_index(menu_layer, MenuIndex(0, 0), MenuRowAlignTop, false);
+#else
   menu_layer_set_selected_index(menu_layer, MenuIndex(0, 1),
                                 PBL_IF_RECT_ELSE(MenuRowAlignNone, MenuRowAlignCenter), false);
+#endif
 }
 
 static void prv_push_window(NotificationsData *data) {
@@ -1223,6 +1292,11 @@ static void prv_handle_deinit(void) {
   NotificationsData *data = app_state_get_user_data();
 #if PBL_ROUND
   status_bar_layer_deinit(&data->status_bar_layer);
+#endif
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  connection_service_unsubscribe();
+  gdraw_command_image_destroy(data->empty_icon);
+  layer_deinit(&data->empty_layer);
 #endif
   menu_layer_deinit(&data->menu_layer);
   event_service_client_unsubscribe(&data->notification_event_info);
@@ -1272,10 +1346,7 @@ const PebbleProcessMd *notifications_app_get_info() {
     .common =
         {
           .main_func = prv_s_main,
-          // UUID: b2cae818-10f8-46df-ad2b-98ad2254a3c1
-          .uuid =
-              {0xb2, 0xca, 0xe8, 0x18, 0x10, 0xf8, 0x46, 0xdf, 0xad, 0x2b, 0x98, 0xad, 0x22, 0x54,
-               0xa3, 0xc1},
+          .uuid = NOTIFICATIONS_APP_UUID,
         },
     .name = pbl_i18n_noop("Notifications"),
     .icon_resource_id = RESOURCE_ID_NOTIFICATIONS_APP_GLANCE,

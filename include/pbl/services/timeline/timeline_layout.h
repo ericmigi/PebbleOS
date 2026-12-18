@@ -28,7 +28,12 @@
  */
 
 /** @brief Maximum height of a card view, in pixels. */
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Allow long reader messages while keeping two stacked cards within signed 16-bit coordinates.
+#define TIMELINE_MAX_BOX_HEIGHT 15000
+#else
 #define TIMELINE_MAX_BOX_HEIGHT 2500
+#endif
 /** @brief Top margin of the pin view, in pixels. */
 #define TIMELINE_TOP_MARGIN 10
 

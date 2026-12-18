@@ -32,17 +32,13 @@ typedef struct {
 
 static TimelineItemStorage s_storage;
 
-static int prv_read_item_header(TimelineItem *item_out, TimelineItemId *id) {
-  SerializedTimelineItemHeader hdr = {};
-  int rv = reminder_db_read((uint8_t *)id, sizeof(TimelineItemId), (uint8_t *)&hdr,
-                            sizeof(SerializedTimelineItemHeader));
-  timeline_item_deserialize_header(item_out, &hdr);
-  return rv;
-}
-
 /////////////////////////
 // Reminder DB specific API
 /////////////////////////
+
+bool reminder_db_find_child(const TimelineItemId *parent_id, TimelineItemId *id) {
+  return timeline_item_storage_find_child(&s_storage, parent_id, id);
+}
 
 int reminder_db_delete_with_parent(const TimelineItemId *parent_id) {
   return (timeline_item_storage_delete_with_parent(&s_storage, parent_id,
@@ -82,13 +78,7 @@ static bool prv_reminder_filter(SerializedTimelineItemHeader *hdr, void *context
 
 int reminder_db_next_item_header(TimelineItem *next_item_out) {
   PBL_LOG_DBG("Finding next item in queue.");
-  TimelineItemId id;
-  int rv = timeline_item_storage_next_item(&s_storage, &id, prv_reminder_filter);
-  if (rv) {
-    return rv;
-  }
-  rv = prv_read_item_header(next_item_out, &id);
-  return rv;
+  return timeline_item_storage_next_item(&s_storage, next_item_out, prv_reminder_filter);
 }
 
 static bool prv_timestamp_title_compare_func(struct pbl_settings_file *file,

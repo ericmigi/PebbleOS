@@ -89,3 +89,6 @@ Animation *timeline_animate_back_from_card(void);
 const PebbleProcessMd *timeline_get_app_info(void);
 const PebbleProcessMd *timeline_past_get_app_info(void);
 const PebbleProcessMd *timeline_full_get_app_info(void);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+ButtonId timeline_reader_tap(Window *window, GPoint point);
+#endif

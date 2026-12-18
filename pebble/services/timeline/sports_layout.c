@@ -149,7 +149,11 @@ static GTextNode *prv_broadcaster_header_constructor(const LayoutLayer *layout_r
     .str = pbl_i18n_noop("Broadcaster"),
     .use_i18n = true,
     .text.style = LayoutContentSize_Auto,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .text.style_font = TextStyleFont_Header,
+#else
     .text.style_font = TextStyleFont_ParagraphHeader,
+#endif
     .text.line_spacing_delta = CARD_LINE_DELTA,
     .text.extent.margin.h = SPORTS_SIZE_SWITCH(0, 4),
   };
@@ -175,9 +179,11 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
     .offset.y = SPORTS_SIZE_SWITCH(PBL_IF_RECT_ELSE(5, 11), 22), // icon offset y
     .margin.h = SPORTS_SIZE_SWITCH(PBL_IF_RECT_ELSE(5, 11), 22), // icon margin height
   };
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   static const LayoutNodeConfig s_page_break_config = {
     .type = LayoutNodeType_TimelinePageBreak,
   };
+#endif
   static const LayoutNodeTextAttributeConfig s_body_config = {
     .attr_id = AttributeIdBody,
     .text.style = LayoutContentSize_Auto,
@@ -200,7 +206,9 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
     &s_subtitle_config.extent.node,
     &s_game_config.extent.node,
     &s_icon_config.node,
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     &s_page_break_config,
+#endif
     &s_body_config.text.extent.node,
     &s_broadcaster_header_config.extent.node,
     &s_broadcaster_config.text.extent.node,

@@ -93,7 +93,9 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
     .buffer_size = WEATHER_CARD_TITLE_LENGTH,
     .text.style = LayoutContentSize_Auto,
     .text.style_font = TextStyleFont_Header,
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     .text.fixed_lines = 1, // title fixed lines
+#endif
     .text.alignment = LayoutTextAlignment_Center,
     .text.extent.margin.h = PREFERRED_CONTENT_SIZE_SWITCH(
         PreferredContentSizeDefault,
@@ -106,6 +108,11 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   };
   const LayoutNodeTextAttributeConfig s_subtitle_config = {
     .attr_id = AttributeIdSubtitle,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .text.font_key = FONT_KEY_GOTHIC_28_BOLD,
+    .text.alignment = LayoutTextAlignment_Center,
+    .text.extent.margin.h = 24,
+#else
     .text.font_key = PREFERRED_CONTENT_SIZE_SWITCH(
         PreferredContentSizeDefault,
         //! @note this is the same as Medium until Small is designed
@@ -121,6 +128,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
                              system_theme_get_content_size() >= PreferredContentSizeLarge)
                                 ? 2
                                 : IF_ICON_AT_TOP_ELSE(1, 9),
+#endif
   };
   static const LayoutNodeExtentConfig s_icon_config = {
     .node.type = LayoutNodeType_TimelineIcon,
@@ -133,6 +141,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
         //! @note this is the same as Large until ExtraLarge is designed
         /* extralarge */ 0), // icon margin height
   };
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   static const LayoutNodeTextAttributeConfig s_glance_location_config = {
     .attr_id = AttributeIdLocationName,
     .text.style = LayoutContentSize_Auto,
@@ -143,6 +152,7 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
   static const LayoutNodeConfig s_page_break_config = {
     .type = LayoutNodeType_TimelinePageBreak,
   };
+#endif
   static const LayoutNodeTextAttributeConfig s_location_config = {
     .attr_id = AttributeIdLocationName,
     .text.style = LayoutContentSize_Auto,
@@ -176,8 +186,10 @@ static GTextNode *prv_card_view_constructor(TimelineLayout *timeline_layout) {
     IF_ICON_AT_TOP_ELSE(&s_icon_config.node, &s_title_config.text.extent.node),
     IF_ICON_AT_TOP_ELSE(&s_title_config.text.extent.node, &s_subtitle_config.text.extent.node),
     IF_ICON_AT_TOP_ELSE(&s_subtitle_config.text.extent.node, &s_icon_config.node),
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     &s_glance_location_config.text.extent.node,
     &s_page_break_config,
+#endif
     &s_location_config.text.extent.node,
     &s_body_header_config.text.extent.node,
     &s_body_config.text.extent.node,

@@ -9,6 +9,7 @@
 #include <applib/graphics/text.h>
 #include <applib/ui/layer.h>
 #include <applib/ui/property_animation_private.h>
+#include <applib/ui/scroll_layer.h>
 #include <kernel/events.h>
 
 //! The timeline item layer is a mock UI used to display timeline items
@@ -17,9 +18,13 @@
 
 typedef struct {
   Layer layer;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  ScrollLayer scroll;
+#else
   //!< The line that's currently at the top of the frame.
   int16_t scroll_offset_pixels;
   PropertyAnimation *animation;
+#endif
   TimelineItem *item;
   TimelineLayout *timeline_layout;
 } TimelineItemLayer;
@@ -41,6 +46,8 @@ void timeline_item_layer_deinit(TimelineItemLayer *item_layer);
 //! @param info a pointer to the TimelineLayoutInfo to use for the item
 void timeline_item_layer_set_item(TimelineItemLayer *item_layer, TimelineItem *item,
                                   TimelineLayoutInfo *info);
+
+void timeline_item_layer_show_actions(TimelineItemLayer *item_layer);
 
 //! Down click handler for the TimelineItemLayer
 void timeline_item_layer_down_click_handler(ClickRecognizerRef recognizer, void *context);

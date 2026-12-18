@@ -49,7 +49,7 @@ typedef struct {
 typedef struct {
   time_t current;
   time_t best;
-  Uuid id;
+  SerializedTimelineItemHeader header;
   uint32_t max_age;
   TimelineItemStorageFilterCallback filter_cb;
   bool found;
@@ -93,7 +93,7 @@ static bool prv_each_first_item(struct pbl_settings_file *file, struct pbl_setti
       (timestamp >= (int)(next_info->current - next_info->max_age))) {
     next_info->found = true;
     next_info->best = timestamp;
-    pbl_settings_read_key(file, (uint8_t *)&next_info->id, sizeof(Uuid));
+    next_info->header = hdr;
   }
 
   return true; // continue iterating
@@ -127,9 +127,10 @@ static bool prv_each_find_children(struct pbl_settings_file *file, struct pbl_se
   // Restore flags & status
   hdr.common.flags = ~hdr.common.flags;
   hdr.common.status = ~hdr.common.status;
-  if (uuid_equal(&find_info->parent_id, &hdr.common.parent_id)) {
-    find_info->children_ids[find_info->num_children++] = hdr.common.id;
+  if (!uuid_equal(&find_info->parent_id, &hdr.common.parent_id)) {
+    return true;
   }
+  find_info->children_ids[find_info->num_children++] = hdr.common.id;
 
   // continue iterating if more children are expected and we want them all
   return ((find_info->num_children < MAX_CHILDREN_PER_PIN) && find_info->find_all);
@@ -152,7 +153,7 @@ bool timeline_item_storage_is_empty(TimelineItemStorage *storage) {
   return rv;
 }
 
-int timeline_item_storage_next_item(TimelineItemStorage *storage, Uuid *id_out,
+int timeline_item_storage_next_item(TimelineItemStorage *storage, TimelineItem *item_out,
                                     TimelineItemStorageFilterCallback filter_cb) {
   uint64_t lock_ticks = prv_storage_lock(storage, __func__);
 
@@ -161,22 +162,19 @@ int timeline_item_storage_next_item(TimelineItemStorage *storage, Uuid *id_out,
   next_info.max_age = storage->max_item_age;
   next_info.filter_cb = filter_cb;
 
-  int rv;
   pbl_settings_each(&storage->file, prv_each_first_item, &next_info);
-  if (!next_info.found) {
-    rv = -ENOENT;
-    goto cleanup;
-  }
-
-  *id_out = next_info.id;
-  rv = 0;
-
-cleanup:
   prv_storage_unlock(storage, lock_ticks, __func__);
-  return rv;
+
+  if (!next_info.found) {
+    return -ENOENT;
+  }
+  // Use the same snapshot that passed the filter, without a second database scan.
+  timeline_item_deserialize_header(item_out, &next_info.header);
+  return 0;
 }
 
-bool timeline_item_storage_exists_with_parent(TimelineItemStorage *storage, const Uuid *parent_id) {
+bool timeline_item_storage_find_child(TimelineItemStorage *storage, const Uuid *parent_id,
+                                      Uuid *id) {
   uint64_t lock_ticks = prv_storage_lock(storage, __func__);
 
   FindChildrenInfo info = {
@@ -187,7 +185,14 @@ bool timeline_item_storage_exists_with_parent(TimelineItemStorage *storage, cons
   pbl_settings_each(&storage->file, prv_each_find_children, &info);
 
   prv_storage_unlock(storage, lock_ticks, __func__);
+  if (info.num_children && id) {
+    *id = info.children_ids[0];
+  }
   return info.num_children > 0;
+}
+
+bool timeline_item_storage_exists_with_parent(TimelineItemStorage *storage, const Uuid *parent_id) {
+  return timeline_item_storage_find_child(storage, parent_id, nullptr);
 }
 
 int timeline_item_storage_delete_with_parent(

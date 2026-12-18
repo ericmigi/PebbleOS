@@ -58,6 +58,9 @@ int reminder_db_insert_item(TimelineItem *item);
  */
 int reminder_db_delete_item(const TimelineItemId *id, bool send_event);
 
+/** @brief Find a reminder by its parent pin, even after the alert has fired. */
+bool reminder_db_find_child(const TimelineItemId *parent_id, TimelineItemId *id);
+
 /**
  * @brief Delete the reminders of a parent pin.
  *

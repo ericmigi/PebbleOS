@@ -260,8 +260,12 @@ void test_reminder_db__delete_parent(void) {
   // confirm the two are here
   cl_assert(reminder_db_get_len((uint8_t *)&item1.header.id, sizeof(Uuid)) > 0);
   cl_assert(reminder_db_get_len((uint8_t *)&item2.header.id, sizeof(Uuid)) > 0);
+  TimelineItemId child;
+  cl_assert(reminder_db_find_child(parent_id, &child));
+  cl_assert(uuid_equal(&child, &item1.header.id) || uuid_equal(&child, &item2.header.id));
   // remove the two that share a parent
   cl_assert_equal_i(reminder_db_delete_with_parent(parent_id), 0);
+  cl_assert(!reminder_db_find_child(parent_id, &child));
   // confirm the two are gone
   cl_assert(reminder_db_get_len((uint8_t *)&item1.header.id, sizeof(Uuid)) == 0);
   cl_assert(reminder_db_get_len((uint8_t *)&item2.header.id, sizeof(Uuid)) == 0);

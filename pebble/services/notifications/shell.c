@@ -15,8 +15,14 @@ static int prv_cmd_test(const struct pbl_shell *sh, size_t argc, char **argv) {
   attribute_list_add_cstring(&attr_list, AttributeIdTitle, "Touch Test");
   attribute_list_add_cstring(
       &attr_list, AttributeIdBody,
-      "Swipe up/down to scroll this body. Line 2. Line 3. Line 4. Line 5. Line 6. Line 7. Line 8. "
-      "Line 9. Line 10. Line 11. Line 12. Line 13. Line 14. Swipe left=BACK, right=SELECT.");
+      "Swipe up to read the rest of this notification. Swipe right to go back.\n\n"
+      "First stop\nMeet at the library entrance at 9:30. Bring a notebook and a pencil.\n\n"
+      "Second stop\nFollow the river path east to the footbridge. The path turns left just "
+      "before the old mill.\n\n"
+      "Lunch\nThere are tables under the trees behind the museum. Bring water and a packed "
+      "lunch. If it rains, meet inside the station instead.\n\n"
+      "Return trip\nThe last train leaves at 5:15. Allow twenty minutes to walk back from the "
+      "museum.\n\nEnd of notification.");
 
   AttributeList dismiss_attr = {};
   attribute_list_add_cstring(&dismiss_attr, AttributeIdTitle, "Dismiss");

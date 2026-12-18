@@ -45,6 +45,15 @@ pbl_clar_test(test_attribute
     pebble/services/timeline/attributes_actions.c
 )
 
+pbl_clar_test(test_attribute_reader
+  SOURCE test_attribute.c
+  SOURCES
+    pebble/services/timeline/attribute.c
+    pebble/services/timeline/attribute_group.c
+    pebble/services/timeline/attributes_actions.c
+  DEFINES CONFIG_PLATFORM_XTEINKX4PRO=1
+)
+
 pbl_clar_test(test_timeline_model
   MODULES settings timeline_item time rand
   SOURCES
