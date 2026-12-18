@@ -32,3 +32,11 @@ pbl_clar_test(test_keyboard_buttons
   DEFINES
     CONFIG_BOARD_T_DECK_PRO
 )
+
+pbl_clar_test(test_picco_power_key
+  SOURCES
+    pebble/system/power_key.c
+    subsys/input/input.c
+  DEFINES
+    CONFIG_READER_THREE_BUTTON
+)

@@ -331,6 +331,14 @@ config FRAMEBUFFER_SCALE2_SHAPES
       Costs about 0.7 M instructions on a launcher frame with its icons
       (about 20 %).
 
+config READER_THREE_BUTTON
+    bool "Use Picco rocker and Power controls" if BOARD_NATIVE_XTEINKX4PRO
+    depends on (BOARD_BOOX_PICCO || BOARD_NATIVE_XTEINKX4PRO) && SHELL_NORMAL && TOUCH
+    default y if BOARD_BOOX_PICCO
+    help
+      Power opens Apps on the watchface and acts as Back in menus. When
+      touch navigation is off, a one-second press and release selects an item.
+
 config READER_GREY
     bool
     default y if PLATFORM_XTEINKX4PRO && SYSTEM_UI_FONT_UBUNTU && !RECOVERY_FW

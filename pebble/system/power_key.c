@@ -9,6 +9,16 @@
 
 #include <kernel/event_loop.h>
 
+#ifdef CONFIG_READER_THREE_BUTTON
+#include <pbl/kernel/time.h>
+
+#include <shell/prefs.h>
+
+#define SELECT_MIN_MS 600U
+#define SELECT_MAX_MS 1400U
+static uint32_t s_pressed_ms;
+#endif
+
 // Held this long, a board's power key powers off
 #define POWER_KEY_HOLD_MS 2000U
 
@@ -29,13 +39,33 @@ static void prv_input_cb(const struct pbl_input_event *evt, void *user_data) {
   }
 
   if (evt->value) {
+#ifdef CONFIG_READER_THREE_BUTTON
+    s_pressed_ms = pbl_uptime_ms();
+#endif
     (void)pbl_delayed_work_reschedule(&pbl_sys_workq, &s_hold, PBL_MSEC(POWER_KEY_HOLD_MS));
   } else {
-#ifdef CONFIG_BOARD_BOOX_PICCO
+#if defined(CONFIG_BOARD_BOOX_PICCO) || defined(CONFIG_READER_THREE_BUTTON)
+    uint16_t key = PBL_INPUT_KEY_BACK;
+#ifdef CONFIG_READER_THREE_BUTTON
+    // Picco has no dedicated Select. Keep a gap before shutdown so an early
+    // release while powering off cannot activate the highlighted item.
+    const uint32_t held_ms = (uint32_t)pbl_uptime_ms() - s_pressed_ms;
+    if (held_ms >= POWER_KEY_HOLD_MS) {
+      return;
+    }
+    if (held_ms >= SELECT_MIN_MS &&
+        (!touch_is_globally_enabled() || !touch_navigation_menu_is_enabled())) {
+      if (held_ms >= SELECT_MAX_MS) {
+        (void)pbl_delayed_work_cancel(&s_hold);
+        return;
+      }
+      key = PBL_INPUT_KEY_SELECT;
+    }
+#endif
     // A release after shutdown has fired must not also navigate back.
     if (pbl_delayed_work_cancel(&s_hold)) {
-      pbl_input_report_key(PBL_INPUT_KEY_BACK, true, true);
-      pbl_input_report_key(PBL_INPUT_KEY_BACK, false, true);
+      pbl_input_report_key(key, true, true);
+      pbl_input_report_key(key, false, true);
     }
 #else
     (void)pbl_delayed_work_cancel(&s_hold);
