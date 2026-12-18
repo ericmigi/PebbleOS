@@ -7,3 +7,8 @@ pbl_clar_test(test_epd_fast_plan
   INCLUDES
     drivers/display
 )
+
+pbl_clar_test(test_ssd2677
+  INCLUDES
+    drivers/display
+)

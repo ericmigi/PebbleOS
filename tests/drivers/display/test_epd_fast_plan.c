@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include "epd_fast_plan.h"
+#include "uc8279_fast_drive.h"
 
 #include <string.h>
 
@@ -134,6 +135,47 @@ void test_epd_fast_plan__reader_motion_drives_only_gray_or_changed_pixels(void) 
     cl_assert_equal_i(epd_fast_plan_submit_row_1bpp(&p, 0, row), 0);
     cl_assert(!epd_fast_plan_busy(&p));
   }
+}
+
+void test_epd_fast_plan__motion_settle_tracks_changes_even_after_reversal(void) {
+  static uint8_t target[EPD_FAST_GRAY2BPP_BYTES(TW, TH)];
+  static epd_fast_pixel_t pixels[TW * TH];
+  static uint8_t active[EPD_FAST_MONO_BYTES(TW, TH)];
+  struct epd_fast_plan p;
+  const struct epd_fast_plan_buffers mem =
+      {.target = target, .pixels = pixels, .active = active, .mono_counts = (uint8_t *)pixels};
+  struct epd_fast_gray_config cfg = EPD_FAST_GRAY_CONFIG_DEFAULT;
+  cfg.mono_black_pulses = cfg.mono_white_pulses = 1;
+  cfg.pair_hold = false;
+  cfg.no_trailing_hold = true;
+  cl_assert(epd_fast_plan_init(&p, EPD_FAST_PLAN_GRAY_FULL, TW, TH, 0, &cfg, &mem));
+  memset(target, 0xff, sizeof(target));
+  epd_fast_plan_seed_from_target(&p);
+  epd_fast_plan_begin_motion(&p);
+  uint8_t columns[TW / 8];
+  uint8_t dirty[EPD_FAST_MONO_BYTES(TW, TH)] = {0x01};
+  uint8_t row[TW / 8] = {0x7f, 0xff, 0xff, 0xff};
+  epd_fast_plan_submit_row_1bpp(&p, 0, row);
+  epd_fast_plan_submit_row_1bpp(&p, 2, row);
+  // Stale counter bits in a skipped row must not force a refresh.
+  mem.mono_counts[TW / 8] = 0xff;
+  cl_assert(epd_fast_plan_track_motion_band(&p, 0, 2, dirty, columns));
+  cl_assert_equal_i(0, dirty[2 * TW / 8]);
+  cl_assert_equal_i(0x80, columns[0]);
+  cl_assert_equal_i(0, columns[3]);
+  cl_assert(epd_fast_plan_track_motion_band(&p, 2, TH - 2, dirty, columns));
+  epd_fast_plan_commit(&p, true, false);
+  row[0] = 0xff;
+  row[3] = 0xfd;
+  epd_fast_plan_submit_row_1bpp(&p, 0, row);
+  cl_assert(epd_fast_plan_track_motion_band(&p, 0, TH, dirty, columns));
+  cl_assert_equal_i(2, columns[3]);
+  cl_assert_equal_i(0x81, dirty[0]);
+  cl_assert_equal_i(2, dirty[3]);
+  cl_assert_equal_i(0, dirty[TW / 8]);
+  cl_assert_equal_i(0x80, dirty[2 * TW / 8]);
+  p.mono_multi_pulse = true;
+  cl_assert(!epd_fast_plan_track_motion_band(&p, 0, TH, dirty, columns));
 }
 
 void test_epd_fast_plan__gray_full_pair_hold_and_history(void) {
@@ -672,4 +714,72 @@ void test_epd_fast_plan__odd_row_bytes_row_mask_and_no_trailing_hold(void) {
   }
   cl_assert(!epd_fast_plan_busy(&p));
   cl_assert_equal_i(tiled_act[5U * ORB + 2U], 0x00U);
+}
+
+void test_epd_fast_plan__aligned_video_matches_unaligned_for_every_pulse_count(void) {
+  enum {
+    Width = 480,
+    Height = 5,
+    Bytes = EPD_FAST_MONO_BYTES(Width, Height)
+  };
+  alignas(4) uint8_t target[2][Bytes], counts[2][4 * Bytes + 4];
+  alignas(4) uint8_t black[2][Bytes], white[2][Bytes], image[Bytes] = {};
+  struct epd_fast_plan plan[2];
+  for (unsigned i = 0; i < 2; ++i) {
+    const struct epd_fast_plan_buffers mem = {.target = target[i], .mono_counts = counts[i] + i};
+    cl_assert(
+        epd_fast_plan_init(&plan[i], EPD_FAST_PLAN_MONO_FULL, Width, Height, 0, nullptr, &mem));
+    plan[i].cfg.no_trailing_hold = true;
+    plan[i].cfg.pair_hold = false;
+    epd_fast_plan_seed_binary(&plan[i], image);
+  }
+  uint32_t seed = 0x8279;
+  for (unsigned frame = 0; frame < 80; ++frame) {
+    const unsigned y = (frame * 3) % Height;
+    for (unsigned x = 0; x < Width / 8; ++x) {
+      seed = seed * 1664525U + 1013904223U;
+      image[x] ^= seed >> 24;
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+      struct epd_fast_plan *p = &plan[i];
+      if (frame < 60) {
+        p->cfg.mono_black_pulses = frame % 15 + 1;
+        p->cfg.mono_white_pulses = 15 - frame % 15;
+        epd_fast_plan_submit_row_1bpp(p, y, image);
+      }
+      epd_fast_plan_emit_band(p, 0, Height, false, black[i], white[i]);
+      epd_fast_plan_commit(p, p->pending != 0, false);
+    }
+    cl_assert_equal_i(0, memcmp(black[0], black[1], Bytes));
+    cl_assert_equal_i(0, memcmp(white[0], white[1], Bytes));
+    cl_assert_equal_i(0, memcmp(counts[0], counts[1] + 1, 4 * Bytes));
+    cl_assert_equal_i(plan[0].pending, plan[1].pending);
+    cl_assert_equal_i(plan[0].mono_plane3_used, plan[1].mono_plane3_used);
+  }
+  cl_assert_equal_i(0, plan[0].pending);
+}
+
+void test_epd_fast_plan__uc8279_groups_only_single_pulse_motion(void) {
+  epd_fast_pixel_t pixel = {};
+  struct epd_fast_plan plan = {.mode = EPD_FAST_PLAN_MONO_FULL, .mem.pixels = &pixel};
+  plan.cfg.mono_white_pulses = plan.cfg.mono_black_pulses = 1;
+  cl_assert_equal_i(5, uc8279_fast_drive_for_plan(&plan, false, 1).frames);
+  cl_assert(uc8279_fast_drive_for_plan(&plan, false, 1).track_masks);
+  cl_assert(!uc8279_fast_drive_for_plan(&plan, true, 1).track_masks);
+  plan.scrolling = true;
+  struct uc8279_fast_drive drive = uc8279_fast_drive_for_plan(&plan, false, 1);
+  cl_assert(drive.motion && drive.scroll_images && !drive.track_masks);
+  cl_assert_equal_i(4, drive.frames);
+  cl_assert(!uc8279_fast_drive_for_plan(&plan, true, 1).scroll_images);
+  plan.cfg.mono_white_pulses = 10;
+  cl_assert(!uc8279_fast_drive_for_plan(&plan, false, 1).scroll_images);
+  plan.scrolling = false;
+  plan.cfg.mono_black_pulses = 10;
+  drive = uc8279_fast_drive_for_plan(&plan, false, 1);
+  cl_assert(drive.motion && !drive.scroll_images && !drive.track_masks);
+  cl_assert_equal_i(1, drive.frames);
+  plan.mode = EPD_FAST_PLAN_GRAY_FULL;
+  drive = uc8279_fast_drive_for_plan(&plan, false, 2);
+  cl_assert(!drive.motion && !drive.scroll_images && drive.track_masks);
+  cl_assert_equal_i(2, drive.frames);
 }

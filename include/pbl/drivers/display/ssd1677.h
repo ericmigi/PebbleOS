@@ -11,7 +11,7 @@
 #include <pbl/drivers/intc.h>
 #include <pbl/drivers/spi.h>
 #include <pbl/kernel/mutex.h>
-#ifdef CONFIG_DISPLAY_UC8279_X4
+#if defined(CONFIG_DISPLAY_UC8279_X4) || defined(CONFIG_BOARD_BOOX_PICCO)
 #include <pbl/kernel/thread.h>
 #endif
 #include <pbl/kernel/timer.h>
@@ -83,12 +83,24 @@ enum uc8279_drive {
 };
 #endif
 
-#define UC8279_PANEL_STACK 3072
+#define SSD1677_PANEL_STACK 3072
 
 struct pbl_display_ssd1677_state {
+#if defined(CONFIG_DISPLAY_UC8279_X4) || defined(CONFIG_BOARD_BOOX_PICCO)
+  struct pbl_thread panel_thread;
+  struct pbl_sem frame_ready;
+  struct pbl_sem panel_ready;
+  bool busy_irq_available;
+  uint32_t ready_edges;
+  uint32_t ready_fallbacks;
+  uint8_t panel_stack[SSD1677_PANEL_STACK + CONFIG_KERNEL_STACK_GUARD_SIZE] PBL_ALIGNED(
+      CONFIG_KERNEL_STACK_ALIGN);
+#endif
 #ifdef CONFIG_BOARD_BOOX_PICCO
-  uint8_t *picco_frames;
+  struct ssd2677_frame *picco_frames;
+  bool picco_defer;
   uint32_t picco_changed;
+  uint32_t picco_overlays;
 #endif
   const struct pbl_display *disp;
 #ifdef CONFIG_DISPLAY_UC8279_X4
@@ -125,6 +137,11 @@ struct pbl_display_ssd1677_state {
   uint32_t sparse_updates;
   uint32_t sparse_regions;
   uint32_t sparse_bytes_saved; // Both planes, cumulative
+  uint32_t last_settle_pixels;
+  uint16_t scroll_gates;
+  uint32_t scroll_start_ms;
+  uint32_t scroll_samples[4];
+  uint32_t scroll_elapsed_ms[4];
   uint32_t measured_motion_drives;
   uint32_t motion_busy_ms;
   uint32_t motion_min_busy_ms;
@@ -135,8 +152,7 @@ struct pbl_display_ssd1677_state {
   uint32_t tile_crc[25][15]; // 32x32-pixel tiles of the portrait framebuffer
   uint16_t last_window_width;
   uint16_t last_window_height;
-  struct pbl_thread panel_thread;
-  struct pbl_sem frame_ready;
+  struct pbl_sem *busy_waiter;
   struct pbl_display_buffer next_frame;
   // next_frame waits for the panel thread
   bool next_pending;
@@ -145,8 +161,6 @@ struct pbl_display_ssd1677_state {
   bool next_retains_grey;
   uint16_t next_y0;
   uint16_t next_y1;
-  uint8_t panel_stack[UC8279_PANEL_STACK + CONFIG_KERNEL_STACK_GUARD_SIZE] PBL_ALIGNED(
-      CONFIG_KERNEL_STACK_ALIGN);
 #endif
   struct pbl_mutex lock;
   struct pbl_delayed_work idle;

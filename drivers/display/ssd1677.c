@@ -983,10 +983,37 @@ static int prv_disable(const struct pbl_display *disp) {
   return ret;
 }
 
+#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO)
+static int prv_deep_sleep(const struct pbl_display *disp) {
+  const struct pbl_display_ssd1677 *epd = prv_epd(disp);
+  pbl_mutex_lock(&epd->state->lock, PBL_FOREVER);
+  int ret = -EBUSY;
+  if (!pbl_display_update_in_progress(disp) && !epd->state->refreshing &&
+      !epd->state->post_pending) {
+    // UC8179/UC8279 and SSD2677 use the same deep sleep check byte.
+    // The SSD1677 fallback uses mode 2 on X4 Pro and mode 1 on Picco.
+#ifdef CONFIG_BOARD_BOOX_PICCO
+    ret = epd->state->picco_frames ? prv_cmd1(epd, 0x07, 0xa5) : prv_cmd1(epd, 0x10, 0x01);
+#elif defined(CONFIG_DISPLAY_UC8279_X4)
+    ret = epd->state->uc8279 ? prv_cmd1(epd, 0x07, 0xa5) : prv_cmd1(epd, 0x10, 0x03);
+#else
+    ret = prv_cmd1(epd, 0x10, 0x03);
+#endif
+  }
+  pbl_mutex_unlock(&epd->state->lock);
+  return ret;
+}
+#endif
+
 static int prv_set_rotated(const struct pbl_display *disp, bool rotated) {
   const struct pbl_display_ssd1677 *epd = prv_epd(disp);
   struct display_geometry g = prv_geometry(epd);
 
+#ifdef CONFIG_BOARD_BOOX_PICCO
+  if (epd->state->picco_frames && pbl_display_update_in_progress(disp)) {
+    return -EBUSY;
+  }
+#endif
 #ifdef CONFIG_DISPLAY_UC8279_X4
   if (epd->state->uc8279 && pbl_display_update_in_progress(disp)) {
     return -EBUSY;
@@ -2004,7 +2031,7 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
     }
     struct display_geometry g = prv_geometry(epd);
     const struct plane_src src = {.frame = buf->data};
-    uint8_t *next = state->picco_frames + SSD2677_PLANE;
+    uint8_t *next = state->picco_frames[1].base;
     for (unsigned y = 0; y < 480; y += 8) {
       int32_t cols[8];
       for (unsigned j = 0; j < 8; ++j) {
@@ -2012,11 +2039,9 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
       }
       prv_map_block_quarter1(epd, &src, cols, 0, 100, next + y * 100);
     }
-    ret = ssd2677_present(epd);
-    if (!ret) {
-      pbl_display_complete(disp, 0);
-    }
-    return ret;
+    // The display class owns the frame until the panel worker completes it.
+    ssd2677_submit(epd, buf);
+    return 0;
   }
 #endif
   int fast_rc = ssd1677_fast_submit(epd, buf, y0, y1);
@@ -2277,6 +2302,9 @@ const struct pbl_display_ops pbl_display_ssd1677_ops = {
   .init = prv_init,
   .enable = prv_enable,
   .disable = prv_disable,
+#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO)
+  .deep_sleep = prv_deep_sleep,
+#endif
   .set_rotated = prv_set_rotated,
   .update = prv_update,
   .animates = prv_animates,
@@ -2334,6 +2362,19 @@ static int prv_cmd_stat(const struct pbl_shell *sh, size_t argc, char **argv) {
     pbl_shell_print(sh, "UC8279 %s; %u completed drives, panel power %s",
                     modes[epd->state->last_drive], (unsigned)epd->state->completed_drives,
                     epd->state->powered ? "on" : "off");
+    pbl_shell_print(sh, "BUSY_N %s: %u edges, %u timed checks",
+                    epd->state->busy_irq_available ? "interrupt" : "poll",
+                    (unsigned)epd->state->ready_edges, (unsigned)epd->state->ready_fallbacks);
+    pbl_shell_print(sh, "Last forced DU: %u transition pixels",
+                    (unsigned)epd->state->last_settle_pixels);
+    for (unsigned i = 0; i < 4; i++) {
+      const unsigned samples = epd->state->scroll_samples[i];
+      if (samples) {
+        pbl_shell_print(sh, "scroll %u-%u gates: %u scans, %u ms average", 120 * i + 1,
+                        120 * (i + 1), samples,
+                        (unsigned)epd->state->scroll_elapsed_ms[i] / samples);
+      }
+    }
     pbl_shell_print(sh, "%u full monochrome drives", (unsigned)epd->state->full_mono_drives);
     pbl_shell_print(sh, "%u entire-menu differential cleans", (unsigned)epd->state->menu_cleans);
     pbl_shell_print(sh, "%u cursor previews, %u settled", (unsigned)epd->state->cursor_previews,
@@ -2373,7 +2414,11 @@ static int prv_cmd_stat(const struct pbl_shell *sh, size_t argc, char **argv) {
                   (unsigned)elapsed);
 #ifdef CONFIG_BOARD_BOOX_PICCO
   if (epd->state->picco_frames) {
-    pbl_shell_print(sh, "SSD2677 last changed bytes %u", (unsigned)epd->state->picco_changed);
+    pbl_shell_print(sh, "SSD2677 last changed bytes %u, grey overlays %u",
+                    (unsigned)epd->state->picco_changed, (unsigned)epd->state->picco_overlays);
+    pbl_shell_print(sh, "BUSY %s, %u edges, %u missed releases",
+                    epd->state->busy_irq_available ? "interrupt" : "poll",
+                    (unsigned)epd->state->ready_edges, (unsigned)epd->state->ready_fallbacks);
     return 0;
   }
 #endif

@@ -257,7 +257,14 @@ static void prv_power_off_prepare(enum pbl_sys_off_mode mode, void *user_data) {
 
     (void)pbl_display_clear(disp);
     // A refresh still running, or its follow-up, would leave the panel powered
-    (void)PBL_POLL_SLEEP_MS(pbl_display_disable(disp) != -EBUSY, 10U, POWER_OFF_BUSY_MS);
+    int ret;
+    (void)PBL_POLL_SLEEP_MS((ret = pbl_display_disable(disp)) != -EBUSY, 10U, POWER_OFF_BUSY_MS);
+    if (ret == 0 && disp->ops->deep_sleep) {
+      ret = disp->ops->deep_sleep(disp);
+      if (ret != 0) {
+        PBL_LOG_WRN("Panel deep sleep failed (%d)", ret);
+      }
+    }
   }
 }
 

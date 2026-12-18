@@ -14,6 +14,7 @@
 
 #include "epd_fast.h"
 #ifdef CONFIG_DISPLAY_UC8279_X4
+#include "uc8279_fast_drive.h"
 #include "uc8279_x4.h"
 #endif
 
@@ -122,10 +123,10 @@ static bool s_scan_active;
 static uint8_t *s_du_prev;
 static uint8_t *s_du_binary;
 #ifdef CONFIG_READER_GREY
-static bool s_scroll_images, s_scroll_seed, s_scroll_reverse;
-static bool s_video_masks, s_motion_masks, s_motion_lut, s_motion_driven;
+static struct uc8279_fast_drive s_drive;
+static bool s_scroll_seed, s_scroll_reverse, s_untracked_motion;
 static uint8_t *s_driven;
-static uint8_t s_fast_frames, s_fast_rate;
+static uint8_t s_fast_frames, s_fast_rate, s_loaded_frames;
 #endif
 static struct pbl_display_ssd1677_window s_du_win;
 static size_t s_du_bytes;
@@ -336,6 +337,11 @@ static void prv_prepare_scroll(const struct epd_fast_plan *plan) {
       }
       continue;
     }
+    // A scroll may return to its starting image. Settle every moved pixel,
+    // but only transpose columns that changed in this frame.
+    alignas(4) uint8_t columns[FB_ROW_BYTES];
+    const bool tracked = epd_fast_plan_track_motion_band(plan, y, rows, s_driven, columns);
+    s_untracked_motion |= !tracked;
     if (s_scroll_seed) {
       // Reconstruct the initial source, including grey pixels still being driven.
       epd_fast_plan_emit_band(plan, y, rows, false, s_band_blk, s_band_wht);
@@ -347,6 +353,13 @@ static void prv_prepare_scroll(const struct epd_fast_plan *plan) {
     struct dirty_rect *rect = &s_cur_rect[b][0];
     for (unsigned bx = 0; bx < FB_ROW_BYTES; bx++) {
       const unsigned gate = (FB_ROW_BYTES - 1 - bx) * 8;
+      if (tracked && !s_scroll_seed && !columns[bx]) {
+        const struct dirty_rect *prior = &s_prev_rect[b][0];
+        if (prior->dirty && gate <= prior->cy1 && gate + 7 >= prior->cy0) {
+          memcpy(dst + gate * cols, old + gate * cols, 8 * cols);
+        }
+        continue;
+      }
       uint8_t tile[8 * BAND_MAX_COLS], source[8 * BAND_MAX_COLS];
       for (unsigned c = 0; c < cols; c++) {
         const unsigned off = c * 8 * FB_ROW_BYTES + bx;
@@ -396,21 +409,20 @@ static void prv_prepare_masks(void *ctx, const struct epd_fast_plan *plan, uint1
   s_drv_cy0 = SCAN_H;
   s_drv_cy1 = 0U;
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_X4)
-  s_motion_masks = plan->mode == EPD_FAST_PLAN_MONO_FULL && plan->mem.pixels;
-  s_motion_driven |= s_motion_masks;
-  s_video_masks = s_motion_masks && plan->cfg.mono_black_pulses > 1;
   const struct pbl_display_ssd1677 *epd = ctx;
-  if (plan->scrolling && s_motion_masks && !s_video_masks && !epd->state->uc8179) {
-    s_scroll_seed = !s_scroll_images;
+  const bool was_scrolling = s_drive.scroll_images;
+  s_drive = uc8279_fast_drive_for_plan(plan, epd->state->uc8179, s_fast_frames);
+  if (s_drive.scroll_images) {
+    s_scroll_seed = !was_scrolling;
     if (s_scroll_seed) {
       s_scroll_reverse = false;
       memset(s_prev_rect, 0, sizeof(s_prev_rect));
     }
-    s_scroll_images = true;
     s_tx_zeroed = s_ram_zeroed = false;
     prv_prepare_scroll(plan);
     return;
   }
+  s_untracked_motion |= !s_drive.track_masks;
 #endif
   if (!s_tx_zeroed) {
     memset(s_tx_blk, 0, PLANE_BYTES);
@@ -470,10 +482,13 @@ static void prv_prepare_masks(void *ctx, const struct epd_fast_plan *plan, uint1
       epd_fast_plan_emit_band(plan, (uint16_t)(col0 * 8U), rows, follow, s_band_blk, s_band_wht);
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_X4)
       // Remember which pixels actually received a pulse since the last stock refresh.
-      if (s_driven && !s_motion_masks) {
+      if (s_driven && s_drive.track_masks) {
         uint8_t *dirty = s_driven + (size_t)col0 * 8U * FB_ROW_BYTES;
         for (size_t i = 0; i < band_sz; ++i) {
-          dirty[i] |= s_band_blk[i] | s_band_wht[i];
+          const uint8_t mask = s_band_blk[i] | s_band_wht[i];
+          if (mask) {
+            dirty[i] |= mask;
+          }
         }
       }
 #endif
@@ -598,7 +613,7 @@ static int prv_upload_bands(const struct pbl_display_ssd1677 *epd, bool is_uc) {
       // footprint as the falling and clearing fronts separate.
       struct dirty_rect shared = {0};
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_UC8279_X4)
-      const bool separate = s_motion_masks && !epd->state->uc8179;
+      const bool separate = s_drive.motion && !epd->state->uc8179;
 #else
       const bool separate = false;
 #endif
@@ -949,7 +964,7 @@ static int prv_uc_full_clean_start(void *ctx, const struct epd_fast_plan *plan) 
   prv_transpose_binary(plan, s_tx_wht, s_tx_blk, true);
   epd_fast_plan_export_binary(plan, s_du_prev);
 #ifdef CONFIG_READER_GREY
-  s_motion_driven = false;
+  s_untracked_motion = false;
   if (s_driven) {
     memset(s_driven, 0, PLANE_BYTES);
   }
@@ -1038,6 +1053,11 @@ static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool for
   const bool uc8179 = state->uc8179;
   s_du_started = false;
   s_du_force_clear = force_clear;
+#ifdef CONFIG_SHELL
+  if (force_clear) {
+    state->last_settle_pixels = FB_W * FB_H;
+  }
+#endif
   const uint8_t *binary = plan->mem.target;
   if (plan->mode == EPD_FAST_PLAN_GRAY_FULL) {
     epd_fast_plan_export_binary(plan, s_du_binary);
@@ -1045,18 +1065,33 @@ static int prv_uc_du_start(void *ctx, const struct epd_fast_plan *plan, bool for
   }
 
 #ifdef CONFIG_READER_GREY
-  if (s_motion_driven && s_driven) {
+  if (s_untracked_motion && s_driven) {
     memset(s_driven, 0, PLANE_BYTES);
   } else if (s_driven && force_clear && plan->mode == EPD_FAST_PLAN_GRAY_FULL) {
     // Force only pulsed pixels to the new binary rail. Elsewhere, preserve the actual
     // previous image so unchanged black and white both use the stock hold waveform.
-    for (size_t i = 0; i < PLANE_BYTES; ++i) {
-      s_du_prev[i] = (s_du_prev[i] & ~s_driven[i]) | (~s_du_binary[i] & s_driven[i]);
+    static_assert(PLANE_BYTES % sizeof(uint32_t) == 0);
+#ifdef CONFIG_SHELL
+    unsigned changed = 0;
+#endif
+    for (size_t i = 0; i < PLANE_BYTES; i += 4) {
+      uint32_t old, target, mask;
+      memcpy(&old, s_du_prev + i, 4);
+      memcpy(&target, s_du_binary + i, 4);
+      memcpy(&mask, s_driven + i, 4);
+      old = (old & ~mask) | (~target & mask);
+      memcpy(s_du_prev + i, &old, 4);
+#ifdef CONFIG_SHELL
+      changed += __builtin_popcount(old ^ target);
+#endif
     }
+#ifdef CONFIG_SHELL
+    state->last_settle_pixels = changed;
+#endif
     memset(s_driven, 0, PLANE_BYTES);
     force_clear = false;
   }
-  s_motion_driven = false;
+  s_untracked_motion = false;
 #endif
   if (force_clear) {
     s_tx_zeroed = false;
@@ -1373,8 +1408,8 @@ static int prv_uc_enter_fast(void *ctx, uint8_t frame_rate, uint8_t strength) {
   if (!ret) {
     ret = prv_uc_load_luts(epd, frames, false);
 #ifdef CONFIG_READER_GREY
-    s_scroll_images = false;
-    s_motion_lut = false;
+    s_drive.scroll_images = false;
+    s_loaded_frames = frames;
     s_fast_frames = frames;
     s_fast_rate = frame_rate;
 #endif
@@ -1401,18 +1436,15 @@ static int prv_uc_upload_masks(void *ctx, const struct epd_fast_plan *plan, uint
     prv_prepare_masks(ctx, plan, y0, y1, follow, !s_fast.ram_known);
   }
 #ifdef CONFIG_READER_GREY
-  // Watchfaces can build contrast across scans. Scrolling text usually
-  // reverses on the very next frame, so group its drive into one scan.
-  const bool grouped = s_motion_masks && !s_video_masks;
-  if (!epd->state->uc8179 && (grouped != s_motion_lut || s_scroll_images)) {
-    int ret =
-        prv_uc_load_luts(epd, grouped ? 5 : s_fast_frames, s_scroll_images && s_scroll_reverse);
+  const uint8_t frames = s_drive.frames;
+  if (!epd->state->uc8179 && (frames != s_loaded_frames || s_drive.scroll_images)) {
+    int ret = prv_uc_load_luts(epd, frames, s_drive.scroll_images && s_scroll_reverse);
     if (ret) {
       return ret;
     }
-    s_motion_lut = grouped;
+    s_loaded_frames = frames;
   }
-  if (s_scroll_images) {
+  if (s_drive.scroll_images) {
     for (unsigned b = 0; b < DIRTY_BANDS; b++) {
       const uint16_t col = s_bands[b].cb0, cols = s_bands[b].cols;
       struct dirty_rect u = s_cur_rect[b][0];
@@ -1503,6 +1535,11 @@ static int prv_uc_scan_start(void *ctx, uint16_t y0, uint16_t y1) {
   }
   if (!ret) {
     (void)PBL_POLL_BUSY_US(pbl_gpio_get(&epd->busy) == 0, 20U, 4000U);
+#if defined(CONFIG_SHELL) && defined(CONFIG_READER_GREY)
+    // The next frame can replace the dirty bounds before scan_wait.
+    epd->state->scroll_gates = s_drive.scroll_images ? s_drv_cy1 - s_drv_cy0 + 1 : 0;
+    epd->state->scroll_start_ms = (uint32_t)pbl_uptime_ms();
+#endif
     s_scan_active = true;
   }
   return ret;
@@ -1518,7 +1555,7 @@ static int prv_uc_scan_wait(void *ctx) {
   if (!s_scan_active) {
     return 0;
   }
-  int ret = PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 1, 1U, 5000U);
+  int ret = uc8279_x4_wait_ready(epd);
   const int out = ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
   s_scan_active = false;
   if (!ret) {
@@ -1527,6 +1564,14 @@ static int prv_uc_scan_wait(void *ctx) {
   if (!ret) {
     epd->state->completed_drives++;
     epd->state->last_drive = UC8279_DRIVE_PIXEL;
+#if defined(CONFIG_SHELL) && defined(CONFIG_READER_GREY)
+    if (epd->state->scroll_gates) {
+      const unsigned bucket = (epd->state->scroll_gates - 1U) / 120U;
+      epd->state->scroll_samples[bucket]++;
+      epd->state->scroll_elapsed_ms[bucket] +=
+          (uint32_t)pbl_uptime_ms() - epd->state->scroll_start_ms;
+    }
+#endif
   }
   return ret;
 }
@@ -1545,8 +1590,8 @@ static int prv_uc_leave_fast(void *ctx) {
   (void)ssd1677_low_cmd(epd, UC_PTOUT, nullptr, 0U);
 #ifdef CONFIG_READER_GREY
   // Absolute images get replaced on the next upload. They are never reused as masks.
-  if (s_scroll_images) {
-    s_scroll_images = false;
+  if (s_drive.scroll_images) {
+    s_drive.scroll_images = false;
     memset(s_prev_rect, 0, sizeof(s_prev_rect));
   } else
 #endif
@@ -1576,6 +1621,7 @@ static const struct epd_fast_ops s_uc_ops = {
   .scan_once = prv_uc_scan_once,
   .scan_start = prv_uc_scan_start,
   .scan_busy = prv_uc_scan_busy,
+  .scan_wait_event = uc8279_x4_wait_event,
   .scan_wait = prv_uc_scan_wait,
   .analog_power = nullptr,
   .leave_fast = prv_uc_leave_fast,
@@ -1663,7 +1709,7 @@ int ssd1677_fast_init(const struct pbl_display_ssd1677 *epd) {
     .no_trailing_hold = true,
     .mono_black_pulses = grey ? 1U : 7U,
     .mono_white_pulses = grey ? 1U : 7U,
-    .video_pulses = 7,
+    .video_pulses = grey && !is_uc8179 ? 10U : 7U,
   };
   static const struct epd_fast_gray_config ssd_cfg = {
     .dose = {{0, 1, 2, 6}, {3, 0, 1, 5}, {3, 1, 0, 4}, {6, 2, 1, 0}},

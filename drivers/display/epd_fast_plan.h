@@ -291,6 +291,12 @@ void epd_fast_plan_commit(struct epd_fast_plan *p, bool had_primary_drive, bool 
 /* Collapse a seeded GRAY_FULL target for motion. Both buffer sets must be present. */
 void epd_fast_plan_begin_motion(struct epd_fast_plan *p);
 
+/* OR single-pulse changes into a persistent full-frame 1bpp mask before committing a scan.
+ * Write the current band's changed columns to a row_bytes scratch buffer.
+ * False means the caller must fall back to a full optical settle. */
+bool epd_fast_plan_track_motion_band(const struct epd_fast_plan *p, uint16_t first, uint16_t rows,
+                                     uint8_t *driven, uint8_t *columns);
+
 /* Convert current target plane to 1bpp MSB-left binary frame (for full_clean). */
 void epd_fast_plan_export_binary(const struct epd_fast_plan *p, uint8_t *binary_1bpp);
 

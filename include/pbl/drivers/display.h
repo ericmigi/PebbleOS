@@ -120,6 +120,8 @@ struct pbl_display_detail {
   bool (*row)(const struct pbl_display_detail *detail, uint16_t y, uint8_t *cells);
   /** The update only adds the grey levels of the detail to rows the panel shows already. */
   bool grey;
+  /** Prepare the black base for a later grey pass. */
+  bool prepare_grey;
 };
 
 /** @brief Framebuffer handed to an update. */
@@ -192,6 +194,8 @@ struct pbl_display_ops {
   int (*clear)(const struct pbl_display *disp);
   /** Whether updates are animated smoothly at the rate they come. Optional. */
   bool (*animates)(const struct pbl_display *disp);
+  /** Optional final sleep after disable at system power-off. May require a reset to wake. */
+  int (*deep_sleep)(const struct pbl_display *disp);
 };
 
 /** @brief A display. */

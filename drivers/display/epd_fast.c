@@ -515,7 +515,15 @@ static bool prv_wait_inflight_or_frame_io(struct epd_fast *eng) {
     if (wake_now) {
       return true;
     }
-    (void)pbl_sem_take(&eng->wake, PBL_MSEC(1U));
+    // A stuck BUSY must reach the driver's bounded scan_wait and recovery path.
+    if (pbl_uptime_ms() - eng->inflight_start_ms >= 5000U) {
+      break;
+    }
+    if (eng->ops->scan_wait_event) {
+      eng->ops->scan_wait_event(eng->ops_ctx, &eng->wake);
+    } else {
+      (void)pbl_sem_take(&eng->wake, PBL_MSEC(1U));
+    }
   }
   return false;
 }

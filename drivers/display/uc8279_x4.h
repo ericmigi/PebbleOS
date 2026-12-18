@@ -27,6 +27,9 @@ int uc8279_x4_power_off(const struct pbl_display_ssd1677 *epd);
 void uc8279_x4_submit(const struct pbl_display_ssd1677 *epd, const struct pbl_display_buffer *buf,
                       uint16_t y0, uint16_t y1);
 
+// Wait for the panel or a replacement frame. The caller rechecks both conditions.
+void uc8279_x4_wait_event(void *ctx, struct pbl_sem *wake);
+int uc8279_x4_wait_ready(const struct pbl_display_ssd1677 *epd);
 // Wait for BUSY_N to return high.
 int uc8279_x4_wait(const struct pbl_display_ssd1677 *epd);
 // CRC of a tile of the framebuffer, as the dirty-tile checksums hold it.

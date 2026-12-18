@@ -483,6 +483,41 @@ static inline bool prv_mono_row_is_set(const struct epd_fast_plan *p, uint16_t y
   return (p->mono_row_active[y >> 5] & (1U << (y & 31U))) != 0U;
 }
 
+bool epd_fast_plan_track_motion_band(const struct epd_fast_plan *p, uint16_t first, uint16_t rows,
+                                     uint8_t *driven, uint8_t *columns) {
+  if (!driven || p->mode != EPD_FAST_PLAN_MONO_FULL || p->mono_multi_pulse) {
+    return false;
+  }
+  memset(columns, 0, p->row_bytes);
+  // Inactive rows may still contain bits from an earlier scan.
+  for (unsigned y = first; y < (unsigned)first + rows && y < p->height; ++y) {
+    if (y < p->mono_y0 || y > p->mono_y1 || !prv_mono_row_is_set(p, y)) {
+      continue;
+    }
+    const size_t start = y * p->row_bytes;
+    const uint8_t *src = p->mem.mono_counts + start;
+    uint8_t *dst = driven + start;
+    unsigned x = 0;
+    for (; x + 4 <= p->row_bytes; x += 4) {
+      uint32_t mask, old;
+      memcpy(&mask, src + x, 4);
+      if (mask) {
+        memcpy(&old, columns + x, 4);
+        old |= mask;
+        memcpy(columns + x, &old, 4);
+        memcpy(&old, dst + x, 4);
+        mask |= old;
+        memcpy(dst + x, &mask, 4);
+      }
+    }
+    for (; x < p->row_bytes; ++x) {
+      columns[x] |= src[x];
+      dst[x] |= src[x];
+    }
+  }
+  return true;
+}
+
 void epd_fast_plan_begin_motion(struct epd_fast_plan *p) {
   const uint32_t bytes = (uint32_t)p->row_bytes * p->height;
   p->mode = EPD_FAST_PLAN_MONO_FULL;
@@ -1101,16 +1136,28 @@ static inline uint32_t prv_emit_row_mono(const struct epd_fast_plan *p, uint16_t
   const uint8_t *c2 = c1 + plane_sz;
   const uint8_t *c3 = c2 + plane_sz;
   const uint8_t *tgt = p->mem.target + row_off;
-  if (!p->mono_multi_pulse && !follow && blk && wht &&
+  if (!follow && blk && wht &&
       (((uintptr_t)c0 | (uintptr_t)tgt | (uintptr_t)blk | (uintptr_t)wht | p->row_bytes) & 3U) ==
           0) {
     c0 = __builtin_assume_aligned(c0, 4);
+    c1 = __builtin_assume_aligned(c1, 4);
+    c2 = __builtin_assume_aligned(c2, 4);
+    c3 = __builtin_assume_aligned(c3, 4);
     tgt = __builtin_assume_aligned(tgt, 4);
     blk = __builtin_assume_aligned(blk, 4);
     wht = __builtin_assume_aligned(wht, 4);
     for (unsigned i = 0; i < p->row_bytes; i += 4) {
       uint32_t active, value;
       memcpy(&active, c0 + i, 4);
+      if (p->mono_multi_pulse) {
+        uint32_t v1, v2, v3 = 0;
+        memcpy(&v1, c1 + i, 4);
+        memcpy(&v2, c2 + i, 4);
+        if (use_p3) {
+          memcpy(&v3, c3 + i, 4);
+        }
+        active |= v1 | v2 | v3;
+      }
       memcpy(&value, tgt + i, 4);
       uint32_t b = active & ~value, w = active & value;
       memcpy(blk + i, &b, 4);
@@ -1442,6 +1489,53 @@ void epd_fast_plan_emit_band(const struct epd_fast_plan *p, uint16_t y0, uint16_
   }
 }
 
+// The reader uses aligned count planes and no follow scan. Decrement 32
+// independent counters at once, writing only the planes reached by a borrow.
+static unsigned prv_commit_mono_words(uint8_t *counts, unsigned plane_size, unsigned bytes,
+                                      bool use_p3, uint32_t *any_c3) {
+  uint8_t *planes[4] = {
+    __builtin_assume_aligned(counts, 4),
+    __builtin_assume_aligned(counts + plane_size, 4),
+    __builtin_assume_aligned(counts + 2 * plane_size, 4),
+    __builtin_assume_aligned(counts + 3 * plane_size, 4),
+  };
+  unsigned remaining = 0;
+  for (unsigned x = 0; x < bytes; x += 4) {
+    uint32_t c0, c1, c2, c3 = 0;
+    memcpy(&c0, planes[0] + x, 4);
+    memcpy(&c1, planes[1] + x, 4);
+    memcpy(&c2, planes[2] + x, 4);
+    if (use_p3) {
+      memcpy(&c3, planes[3] + x, 4);
+    }
+    const uint32_t upper = c1 | c2 | c3;
+    const uint32_t active = c0 | upper;
+    if (!active) {
+      continue;
+    }
+    uint32_t borrow = active & ~c0;
+    c0 ^= active;
+    memcpy(planes[0] + x, &c0, 4);
+    if (borrow) {
+      c1 ^= borrow;
+      memcpy(planes[1] + x, &c1, 4);
+      borrow &= c1;
+      if (borrow) {
+        c2 ^= borrow;
+        memcpy(planes[2] + x, &c2, 4);
+        if (use_p3 && (borrow & c2)) {
+          c3 ^= borrow & c2;
+          memcpy(planes[3] + x, &c3, 4);
+        }
+      }
+    }
+    *any_c3 |= c3;
+    // Only pixels whose old count exceeded one still need pulses.
+    remaining += __builtin_popcount(upper);
+  }
+  return remaining;
+}
+
 void epd_fast_plan_commit(struct epd_fast_plan *p, bool had_primary_drive, bool did_follow) {
   if (!p->seeded) {
     return;
@@ -1641,6 +1735,10 @@ void epd_fast_plan_commit(struct epd_fast_plan *p, bool had_primary_drive, bool 
         const uint8_t *tgt = p->mem.target + row_off;
         uint32_t row_rem = 0U;
         uint16_t bx = 0U;
+        if (!did_follow && (((uintptr_t)p0 | p->row_bytes) & 3U) == 0) {
+          row_rem = prv_commit_mono_words(p0, plane_sz, p->row_bytes, use_p3, &any_c3);
+          bx = p->row_bytes;
+        }
         while (bx + 4U <= p->row_bytes) {
           uint32_t c0, c1, c2, c3 = 0U;
           memcpy(&c0, p0 + bx, sizeof(c0));

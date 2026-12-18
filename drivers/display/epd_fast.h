@@ -55,6 +55,8 @@ struct epd_fast_ops {
    */
   int (*scan_start)(void *ctx, uint16_t y0, uint16_t y1);
   bool (*scan_busy)(void *ctx);
+  /* Optional interruptible wait for BUSY release or a new frame on wake. */
+  void (*scan_wait_event)(void *ctx, struct pbl_sem *wake);
   int (*scan_wait)(void *ctx);
   /* Toggle analog supply while keeping LUT and RAM warm in fast mode (optional). */
   int (*analog_power)(void *ctx, bool on);

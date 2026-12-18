@@ -12,12 +12,15 @@
 #include <pbl/crc/crc.h>
 #include <pbl/drivers/pinctrl.h>
 #include <pbl/kernel/delay.h>
+#include <pbl/logging/logging.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
 #ifndef CONFIG_DISPLAY_UC8279_SIM
 #include "epd_probe.h"
 #endif
+
+PBL_LOG_MODULE_DECLARE(driver_display, CONFIG_DRIVER_DISPLAY_LOG_LEVEL);
 
 int uc8279_x4_probe(const struct pbl_display_ssd1677 *epd) {
 #ifdef CONFIG_DISPLAY_UC8279_SIM
@@ -146,6 +149,17 @@ static void prv_panel_thread(void *arg) {
   }
 }
 
+#ifdef CONFIG_BOARD_XTEINK_X4_PRO
+static void prv_ready_irq(void *arg) {
+  struct pbl_display_ssd1677_state *state = arg;
+  struct pbl_sem *waiter = state->busy_waiter;
+  if (waiter) {
+    state->ready_edges++;
+    pbl_sem_give(waiter);
+  }
+}
+#endif
+
 int uc8279_x4_init(const struct pbl_display_ssd1677 *epd) {
   static const struct uc_command init[] = {
     {0x00, 2, {0x37, 0x4d}},             // Panel setting
@@ -171,6 +185,14 @@ int uc8279_x4_init(const struct pbl_display_ssd1677 *epd) {
   }
   struct pbl_display_ssd1677_state *state = epd->state;
   pbl_sem_init(&state->frame_ready, 0, 1);
+  pbl_sem_init(&state->panel_ready, 0, 1);
+#ifdef CONFIG_BOARD_XTEINK_X4_PRO
+  if (pbl_gpio_to_irq(&epd->busy, PBL_IRQ_TYPE_EDGE_RISING, &state->busy_irq) == 0 &&
+      pbl_device_init(&state->busy_irq.intc->dev) == 0 &&
+      pbl_intc_request(&state->busy_irq, prv_ready_irq, state) == 0) {
+    state->busy_irq_available = true;
+  }
+#endif
   const struct pbl_thread_attr attr = {
     .name = "UC8279",
     .entry = prv_panel_thread,
@@ -184,21 +206,64 @@ int uc8279_x4_init(const struct pbl_display_ssd1677 *epd) {
   return pbl_thread_create(&state->panel_thread, &attr);
 }
 
+void uc8279_x4_wait_event(void *ctx, struct pbl_sem *wake) {
+  const struct pbl_display_ssd1677 *epd = ctx;
+  struct pbl_display_ssd1677_state *state = epd->state;
+  if (!state->busy_irq_available) {
+    (void)pbl_sem_take(wake, PBL_MSEC(1));
+    return;
+  }
+  // Panel I/O is serialized. Arm before sampling so a release cannot be missed.
+  state->busy_waiter = wake;
+  if (pbl_intc_enable(&state->busy_irq) == 0) {
+    if (pbl_gpio_get(&epd->busy) != 1 && pbl_sem_take(wake, PBL_MSEC(128)) != 0) {
+      state->ready_fallbacks++;
+    }
+    (void)pbl_intc_disable(&state->busy_irq);
+  } else {
+    state->busy_irq_available = false;
+  }
+  state->busy_waiter = nullptr;
+}
+
+int uc8279_x4_wait_ready(const struct pbl_display_ssd1677 *epd) {
+  const uint64_t start = pbl_uptime_ms();
+  while (pbl_gpio_get(&epd->busy) != 1) {
+    if (pbl_uptime_ms() - start >= 5000U) {
+      return -ETIMEDOUT;
+    }
+    uc8279_x4_wait_event((void *)epd, &epd->state->panel_ready);
+  }
+  return 0;
+}
+
 int uc8279_x4_wait(const struct pbl_display_ssd1677 *epd) {
   pbl_sleep_ms(2);
-  return PBL_POLL_SLEEP_MS(pbl_gpio_get(&epd->busy) == 1, 1, 5000U);
+  return uc8279_x4_wait_ready(epd);
 }
 
 int uc8279_x4_power_off(const struct pbl_display_ssd1677 *epd) {
   if (!epd->state->powered && !epd->state->power_off_pending) {
     return 0;
   }
+  // Fast mode has no idle worker to retry a lost power-off command. If SPI failed
+  // after delivery, wait for BUSY_N to clear before attempting another write.
   int ret = epaper_write_command(epd, 0x02, nullptr, 0);
+  for (unsigned retry = 0; ret && retry < 2; ++retry) {
+    pbl_sleep_ms(5);
+    if (pbl_gpio_get(&epd->busy) != 1) {
+      continue;
+    }
+    ret = epaper_write_command(epd, 0x02, nullptr, 0);
+  }
   if (ret == 0) {
     ret = uc8279_x4_wait(epd);
   }
   epd->state->powered = false;
   epd->state->power_off_pending = ret != 0;
+  if (ret) {
+    PBL_LOG_WRN("Panel power-off failed (%d)", ret);
+  }
   return ret;
 }
 
