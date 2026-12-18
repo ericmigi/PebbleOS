@@ -501,6 +501,20 @@ void test_light__day_night_disabled_uses_default_color(void) {
   cl_assert_equal_i(pbl_cron_get_job_count(), 0);
 }
 
+void test_light__warmth_profile_follows_schedule_even_when_light_is_off(void) {
+  prv_set_time_of_day(23, 0);
+  cl_assert(!light_uses_night_color());
+  prv_set_schedule(true, 6, 18);
+  cl_assert(light_uses_night_color());
+  prv_set_time_of_day(6, 0);
+  cl_assert(!light_uses_night_color());
+  prv_set_time_of_day(18, 0);
+  cl_assert(light_uses_night_color());
+  prv_set_schedule(true, 6, 6);
+  cl_assert(!light_uses_night_color());
+  cl_assert_equal_i(s_backlight_brightness, 0);
+}
+
 void test_light__day_night_picks_color_from_schedule(void) {
   prv_set_schedule(true, 6, 18);
 

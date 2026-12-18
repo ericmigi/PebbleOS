@@ -70,6 +70,7 @@ config BACKLIGHT_X4_PRO
 config BACKLIGHT_POSIX
     bool "POSIX"
     default y if SOC_POSIX
+    select BACKLIGHT_HAS_COLOR if BOARD_NATIVE_XTEINKX4PRO
     help
       Backlight of a native build, which does nothing.
 

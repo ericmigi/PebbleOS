@@ -54,6 +54,9 @@ void light_handle_color_prefs_changed(void);
  * @brief Re-apply the system color after the wall clock or time zone changes.
  */
 void light_handle_clock_change(void);
+
+//! Whether the current local time selects the scheduled night color.
+bool light_uses_night_color(void);
 #endif
 
 /**

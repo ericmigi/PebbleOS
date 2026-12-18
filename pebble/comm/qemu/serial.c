@@ -225,7 +225,7 @@ static void prv_health_metric_msg_callback(const uint8_t *data, uint32_t len) {
   const int32_t value = (int32_t)pbl_be32_to_cpu(hdr->value);
   PBL_LOG_DBG("Got health metric msg: metric: %d, value: %" PRId32, hdr->metric, value);
 
-#if !defined(CONFIG_RECOVERY_FW)
+#if !defined(CONFIG_RECOVERY_FW) && !defined(CONFIG_EINK_NO_HEALTH)
   ActivityMetric metric;
   switch (hdr->metric) {
     case QemuHealthMetric_Steps:

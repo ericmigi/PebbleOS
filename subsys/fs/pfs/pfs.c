@@ -533,8 +533,10 @@ static void update_last_written_page(void) {
     }
   }
 
-  // should only happen after a filesystem format
-  PBL_LOG_WRN("Couldn't resolve last written pg");
+  // The layout probe temporarily detaches all regions.
+  if (s_pfs_page_count) {
+    PBL_LOG_WRN("Couldn't resolve last written pg");
+  }
   s_last_page_written = s_pfs_page_count - 1;
 #if UNITTEST
   if (s_test_last_page_written_override != -1) {

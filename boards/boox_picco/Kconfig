@@ -6,3 +6,4 @@ config BOARD_BOOX_PICCO
     default y
     select REGULATOR
     select SOC_ESP32S3_OCTAL_MEMORY
+    select SOC_HAS_POWER_OFF

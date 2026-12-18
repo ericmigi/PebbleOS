@@ -384,16 +384,19 @@ static bool prv_is_daytime(const struct pbl_tm *now) {
   return minute >= sunrise || minute < sunset;
 }
 
+bool light_uses_night_color(void) {
+  if (!prv_day_night_schedule_valid()) {
+    return false;
+  }
+  struct pbl_tm now;
+  clock_get_time_tm(&now);
+  return !prv_is_daytime(&now);
+}
+
 //! LED color to drive when no app has set an override: the user's day color,
 //! or the night color while the day/night schedule says so.
 static uint32_t prv_get_system_color(void) {
-  if (!prv_day_night_schedule_valid()) {
-    return backlight_get_default_color();
-  }
-
-  struct pbl_tm now;
-  clock_get_time_tm(&now);
-  return prv_is_daytime(&now) ? backlight_get_default_color() : backlight_get_night_color();
+  return light_uses_night_color() ? backlight_get_night_color() : backlight_get_default_color();
 }
 
 static int prv_apply_rgb_color(void) {
