@@ -19,14 +19,18 @@
 
 #include <applib/fonts/fonts.h>
 #include <applib/platform.h>
+#include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/dialogs/actionable_dialog.h>
 #include <applib/ui/dialogs/dialog.h>
 #include <applib/ui/dialogs/simple_dialog.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/vibes.h>
+#include <applib/ui/window_private.h>
 #include <kernel/event_loop.h>
 #include <kernel/low_power.h>
 #include <kernel/ui/modals/modal_manager.h>
 #include <resource/resource_ids.auto.h>
+#include <shell/system_theme.h>
 
 #ifdef CONFIG_SPEAKER
 #include <time.h>
@@ -44,6 +48,8 @@ PBL_LOG_MODULE_DECLARE(service_alerts, CONFIG_SERVICE_ALERTS_LOG_LEVEL);
 
 #define DIALOG_TIMEOUT_SNOOZE  2000
 #define DIALOG_TIMEOUT_DISMISS DIALOG_TIMEOUT_SNOOZE
+
+#define ALARM_DURATION_MS (10 * PBL_SEC_PER_MIN * PBL_MSEC_PER_SEC)
 
 #define ALARM_PRIORITY (ModalPriorityAlarm)
 
@@ -94,9 +100,16 @@ typedef struct {
   GBitmap *action_bar_snooze;
   ActionBarLayer action_bar;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  char title[48];
+  char snooze_label[64];
+  char dismiss_label[48];
+#endif
+#ifndef CONFIG_EINK_NO_VIBRATION
   int max_vibes;
   int vibe_count;
   VibeScore *vibe_score;
+#endif
 
 #ifdef CONFIG_SPEAKER
   // Speaker playback state. sound_active is the single source of truth: it must
@@ -114,6 +127,7 @@ typedef struct {
 
 AlarmPopupData *s_alarm_popup_data = nullptr;
 
+#ifndef CONFIG_EINK_NO_VIBRATION
 static void prv_vibe(struct pbl_work *work);
 
 // Outside the popup data: stopping must not wait for prv_vibe, which can stall on the event queue
@@ -223,7 +237,6 @@ static void prv_stop_sound(void) {
 #define TINTIN_VIBE_REPEAT_INTERVAL_MS (1000)
 #define TINTIN_MAX_VIBES               (10 * 60) // 10 minutes at 1 vibe a second
 #define TINTIN_LPM_VIBES_PER_MINUTE    (10)
-#define VIBE_DURATION                  (10 * PBL_SEC_PER_MIN * PBL_MSEC_PER_SEC)
 static void prv_vibe_kernel_main_cb(void *callback_context) {
   if (s_alarm_popup_data) {
     if (s_alarm_popup_data->vibe_count < s_alarm_popup_data->max_vibes) {
@@ -284,7 +297,7 @@ static void prv_start_vibes(void) {
         low_power_is_active() ? (PBL_SEC_PER_MIN * PBL_MSEC_PER_SEC / TINTIN_LPM_VIBES_PER_MINUTE)
                               : TINTIN_VIBE_REPEAT_INTERVAL_MS;
   }
-  s_alarm_popup_data->max_vibes = PBL_DIV_ROUND_UP(VIBE_DURATION, vibe_repeat_interval_ms);
+  s_alarm_popup_data->max_vibes = PBL_DIV_ROUND_UP(ALARM_DURATION_MS, vibe_repeat_interval_ms);
   PBL_LOG_DBG("Alarm vibe: start, low_power=%d, interval=%ums, max=%d", low_power_is_active(),
               vibe_repeat_interval_ms, s_alarm_popup_data->max_vibes);
   launcher_task_add_callback(prv_vibe_kernel_main_cb, nullptr);
@@ -292,6 +305,8 @@ static void prv_start_vibes(void) {
   s_vibe_repeating = true;
   pbl_delayed_work_reschedule(&pbl_sys_workq_high, &s_vibe_timer, PBL_TICKS(s_vibe_period_ticks));
 }
+
+#endif // !CONFIG_EINK_NO_VIBRATION
 
 // ----------------------------------------------------------------------------------------------
 //! Click Handler
@@ -331,7 +346,9 @@ static void prv_setup_action_bar(void) {
 
 static void prv_cleanup_alarm_popup(void *callback_context) {
   if (s_alarm_popup_data) {
+#ifndef CONFIG_EINK_NO_VIBRATION
     prv_stop_vibes();
+#endif
 #ifdef CONFIG_SPEAKER
     prv_stop_sound();
 #endif
@@ -350,6 +367,29 @@ static void prv_cleanup_alarm_popup(void *callback_context) {
 
 // ----------------------------------------------------------------------------------------------
 //! API
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_draw_alarm(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  const GSize size = layer->bounds.size;
+  menu_cell_draw_reader_header(ctx, nullptr, size.w, s_alarm_popup_data->title);
+  const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+  const int height = fonts_get_font_height(font);
+  const bool right = action_bar_layer_is_on_right();
+  const GTextAlignment alignment = right ? GTextAlignmentRight : GTextAlignmentLeft;
+  const int inset = 22;
+  GRect box = GRect(action_bar_layer_get_content_origin_x() + inset, 0,
+                    size.w - ACTION_BAR_WIDTH - 2 * inset, height + 6);
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  const int offset = height / 2 + fonts_get_font_cap_offset(font);
+  box.origin.y = size.h / 6 - offset;
+  graphics_draw_text(ctx, s_alarm_popup_data->snooze_label, font, box,
+                     GTextOverflowModeTrailingEllipsis, alignment, nullptr);
+  box.origin.y = size.h * 5 / 6 - offset;
+  graphics_draw_text(ctx, s_alarm_popup_data->dismiss_label, font, box,
+                     GTextOverflowModeTrailingEllipsis, alignment, nullptr);
+}
+#endif
+
 void alarm_popup_push_window(PebbleAlarmClockEvent *event) {
   if (s_alarm_popup_data) {
     // The window is already visible, don't show another one
@@ -367,6 +407,18 @@ void alarm_popup_push_window(PebbleAlarmClockEvent *event) {
 
   Dialog *dialog = actionable_dialog_get_dialog(s_alarm_popup_data->alarm_popup);
   char display_time[16];
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  AlarmPopupData *data = s_alarm_popup_data;
+  pbl_i18n_get_with_buffer(event->alarm_label ?: pbl_i18n_noop("Alarm"), data->title,
+                           sizeof(data->title));
+  const char *snooze = pbl_i18n_noop("Snooze %d min");
+  snprintf(data->snooze_label, sizeof(data->snooze_label), pbl_i18n_get(snooze, data),
+           alarm_get_snooze_delay());
+  pbl_i18n_free(snooze, data);
+  pbl_i18n_get_with_buffer("Dismiss", data->dismiss_label, sizeof(data->dismiss_label));
+  layer_set_update_proc(&dialog->window.layer, prv_draw_alarm);
+  clock_copy_time_string_timestamp(display_time, sizeof(display_time), event->alarm_time);
+#else
   struct pbl_tm alarm_tm;
   const time_t alarm_time = event->alarm_time;
   pbl_localtime_r(&alarm_time, &alarm_tm);
@@ -375,6 +427,7 @@ void alarm_popup_push_window(PebbleAlarmClockEvent *event) {
   } else {
     pbl_strftime_r(display_time, 16, "%I:%M %p", &alarm_tm);
   }
+#endif
   dialog_set_text(dialog, display_time);
   if (PBL_DISPLAY_HEIGHT > 180) {
     actionable_dialog_set_text_font(s_alarm_popup_data->alarm_popup,
@@ -391,12 +444,20 @@ void alarm_popup_push_window(PebbleAlarmClockEvent *event) {
     .unload = prv_cleanup_alarm_popup,
   };
   dialog_set_callbacks(dialog, &callback, nullptr);
-#ifdef CONFIG_TOUCH
+#ifdef CONFIG_EINK_NO_VIBRATION
+  // The watch vibration loop normally owns the ten-minute dismissal deadline.
+  dialog_set_timeout(dialog, ALARM_DURATION_MS);
+#endif
+#if defined(CONFIG_TOUCH) && defined(CONFIG_PLATFORM_XTEINKX4PRO)
+  dialog->window.touch_confirm_actions = true;
+  dialog->window.touch_block_swipes = true;
+#elif defined(CONFIG_TOUCH)
   // A ringing alarm must not be dismissed or snoozed by a stray touch; buttons only.
   window_set_touch_bridge_disabled(&dialog->window, true);
 #endif
   actionable_dialog_push(s_alarm_popup_data->alarm_popup, prv_get_window_stack());
 
+#ifndef CONFIG_EINK_NO_VIBRATION
   // The alarm id isn't carried in the event (PebbleEvent must stay <= 12 bytes
   // — see static_assert in events.c). Fall back to the most-recently-fired
   // alarm tracked in the alarm service. Synthetic events (trigger_alarm demo)
@@ -417,5 +478,6 @@ void alarm_popup_push_window(PebbleAlarmClockEvent *event) {
   }
 #endif
 
+#endif
   light_enable(true);
 }

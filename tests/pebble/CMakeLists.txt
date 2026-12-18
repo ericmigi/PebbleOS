@@ -69,7 +69,7 @@ pbl_clar_test(test_line_layout
     tests/fakes/fake_gbitmap_png.c
 )
 
-pbl_clar_test(test_alarm
+set(alarm_test_args
   MODULES settings timeline_item time rand
   SOURCES
     pebble/services/alarms/alarm.c
@@ -78,6 +78,13 @@ pbl_clar_test(test_alarm
     pebble/services/blob_db/timeline_item_storage.c
   DEFINES CAPABILITY_HAS_HEALTH_TRACKING=0
   OVERRIDES dummy_board
+)
+
+pbl_clar_test(test_alarm ${alarm_test_args})
+pbl_clar_test(test_reader_alarm
+  SOURCE test_alarm.c
+  DEFINES CONFIG_EINK_NO_HEALTH=1
+  ${alarm_test_args}
 )
 
 pbl_clar_test(test_alarm_smart

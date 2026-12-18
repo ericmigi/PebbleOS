@@ -5,6 +5,7 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <pbl/i18n/i18n.h>
@@ -24,6 +25,7 @@
 #include <applib/fonts/fonts.h>
 #include <applib/preferred_content_size.h>
 #include <applib/tick_timer_service.h>
+#include <applib/touch_service.h>
 #include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/property_animation.h>
@@ -199,10 +201,10 @@ static const MusicAppSizeConfig s_reader_music = {
   .music_time_font_key = FONT_KEY_GOTHIC_18,
   .no_music_font_key = FONT_KEY_GOTHIC_24_BOLD,
   .horizontal_margin = 24,
-  .artist_field = {394, 48},
-  .title_field = {450, 144},
-  .time_field = {625, 48},
-  .track_field = {608, 8},
+  .artist_field = {374, 48},
+  .title_field = {424, 132},
+  .time_field = {590, 48},
+  .track_field = {578, 8},
   .track_corner_radius = 4,
   .cassette_rect = {{0, -8}, {43, 28}},
   .no_music_img_pos = {0, 268},
@@ -218,6 +220,9 @@ static const MusicAppSizeConfig *prv_config(void) {
 }
 
 static int prv_content_width(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return PBL_DISPLAY_WIDTH - (prv_config()->horizontal_margin * 2);
+#endif
   return PBL_DISPLAY_WIDTH - ACTION_BAR_WIDTH - (prv_config()->horizontal_margin * 2);
 }
 
@@ -275,7 +280,9 @@ static const int16_t TIME_BOUNDS_OFFSET = 2;
 
 static const uint32_t VOLUME_REPEAT_INTERVAL_MS = 400;
 static const uint32_t ACTION_BAR_TIMEOUT_MS = 2000;
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 static const uint32_t VOLUME_ICON_TIMEOUT_MS = 2000;
+#endif
 #if MUSIC_ALBUM_ART_SUPPORTED
 static const uint32_t ALBUM_ART_REQUEST_DELAY_MS = 500;
 static const uint32_t ALBUM_ART_RETRY_DELAY_MS = 3000;
@@ -375,6 +382,11 @@ typedef struct {
   VibeScore *score;
   bool temporarily_show_progress;
   AppTimer *temporarily_show_progress_timer;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  AppTimer *reader_progress_timer;
+  GPoint reader_down;
+  bool reader_tracking;
+#endif
 } MusicAppData;
 
 // Follow the attached action bar's side so a preference change can't split content from the bar.
@@ -384,6 +396,9 @@ static bool prv_bar_on_right(void) {
 }
 
 static int16_t prv_content_origin_x(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return 0;
+#endif
   return prv_bar_on_right() ? 0 : ACTION_BAR_WIDTH;
 }
 
@@ -422,6 +437,7 @@ static void prv_do_haptic_feedback_vibe(MusicAppData *data) {
   vibe_score_do_vibe(data->score);
 }
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 static void prv_handle_volume_icon_timer(void *context) {
   MusicAppData *data = context;
   data->volume_icon_timer = nullptr;
@@ -439,6 +455,8 @@ static void prv_show_volume_image(GBitmap *bitmap) {
   prv_trigger_cassette_icon_switch(bitmap, true);
 }
 
+#endif
+
 static void prv_change_volume(bool volume_is_up) {
   if (!music_is_command_supported(MusicCommandVolumeUp) ||
       !music_is_command_supported(MusicCommandVolumeDown)) {
@@ -446,7 +464,11 @@ static void prv_change_volume(bool volume_is_up) {
   }
 
   MusicAppData *data = app_state_get_user_data();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_mark_dirty(&data->window.layer);
+#else
   prv_show_volume_image(volume_is_up ? &data->image_volume_up : &data->image_volume_down);
+#endif
   music_command_send(volume_is_up ? MusicCommandVolumeUp : MusicCommandVolumeDown);
 }
 
@@ -534,6 +556,7 @@ static void prv_flip_animated_text(Animation *animation, bool finished, void *co
   data->length_text_layer.layer.bounds.origin.y = -TIME_BOUNDS_OFFSET;
 }
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 static inline bool prv_should_animate_cassette(void) {
   return music_get_playback_state() != MusicPlayStatePaused;
 }
@@ -564,6 +587,8 @@ static Animation *prv_create_cassette_animation(MusicAppData *data) {
   }
   return sequence;
 }
+
+#endif
 
 static void prv_transition_stopped(Animation *animation, bool finished, void *context) {
   MusicAppData *data = context;
@@ -742,6 +767,10 @@ static void prv_update_ui_state_volume(MusicAppData *data, bool animated) {
 }
 
 static void prv_update_ui_state(MusicAppData *data, bool animated) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  animated = false;
+  layer_mark_dirty(&data->window.layer);
+#endif
   if (data->action_bar_state == ActionBarStateSkip) {
     prv_update_ui_state_skipping(data, animated);
   } else {
@@ -772,9 +801,11 @@ static void reset_action_bar_revert_timer(MusicAppData *data) {
 }
 
 static void prv_skip_click_handler(ClickRecognizerRef recognizer, void *context) {
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   // no animations on tintin
   Animation *animation = prv_create_cassette_animation(context);
   animation_schedule(animation);
+#endif
   if (click_recognizer_get_button_id(recognizer) == BUTTON_BACKWARD) {
     music_command_send(MusicCommandPreviousTrack);
   } else {
@@ -902,6 +933,7 @@ static void prv_update_layout(MusicAppData *data) {
   layer_set_hidden(&data->length_text_layer.layer, hide_layer);
 }
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 static void prv_unload_no_music_window(Window *window) {
   MusicNoMusicWindow *music_window = (MusicNoMusicWindow *)window;
   gbitmap_deinit(&music_window->bitmap);
@@ -933,10 +965,7 @@ static MusicNoMusicWindow *prv_create_no_music_window(void) {
 
   gbitmap_init_with_resource(&window->bitmap, RESOURCE_ID_MUSIC_IMAGE_NO_MUSIC);
   const GSize NO_MUSIC_IMAGE_SIZE = window->bitmap.bounds.size;
-  int16_t image_x = config->no_music_img_pos.x;
-#ifdef CONFIG_PLATFORM_XTEINKX4PRO
-  image_x = (PBL_DISPLAY_WIDTH - NO_MUSIC_IMAGE_SIZE.w) / 2;
-#endif
+  const int16_t image_x = config->no_music_img_pos.x;
   const GRect NO_MUSIC_IMAGE_RECT =
       GRect(image_x, config->no_music_img_pos.y, NO_MUSIC_IMAGE_SIZE.w, NO_MUSIC_IMAGE_SIZE.h);
   bitmap_layer_init(&window->bitmap_layer, &NO_MUSIC_IMAGE_RECT);
@@ -976,6 +1005,8 @@ static void prv_pop_no_music_window(MusicAppData *data) {
   }
 }
 
+#endif
+
 static void prv_update_now_playing(MusicAppData *data) {
   prv_update_layout(data);
 
@@ -983,11 +1014,13 @@ static void prv_update_now_playing(MusicAppData *data) {
   char title_buffer[MUSIC_BUFFER_LENGTH];
   music_get_now_playing(title_buffer, artist_buffer, nullptr);
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   if (music_needs_user_to_start_playback_on_phone()) {
     prv_push_no_music_window(data);
   } else {
     prv_pop_no_music_window(data);
   }
+#endif
 
   bool title_changed = strncmp(data->title_buffer, title_buffer, MUSIC_BUFFER_LENGTH) != 0;
   bool artist_changed = strncmp(data->artist_buffer, artist_buffer, MUSIC_BUFFER_LENGTH) != 0;
@@ -1075,6 +1108,10 @@ static void prv_update_track_progress(MusicAppData *data) {
     progress_layer_set_progress(&data->track_pos_bar, percent);
     prv_copy_time_period(data->position_buffer, sizeof(data->position_buffer), data->track_pos);
     prv_copy_time_period(data->length_buffer, sizeof(data->length_buffer), data->track_length);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    // Elapsed time can change without moving the integer progress bar.
+    layer_mark_dirty(&data->position_text_layer.layer);
+#endif
   }
 #if MUSIC_ROUND_MEDIA_LAYOUT
   // The arc and times draw on the backdrop layer; refresh it with each progress update.
@@ -1088,6 +1125,29 @@ static void prv_update_pos(void) {
   prv_update_track_progress(data);
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// A ten-second progress refresh keeps the panel idle between media events.
+static void prv_reader_progress(void *context) {
+  MusicAppData *data = context;
+  data->reader_progress_timer = nullptr;
+  MusicPlayState state = music_get_playback_state();
+  if (state == MusicPlayStatePlaying) {
+    prv_update_pos();
+    prv_set_pos_update_timer(data, state);
+  }
+}
+
+static void prv_set_pos_update_timer(MusicAppData *data, MusicPlayState playstate) {
+  if (data->reader_progress_timer) {
+    app_timer_cancel(data->reader_progress_timer);
+    data->reader_progress_timer = nullptr;
+  }
+  if (playstate == MusicPlayStatePlaying && music_is_progress_reporting_supported() &&
+      (shell_prefs_get_music_show_progress_bar() || data->temporarily_show_progress)) {
+    data->reader_progress_timer = app_timer_register(10000, prv_reader_progress, data);
+  }
+}
+#else
 static void prv_handle_tick_time(struct pbl_tm *time, TimeUnits units_changed) {
   if (music_get_playback_state() == MusicPlayStatePlaying) {
     prv_update_pos();
@@ -1110,6 +1170,8 @@ static void prv_set_pos_update_timer(MusicAppData *data, MusicPlayState playstat
       tick_timer_service_unsubscribe();
   }
 }
+
+#endif
 
 static void prv_configure_music_text_layer(TextLayer *text_layer, char *text_buffer,
                                            const GRect *rect, int16_t y_offset,
@@ -1623,22 +1685,119 @@ static void prv_apply_art_appearance(MusicAppData *data) {
 }
 
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
+enum {
+  READER_TRANSPORT_Y = 654
+};
+
+static bool prv_reader_volume(void) {
+  return shell_prefs_get_music_show_volume_controls() &&
+         music_is_command_supported(MusicCommandVolumeUp) &&
+         music_is_command_supported(MusicCommandVolumeDown);
+}
+
+// Five equal touch targets with volume, three without. Keep the play target centered.
+static int prv_reader_slot(int x, int count) {
+  return x * count / PBL_DISPLAY_WIDTH - count / 2;
+}
+
+static void prv_reader_touch(const TouchEvent *event, void *context) {
+  MusicAppData *data = context;
+  if (event->non_navigational || app_window_stack_get_top_window() != &data->window) {
+    data->reader_tracking = false;
+    return;
+  }
+  if (event->type == TouchEvent_Touchdown) {
+    data->reader_down = GPoint(event->x, event->y);
+    data->reader_tracking = true;
+    return;
+  }
+  if (!data->reader_tracking || event->type != TouchEvent_Liftoff) {
+    return;
+  }
+  data->reader_tracking = false;
+  const GPoint down = data->reader_down;
+  const int dx = event->x - down.x, dy = event->y - down.y;
+  if (dx > 96 && dx > 2 * abs(dy)) {
+    app_window_stack_pop_all(false);
+    return;
+  }
+  if (abs(dx) > 32 || abs(dy) > 32) {
+    return;
+  }
+  if (down.x < READER_BACK_WIDTH && down.y < READER_MENU_HEADER_HEIGHT) {
+    app_window_stack_pop_all(false);
+    return;
+  }
+  const int count = prv_reader_volume() ? 5 : 3;
+  const int slot = prv_reader_slot(down.x, count);
+  if (down.y < READER_TRANSPORT_Y || event->y < READER_TRANSPORT_Y ||
+      slot != prv_reader_slot(event->x, count)) {
+    return;
+  }
+  if (abs(slot) == 2) {
+    prv_change_volume(slot > 0);
+  } else if (!slot) {
+    prv_toggle_playing();
+  } else {
+    music_command_send(slot < 0 ? MusicCommandPreviousTrack : MusicCommandNextTrack);
+  }
+}
+
+static void prv_reader_triangle(GContext *ctx, int x, int y, int size, int direction) {
+  GPath path = {
+    .num_points = 3,
+    .points = (GPoint[]){
+      {x - size * direction, y - size},
+      {x + size * direction, y},
+      {x - size * direction, y + size}
+    }
+  };
+  gpath_draw_filled(ctx, &path);
+}
+
+static void prv_reader_transport(GContext *ctx, MusicAppData *data) {
+  const bool volume = prv_reader_volume();
+  const int center = PBL_DISPLAY_WIDTH / 2;
+  const int step = PBL_DISPLAY_WIDTH / (volume ? 5 : 3);
+  const int y = (READER_TRANSPORT_Y + PBL_DISPLAY_HEIGHT) / 2;
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, &GRect(24, READER_TRANSPORT_Y, PBL_DISPLAY_WIDTH - 48, 2));
+  for (int direction = -1; direction <= 1; direction += 2) {
+    const int x = center + direction * step;
+    if (music_skip_seeks_within_track()) {
+      prv_reader_triangle(ctx, x - 11, y, 12, direction);
+      prv_reader_triangle(ctx, x + 11, y, 12, direction);
+    } else {
+      prv_reader_triangle(ctx, x - 3 * direction, y, 16, direction);
+      graphics_fill_rect(ctx, &GRect(x + 17 * direction - 3, y - 16, 6, 32));
+    }
+    if (volume) {
+      const int vx = center + 2 * direction * step;
+      graphics_fill_rect(ctx, &GRect(vx - 16, y - 3, 32, 6));
+      if (direction > 0) {
+        graphics_fill_rect(ctx, &GRect(vx - 3, y - 16, 6, 32));
+      }
+    }
+  }
+  graphics_fill_circle(ctx, GPoint(center, y), 44);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  if (data->current_play_state == MusicPlayStatePlaying) {
+    graphics_fill_rect(ctx, &GRect(center - 14, y - 17, 10, 34));
+    graphics_fill_rect(ctx, &GRect(center + 4, y - 17, 10, 34));
+  } else {
+    prv_reader_triangle(ctx, center + 5, y, 18, 1);
+  }
+}
+
 static void prv_draw_reader_player(Layer *layer, GContext *ctx) {
   window_do_layer_update_proc(layer, ctx);
   MusicAppData *data = window_get_user_data(layer_get_window(layer));
-  const int x = prv_content_origin_x();
-  const int width = PBL_DISPLAY_WIDTH - ACTION_BAR_WIDTH;
-  menu_cell_draw_reader_back(ctx, layer, GPoint(x, 0), GColorBlack);
-  graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, pbl_i18n_get("Music", data),
-                     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(x + READER_BACK_WIDTH, 16, width / 2, 56),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  const int width = PBL_DISPLAY_WIDTH;
+  menu_cell_draw_reader_header(ctx, layer, width, pbl_i18n_get("Music", data));
+  prv_reader_transport(ctx, data);
   graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_rect(ctx, &GRect(x, 81, width, 3));
-
   // A static LP avoids scheduling animation frames while the track plays.
-  const GPoint center = GPoint(x + width / 2, 242);
+  const GPoint center = GPoint(width / 2, 230);
   graphics_fill_circle(ctx, center, 116);
   graphics_context_set_stroke_color(ctx, GColorWhite);
   for (int radius = 72; radius < 116; radius += 16) {
@@ -1647,12 +1806,21 @@ static void prv_draw_reader_player(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, GColorLightGray);
   graphics_fill_circle(ctx, center, 44);
   graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_circle(ctx, center, 8);
+  if (prv_reader_volume() && music_is_volume_reporting_supported()) {
+    char level[6];
+    snprintf(level, sizeof(level), "%u%%", (unsigned)music_get_volume_percent());
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, level, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(center.x - 44, center.y - 24, 88, 48),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  } else {
+    graphics_fill_circle(ctx, center, 8);
+  }
   if (!data->title_buffer[0] && !data->artist_buffer[0]) {
     graphics_context_set_text_color(ctx, GColorBlack);
     graphics_draw_text(ctx, pbl_i18n_get("Start playback on your phone", data),
                        fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(x + 36, 424, width - 72, 140), GTextOverflowModeTrailingEllipsis,
+                       GRect(36, 408, width - 72, 140), GTextOverflowModeTrailingEllipsis,
                        GTextAlignmentCenter, nullptr);
   }
 }
@@ -1774,6 +1942,11 @@ static void prv_init_ui(Window *window) {
   action_bar_layer_init(action_bar);
   action_bar_layer_set_context(action_bar, data);
   action_bar_layer_add_to_window(action_bar, window);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep physical button bindings; the reader has a separate touch transport.
+  layer_set_hidden(action_bar_layer_get_layer(action_bar), true);
+  layer_set_hidden(&data->cassette_container, true);
+#endif
 
   StatusBarLayer *status_layer = &data->status_layer;
   status_bar_layer_init(status_layer);
@@ -1788,7 +1961,7 @@ static void prv_init_ui(Window *window) {
   status_layer_frame.size.w = STATUS_BAR_LAYER_WIDTH;
   status_layer_frame.origin.x = PBL_IF_RECT_ELSE(prv_content_origin_x(), 0);
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-  status_layer_frame.origin.x += STATUS_BAR_LAYER_WIDTH - 165;
+  status_layer_frame.origin.x = PBL_DISPLAY_WIDTH - 190;
   status_layer_frame.origin.y = 23;
   status_layer_frame.size.w = 165;
 #endif
@@ -1837,6 +2010,13 @@ static void prv_pref_change_handler(PebbleEvent *event, void *context) {
 
 static void prv_music_event_handler(PebbleEvent *event, void *context) {
   MusicAppData *data = app_state_get_user_data();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (event->media.type == PebbleMediaEventTypeVolumeChanged ||
+      event->media.type == PebbleMediaEventTypeServerConnected ||
+      event->media.type == PebbleMediaEventTypeServerDisconnected) {
+    layer_mark_dirty(&data->window.layer);
+  }
+#endif
   switch (event->media.type) {
     case PebbleMediaEventTypeNowPlayingChanged:
       prv_update_now_playing(data);
@@ -1915,8 +2095,13 @@ static void prv_handle_init(void) {
   event_service_client_subscribe(&data->event_info);
   prv_push_window(data);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  app_touch_navigation_enable(false);
+  touch_service_subscribe(prv_reader_touch, data);
+#else
   // Overall reduce the latency at the expense of some power...
   music_request_reduced_latency(true);
+#endif
 
   // Give us a super responsive initial period:
   music_request_low_latency_for_period(5000);
@@ -1930,9 +2115,15 @@ static void prv_handle_init(void) {
 static void prv_handle_deinit(void) {
   tick_timer_service_unsubscribe();
   accel_tap_service_unsubscribe();
-  music_request_reduced_latency(false);
-
   MusicAppData *data = app_state_get_user_data();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  touch_service_unsubscribe();
+  if (data->reader_progress_timer) {
+    app_timer_cancel(data->reader_progress_timer);
+  }
+#else
+  music_request_reduced_latency(false);
+#endif
   event_service_client_unsubscribe(&data->pref_change_event_info);
   prv_title_marquee_stop(data);
   if (data->album_art_request_timer) {

@@ -240,10 +240,19 @@ static bool prv_timeline_remove_alarm(struct pbl_settings_file *fd, AlarmId id) 
 }
 
 // ----------------------------------------------------------------------------------------------
+static bool prv_is_smart(const AlarmConfig *config) {
+#ifdef CONFIG_EINK_NO_HEALTH
+  // Keep the stored preference, but never schedule the early wake window without Health.
+  return false;
+#else
+  return config->is_smart;
+#endif
+}
+
 //! Converts an alarm's cron time to its actual alarm time.
 //! Smart alarms execute earlier than their actual alarm time in order to opportunistically alarm.
 static time_t prv_get_alarm_time(const Alarm *alarm, time_t cron_time) {
-  if (alarm->config.is_smart) {
+  if (prv_is_smart(&alarm->config)) {
     cron_time += SMART_ALARM_RANGE_S;
   }
   return cron_time;
@@ -252,7 +261,7 @@ static time_t prv_get_alarm_time(const Alarm *alarm, time_t cron_time) {
 // ----------------------------------------------------------------------------------------------
 //! Pin add helper
 static int prv_add_pin(AlarmId id, const AlarmConfig *config, time_t alarm_time, Uuid *uuid_out) {
-  const AlarmType type = config->is_smart ? AlarmType_Smart : AlarmType_Basic;
+  const AlarmType type = prv_is_smart(config) ? AlarmType_Smart : AlarmType_Basic;
   return alarm_pin_add(alarm_time, id, type, config->kind, uuid_out);
 }
 
@@ -321,7 +330,7 @@ static time_t prv_build_cron(AlarmConfig *config, struct pbl_cron_job *cron) {
     .mday = PBL_CRON_MDAY_ANY,
     .month = PBL_CRON_MONTH_ANY,
 
-    .offset_seconds = config->is_smart ? -SMART_ALARM_RANGE_S : 0,
+    .offset_seconds = prv_is_smart(config) ? -SMART_ALARM_RANGE_S : 0,
 
     // Tolerate up to a 15 minute clock change before recalculating.
     .clock_change_tolerance = 15 * PBL_SEC_PER_MIN,
@@ -341,7 +350,7 @@ static void prv_assign_alarm(Alarm *alarm, struct pbl_cron_job *cron) {
   s_next_alarm_time = pbl_cron_job_schedule(&s_next_alarm_cron);
   PBL_LOG_INFO("Scheduling alarm %u to go off at %d:%d (%ld) (smart:%d)", alarm->id,
                alarm->config.hour, alarm->config.minute, (long)s_next_alarm_time,
-               alarm->config.is_smart);
+               prv_is_smart(&alarm->config));
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -453,7 +462,7 @@ static void prv_put_alarm_event(void) {
 
   AlarmConfig *config =
       s_most_recent_alarm_id != ALARM_INVALID_ID ? &s_most_recent_alarm_config : nullptr;
-  const bool is_smart = (config && config->is_smart && activity_tracking_on());
+  const bool is_smart = (config && prv_is_smart(config) && activity_tracking_on());
   PebbleEvent e = (PebbleEvent){
     .type = PEBBLE_ALARM_CLOCK_EVENT,
     .alarm_clock = {
@@ -490,7 +499,7 @@ static void prv_process_most_recent_alarm(void) {
   const bool user_snoozed = s_user_snoozed;
   s_user_snoozed = false;
   bool trigger = true;
-  const bool is_smart = (config && config->is_smart);
+  const bool is_smart = (config && prv_is_smart(config));
   // A user snooze must fire after exactly the configured delay; only the smart
   // alarm's internal sleep poll may re-evaluate the sleep state and re-snooze.
   if (is_smart && !user_snoozed) {
@@ -1042,7 +1051,7 @@ bool alarm_is_next_enabled_alarm_smart(void) {
 
   bool is_next_alarm_smart = false;
   if (alarm_is_scheduled) {
-    is_next_alarm_smart = s_next_alarm.config.is_smart;
+    is_next_alarm_smart = prv_is_smart(&s_next_alarm.config);
   }
 
   pbl_mutex_unlock(&s_mutex);
@@ -1124,7 +1133,7 @@ bool alarm_get_info(AlarmId id, AlarmInfo *info_out) {
     .minute = config.minute,
     .kind = config.kind,
     .enabled = !config.is_disabled,
-    .is_smart = config.is_smart,
+    .is_smart = prv_is_smart(&config),
     .sound_enabled = config.sound_enabled,
     .vibrate_enabled = !config.vibrate_disabled,
     .tone = config.tone,
@@ -1207,7 +1216,7 @@ static bool alarm_for_each_itr(struct pbl_settings_file *file, struct pbl_settin
     .minute = config.minute,
     .kind = config.kind,
     .enabled = !config.is_disabled,
-    .is_smart = config.is_smart,
+    .is_smart = prv_is_smart(&config),
     .sound_enabled = config.sound_enabled,
     .vibrate_enabled = !config.vibrate_disabled,
     .tone = config.tone,
@@ -1271,7 +1280,8 @@ void alarm_handle_clock_change(void) {
     // Only consider force-triggering for smart alarms that are in their smart snooze window.
     // A user snooze is an explicit deadline and must survive any clock change; force-triggering
     // here would clear it and re-fire the alarm immediately.
-    if (s_most_recent_alarm_config.is_smart && s_smart_snooze_counter > 0 && !s_user_snoozed) {
+    if (prv_is_smart(&s_most_recent_alarm_config) && s_smart_snooze_counter > 0 &&
+        !s_user_snoozed) {
       // Check if we've used up most of our smart snooze attempts (within last 2 minutes)
       if (s_smart_snooze_counter >= (SMART_ALARM_MAX_SMART_SNOOZE - 2)) {
         should_force_trigger = true;
@@ -1475,9 +1485,16 @@ const char *alarm_get_string_for_kind(AlarmKind kind, bool all_caps) {
   return alarm_day_text;
 }
 
-void alarm_get_string_for_custom(bool scheduled_days[PBL_DAY_PER_WEEK], char *alarm_day_text) {
-  // 4 chars per day, 3 for letters and 1 for comma
-  // max length = 7 days in a week * 4 chars per day = 28
+void alarm_get_string_for_custom(const bool scheduled_days[PBL_DAY_PER_WEEK], char *alarm_day_text,
+                                 size_t capacity) {
+  if (!capacity) {
+    return;
+  }
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  static const char separator[] = ", ";
+#else
+  static const char separator[] = ",";
+#endif
   static const char *day_strings[7] = {pbl_i18n_noop("Sun"), pbl_i18n_noop("Mon"),
                                        pbl_i18n_noop("Tue"), pbl_i18n_noop("Wed"),
                                        pbl_i18n_noop("Thu"), pbl_i18n_noop("Fri"),
@@ -1487,28 +1504,35 @@ void alarm_get_string_for_custom(bool scheduled_days[PBL_DAY_PER_WEEK], char *al
                                             pbl_i18n_noop("Thursdays"), pbl_i18n_noop("Fridays"),
                                             pbl_i18n_noop("Saturdays")};
 
-  uint8_t num_days_scheduled = 0, latest_day_scheduled = 0;
-  // Monday should come first in the list
-  for (unsigned int i = 1; i < 8; i++) {
-    if (scheduled_days[i % 7] == true) {
-      num_days_scheduled++;
-      latest_day_scheduled = i % 7;
-      const char *day_string = pbl_i18n_get(day_strings[i % 7], day_strings);
-      strcat(alarm_day_text, day_string);
-      strcat(alarm_day_text, ",");
-      pbl_i18n_free(day_strings[i % 7], day_strings); // copied in by strcat. We can free it
+  unsigned count = 0;
+  for (unsigned i = 0; i < PBL_DAY_PER_WEEK; ++i) {
+    count += scheduled_days[i];
+  }
+  const char *const *names = count == 1 ? full_day_strings : day_strings;
+  size_t used = 0;
+  for (unsigned i = 1; i <= PBL_DAY_PER_WEEK; ++i) {
+    const unsigned day = i % PBL_DAY_PER_WEEK;
+    if (!scheduled_days[day]) {
+      continue;
     }
+    const char *name = pbl_i18n_get(names[day], names);
+    const size_t length = strlen(name);
+    const size_t gap = used ? sizeof(separator) - 1 : 0;
+    if (gap + length >= capacity - used) {
+      pbl_i18n_free(names[day], names);
+      if (capacity - used > 3) {
+        memcpy(alarm_day_text + used, "...", 3);
+        used += 3;
+      }
+      break;
+    }
+    memcpy(alarm_day_text + used, separator, gap);
+    used += gap;
+    memcpy(alarm_day_text + used, name, length);
+    used += length;
+    pbl_i18n_free(names[day], names);
   }
-  if (num_days_scheduled == 1) {
-    // Write the full day string
-    const char *full_day_string =
-        pbl_i18n_get(full_day_strings[latest_day_scheduled], full_day_strings);
-    strcpy(alarm_day_text, full_day_string);
-    pbl_i18n_free(full_day_strings[latest_day_scheduled], full_day_strings); // copied in above.
-  } else if (num_days_scheduled > 1) {
-    // Write the shortened day strings, remove last ','
-    alarm_day_text[strnlen(alarm_day_text, 28) - 1] = 0;
-  }
+  alarm_day_text[used] = 0;
 }
 
 #if defined(CONFIG_SHELL) && !defined(CONFIG_RECOVERY_FW)

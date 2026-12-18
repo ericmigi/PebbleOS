@@ -123,6 +123,7 @@ static void prv_day_picker_callback(DayPickerResult result, void *context) {
       data->alarm_id = alarm_create(&info);
     }
     data->complete_callback(CREATED, data->alarm_id, data->callback_context);
+    data->complete_callback = nullptr;
     time_selection_window_deinit(&data->time_picker_window);
     prv_remove_windows(data);
     pbl_i18n_free_all(data);
@@ -145,6 +146,15 @@ static void prv_day_picker_callback(DayPickerResult result, void *context) {
 static void prv_time_picker_window_unload(Window *window) {
   AlarmEditorData *data = (AlarmEditorData *)window_get_user_data(window);
   if (data->creating_alarm) {
+#ifdef CONFIG_EINK_NO_HEALTH
+    // Without a type menu, the time picker owns cancellation. Success cleans up in the day picker.
+    if (data->complete_callback) {
+      time_selection_window_deinit(&data->time_picker_window);
+      prv_call_complete_cancelled_if_no_alarm(data);
+      pbl_i18n_free_all(data);
+      app_free(data);
+    }
+#endif
     return;
   }
 
@@ -163,6 +173,10 @@ static void prv_time_picker_window_appear(Window *window) {
   const char *label = (!data->creating_alarm ? pbl_i18n_noop("Change Time")
                        : is_smart            ? pbl_i18n_noop("New Smart Alarm")
                                              : pbl_i18n_noop("New Alarm"));
+#ifdef CONFIG_EINK_NO_VIBRATION
+  label = data->creating_alarm ? pbl_i18n_noop("New Alarm\nVisual only")
+                               : pbl_i18n_noop("Change Time\nVisual only");
+#endif
   const char *range_text =
       PBL_IF_RECT_ELSE(pbl_i18n_noop("Wake up between"), pbl_i18n_noop("Wake up interval"));
   const TimeSelectionWindowConfig config = {
@@ -226,6 +240,7 @@ static void prv_setup_time_picker_window(AlarmEditorData *data) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+#ifndef CONFIG_EINK_NO_HEALTH
 //! Type Picker
 
 static void prv_type_menu_unload(OptionMenu *option_menu, void *context) {
@@ -270,6 +285,7 @@ static void prv_setup_type_menu_window(AlarmEditorData *data) {
   option_menu_set_highlight_colors(option_menu, ALARMS_APP_HIGHLIGHT_COLOR, GColorWhite);
 #endif
 }
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 //! Public API
@@ -285,8 +301,13 @@ Window *alarm_editor_create_new_alarm(AlarmEditorCompleteCallback complete_callb
   };
 
   prv_setup_time_picker_window(data);
+#ifdef CONFIG_EINK_NO_HEALTH
+  data->alarm_type = AlarmType_Basic;
+  return &data->time_picker_window.window;
+#else
   prv_setup_type_menu_window(data);
   return &data->alarm_type_menu->window;
+#endif
 }
 
 void alarm_editor_update_alarm_time(AlarmId alarm_id, AlarmType alarm_type,

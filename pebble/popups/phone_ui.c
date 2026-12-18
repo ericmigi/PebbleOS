@@ -34,6 +34,7 @@
 #include <pbl/util/units.h>
 
 #include <applib/fonts/fonts.h>
+#include <applib/graphics/utf8.h>
 #include <applib/ui/action_bar_layer.h>
 #include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/kino/kino_layer.h>
@@ -41,6 +42,7 @@
 #include <applib/ui/kino/kino_reel/transform.h>
 #include <applib/ui/kino/kino_reel/unfold.h>
 #include <applib/ui/kino/kino_reel_pdci.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/ui.h>
 #include <applib/ui/window_private.h>
 #include <applib/ui/window_stack.h>
@@ -59,18 +61,30 @@
 #define CALL_END_DELAY_MS      5000
 #define OUTGOING_CALL_DELAY_MS 5000
 #define MISSED_CALL_DELAY_MS   180000
+#if !defined(CONFIG_PLATFORM_XTEINKX4PRO) || !defined(CONFIG_EINK_NO_VIBRATION)
+#define PHONE_RING_FEEDBACK
+#endif
+
 // Phones stop ringing well within this window (carriers give up after at most
 // ~60s). Past it, assume we missed the call-ended event and stop vibing.
 #define MAX_RING_DURATION_S 90
 
-#define NAME_BUFFER_LENGTH        32
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define NAME_BUFFER_LENGTH 96
+#else
+#define NAME_BUFFER_LENGTH 32
+#endif
 #define CALL_STATUS_BUFFER_LENGTH 32
 
 #define DEFAULT_COLOR PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite)
 #define ACCEPT_COLOR  PBL_IF_COLOR_ELSE(GColorIslamicGreen, GColorWhite)
 #define DECLINE_COLOR PBL_IF_COLOR_ELSE(GColorRed, GColorWhite)
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define TEXT_MARGIN_WIDTH 20
+#else
 #define TEXT_MARGIN_WIDTH PBL_IF_RECT_ELSE(5, 10)
+#endif
 #define RIGHTSIDE_PADDING 18
 #define TEXT_RIGHTSIDE_PADDING \
   PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH, ACTION_BAR_WIDTH + RIGHTSIDE_PADDING - TEXT_MARGIN_WIDTH)
@@ -140,7 +154,9 @@ typedef struct {
   Layer core_ui_container;
   TextLayer caller_id_text_layer;
   TextLayer call_status_text_layer;
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   StatusBarLayer status_bar;
+#endif
   KinoLayer icon_layer;
   KinoReel *current_icon;
   ResourceId current_icon_id;
@@ -164,9 +180,11 @@ typedef struct {
   EventedTimerID call_duration_timer;
   EventedTimerID window_pop_timer;
   time_t call_start_time;
+#ifdef PHONE_RING_FEEDBACK
   VibeScore *vibe_score;
   struct pbl_wallclock_work ring_timer;
   time_t ring_start_time;
+#endif
   bool show_ongoing_call_ui;
 
   // Incoming call reply data
@@ -235,7 +253,7 @@ static void prv_window_pop_with_delay(uint32_t delay_ms);
 static void prv_action_bar_setup(PhoneCallActions actions);
 
 static void prv_set_answer_window(void) {
-#ifdef CONFIG_TOUCH
+#if defined(CONFIG_TOUCH) && !defined(CONFIG_PLATFORM_XTEINKX4PRO)
   window_set_touch_bridge_disabled(&s_phone_ui_data->window, true);
 #endif
   modal_window_push(&s_phone_ui_data->window, ModalPriorityPhone, false /* don't animate */);
@@ -261,6 +279,11 @@ static void prv_set_icon_resource(TimelineResourceId timeline_res_id) {
     return;
   }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  kino_layer_set_reel_with_resource(&s_phone_ui_data->icon_layer, resource);
+  s_phone_ui_data->current_icon_id = resource;
+  return;
+#endif
   KinoReel *new_image = kino_reel_create_with_resource(resource);
   KinoReel *old_image = s_phone_ui_data->current_icon;
   kino_layer_pause(&s_phone_ui_data->icon_layer);
@@ -278,6 +301,10 @@ static void prv_set_icon_resource(TimelineResourceId timeline_res_id) {
 // This will do the wrong thing if called after the action bar is removed, due to the absolute
 // coordinate scheme being offset.
 static void prv_unfold_icon_resource(TimelineResourceId timeline_res_id) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  prv_set_icon_resource(timeline_res_id);
+  return;
+#endif
   TimelineResourceInfo timeline_res = {
     .res_id = timeline_res_id,
   };
@@ -333,6 +360,10 @@ static const PropertyAnimationImplementation s_color_slide_animation_impl = {
 };
 
 static void prv_set_window_color(GColor color, bool left_to_right) {
+  if (gcolor_equal(s_phone_ui_data->bg_color.left, color) &&
+      gcolor_equal(s_phone_ui_data->bg_color.right, color)) {
+    return;
+  }
   Animation *color_animation;
   int16_t width = s_phone_ui_data->window.layer.bounds.size.w;
   int16_t zero = 0;
@@ -400,15 +431,16 @@ static bool prv_has_long_name(GFont font) {
 
 //! Text setters
 static void prv_set_caller_id_text(PebblePhoneCaller *caller) {
-  if (!caller->name && !caller->number) {
+  const char *caller_text = caller->name && *caller->name ? caller->name : caller->number;
+  if (!caller_text) {
     return;
   }
-
-  const char *caller_text = caller->name ?: caller->number;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Let the text layer wrap the full name or number across the reader's wider screen.
+  utf8_truncate_with_ellipsis(caller_text, s_phone_ui_data->caller_id_text_buf, NAME_BUFFER_LENGTH);
+#else
   // Occasionally a name comes in as a number, and vice versa
   const bool is_phone_number = prv_is_string_a_phone_number(caller_text);
-  GFont caller_id_font = nullptr;
-  int lines = 1;
   if (is_phone_number) {
     phone_format_phone_number(caller_text, s_phone_ui_data->caller_id_text_buf, NAME_BUFFER_LENGTH);
     text_layer_set_overflow_mode(&s_phone_ui_data->caller_id_text_layer, GTextOverflowModeWordWrap);
@@ -416,9 +448,22 @@ static void prv_set_caller_id_text(PebblePhoneCaller *caller) {
     phone_format_caller_name(caller_text, s_phone_ui_data->caller_id_text_buf, NAME_BUFFER_LENGTH);
   }
 
+#endif
+  GFont caller_id_font = nullptr;
+  int lines = 1;
   if (s_phone_ui_data->style->large_caller_id) {
     caller_id_font = s_phone_ui_data->name_font;
     lines++;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    const int width = s_phone_ui_data->caller_id_text_layer.layer.bounds.size.w;
+    const GSize size = graphics_text_layout_get_max_used_size(
+        kernel_ui_get_graphics_context(), s_phone_ui_data->caller_id_text_buf, caller_id_font,
+        GRect(0, 0, 2048, 128), GTextOverflowModeFill, GTextAlignmentCenter, nullptr);
+    if (size.w > width) {
+      caller_id_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+      lines = 3;
+    }
+#endif
   } else if (prv_has_long_name(s_phone_ui_data->name_font)) {
     caller_id_font = s_phone_ui_data->long_name_font;
     lines++;
@@ -457,9 +502,15 @@ static void prv_window_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, s_phone_ui_data->bg_color.right);
   graphics_fill_rect(ctx, &GRect(s_phone_ui_data->bg_color.boundary, 0, layer->bounds.size.w,
                                  layer->bounds.size.h));
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  char title[48];
+  pbl_i18n_get_with_buffer("Phone", title, sizeof(title));
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, title);
+#endif
 }
 
 //! Ring functionality
+#ifdef PHONE_RING_FEEDBACK
 static void prv_ring(struct pbl_work *work) {
   PBL_LOG_DBG("RING");
   if (!s_phone_ui_data) {
@@ -486,8 +537,11 @@ static void prv_ring(struct pbl_work *work) {
   }
 }
 
+#endif
+
 static void prv_start_ringing(void) {
   alerts_incoming_alert_analytics();
+#ifdef PHONE_RING_FEEDBACK
   s_phone_ui_data->ring_start_time = pbl_realtime();
   unsigned int vibe_repeat_interval_sec;
   s_phone_ui_data->vibe_score = vibe_client_get_score(VibeClient_PhoneCalls);
@@ -500,20 +554,26 @@ static void prv_start_ringing(void) {
   prv_ring(nullptr);
   pbl_wallclock_work_start(&pbl_sys_workq_high, &s_phone_ui_data->ring_timer, 1,
                            vibe_repeat_interval_sec);
+#endif
 }
 
 static void prv_stop_ringing(void) {
+#ifdef PHONE_RING_FEEDBACK
   pbl_wallclock_work_stop(&s_phone_ui_data->ring_timer);
   if (s_phone_ui_data->vibe_score) {
     vibe_score_destroy(s_phone_ui_data->vibe_score);
     s_phone_ui_data->vibe_score = nullptr;
   }
   vibes_cancel();
+#endif
 }
 
 //! Call duration related functions
 static void prv_show_call_status(void) {
   layer_set_hidden(&s_phone_ui_data->call_status_text_layer.layer, false);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return;
+#endif
   s_phone_ui_data->call_status_text_layer.layer.bounds.origin.y = DURATION_ANIMATION_START_OFFSET;
   Animation *upward = property_animation_get_animation(property_animation_create_bounds_origin(
       &s_phone_ui_data->call_status_text_layer.layer, &GPoint(0, DURATION_ANIMATION_START_OFFSET),
@@ -673,6 +733,7 @@ static void prv_answer_click_handler(ClickRecognizerRef recognizer, void *unused
 
 static void prv_decline_call(void) {
   prv_stop_ringing();
+  const bool was_connected = s_phone_ui_data->call_start_time != 0;
   phone_call_decline();
 
   prv_stop_call_duration_timer();
@@ -681,7 +742,7 @@ static void prv_decline_call(void) {
 
   // This must be called before prv_set_status_text, otherwise the text will not be centered
   prv_action_bar_setup(PhoneCallActions_None);
-  prv_set_status_text(DECLINED);
+  prv_set_status_text(was_connected ? ENDED : DECLINED);
 }
 
 static void prv_decline_click_handler(ClickRecognizerRef recognizer, void *unused) {
@@ -723,6 +784,15 @@ static void prv_hide_action_bar(void) {
     return;
   }
   s_phone_ui_data->hid_action_bar = true;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Settle immediately without moving the caller through intermediate e-paper frames.
+  layer_set_hidden(&s_phone_ui_data->action_bar.layer, true);
+  Layer *container = &s_phone_ui_data->core_ui_container;
+  GRect bounds = container->bounds;
+  bounds.origin.x = (s_phone_ui_data->action_bar.on_left ? -1 : 1) * (ACTION_BAR_WIDTH / 2);
+  layer_set_bounds(container, &bounds);
+  return;
+#endif
 
   const GRect window_bounds = s_phone_ui_data->window.layer.bounds;
   const int16_t bar_width = PBL_IF_RECT_ELSE(ACTION_BAR_WIDTH, 0);
@@ -922,7 +992,9 @@ static void prv_phone_ui_deinit(void) {
   kino_layer_deinit(&s_phone_ui_data->icon_layer);
   // The reels will destroy intermediate images, but not the one currently on screen
   // clean it up here.
-  kino_reel_destroy(s_phone_ui_data->current_icon);
+  if (s_phone_ui_data->current_icon) {
+    kino_reel_destroy(s_phone_ui_data->current_icon);
+  }
 
   animation_unschedule(s_phone_ui_data->bg_color_animation);
   animation_unschedule(s_phone_ui_data->action_bar_animation);
@@ -930,7 +1002,9 @@ static void prv_phone_ui_deinit(void) {
   s_phone_ui_data->current_icon = nullptr;
   s_phone_ui_data->current_icon_id = 0;
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   status_bar_layer_deinit(&s_phone_ui_data->status_bar);
+#endif
   gbitmap_deinit(&s_phone_ui_data->up_bitmap);
   gbitmap_deinit(&s_phone_ui_data->select_bitmap);
   gbitmap_deinit(&s_phone_ui_data->down_bitmap);
@@ -999,7 +1073,9 @@ static void prv_phone_ui_init(void) {
   PBL_ASSERTN(s_phone_ui_data == nullptr);
 
   s_phone_ui_data = pbl_zalloc_check(sizeof(PhoneUIData));
+#ifdef PHONE_RING_FEEDBACK
   pbl_wallclock_work_init(&s_phone_ui_data->ring_timer, prv_ring);
+#endif
   s_phone_ui_data->hid_action_bar = false;
 
   s_phone_ui_data->style = s_phone_styles[system_theme_get_content_size()];
@@ -1048,6 +1124,10 @@ static void prv_phone_ui_init(void) {
   layer_init(&s_phone_ui_data->core_ui_container, &window->layer.bounds);
   layer_add_child(&window->layer, &s_phone_ui_data->core_ui_container);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Only taps on visible buttons may answer or end a call.
+  window->touch_confirm_actions = true;
+#else
   // Status bar
   status_bar_layer_init(&s_phone_ui_data->status_bar);
   GRect status_bar_frame = PBL_IF_RECT_ELSE(
@@ -1057,6 +1137,7 @@ static void prv_phone_ui_init(void) {
   status_bar_layer_set_colors(&s_phone_ui_data->status_bar,
                               PBL_IF_COLOR_ELSE(GColorClear, GColorWhite), GColorBlack);
   layer_add_child(&s_phone_ui_data->core_ui_container, &s_phone_ui_data->status_bar.layer);
+#endif
 
   // Icon
   GPoint icon_pos = style->icon_pos;
@@ -1163,6 +1244,13 @@ void phone_ui_handle_incoming_call(PebblePhoneCaller *caller, bool show_ongoing_
   }
   prv_action_bar_setup(actions);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  pbl_i18n_get_with_buffer("Incoming Call", s_phone_ui_data->call_status_text_buf,
+                           CALL_STATUS_BUFFER_LENGTH);
+  text_layer_set_text(&s_phone_ui_data->call_status_text_layer,
+                      s_phone_ui_data->call_status_text_buf);
+  layer_set_hidden(&s_phone_ui_data->call_status_text_layer.layer, false);
+#endif
   prv_start_ringing();
 }
 

@@ -38,11 +38,15 @@ typedef enum DetailMenuItemIndex {
   DetailMenuItemIndexDelete,
   DetailMenuItemIndexChangeTime,
   DetailMenuItemIndexChangeDays,
+#ifndef CONFIG_EINK_NO_HEALTH
   DetailMenuItemIndexConvertSmart,
+#endif
 #ifdef CONFIG_SPEAKER
   DetailMenuItemIndexSound,
 #endif
+#ifndef CONFIG_EINK_NO_VIBRATION
   DetailMenuItemIndexVibration,
+#endif
   DetailMenuItemIndexSnooze,
   DetailMenuItemIndexNum,
 } DetailMenuItemIndex;
@@ -88,6 +92,7 @@ static void prv_toggle_enable_alarm_handler(ActionMenu *action_menu, const Actio
   }
 }
 
+#ifndef CONFIG_EINK_NO_HEALTH
 static void prv_toggle_smart_alarm_handler(ActionMenu *action_menu, const ActionMenuItem *item,
                                            void *context) {
   AlarmDetailData *data = context;
@@ -103,6 +108,7 @@ static void prv_toggle_smart_alarm_handler(ActionMenu *action_menu, const Action
     data->alarm_editor_callback(EDITED, data->alarm_id, data->callback_context);
   }
 }
+#endif
 
 static void prv_edit_time_handler(ActionMenu *action_menu, const ActionMenuItem *item,
                                   void *context) {
@@ -128,6 +134,7 @@ static void prv_delete_alarm_handler(ActionMenu *action_menu, const ActionMenuIt
   }
 }
 
+#ifndef CONFIG_EINK_NO_VIBRATION
 static void prv_toggle_vibrate_handler(ActionMenu *action_menu, const ActionMenuItem *item,
                                        void *context) {
   AlarmDetailData *data = (AlarmDetailData *)context;
@@ -136,6 +143,7 @@ static void prv_toggle_vibrate_handler(ActionMenu *action_menu, const ActionMenu
     data->alarm_editor_callback(EDITED, data->alarm_id, data->callback_context);
   }
 }
+#endif
 
 #ifdef CONFIG_SPEAKER
 static void prv_disable_sound_handler(ActionMenu *action_menu, const ActionMenuItem *item,
@@ -292,12 +300,14 @@ void alarm_detail_window_push(AlarmId alarm_id, AlarmInfo *alarm_info,
     .perform_action = prv_edit_day_handler,
     .action_data = data,
   };
+#ifndef CONFIG_EINK_NO_HEALTH
   main_menu->items[DetailMenuItemIndexConvertSmart] = (ActionMenuItem){
     .label = data->alarm_info.is_smart ? pbl_i18n_get("Convert to Basic Alarm", data)
                                        : pbl_i18n_get("Convert to Smart Alarm", data),
     .perform_action = prv_toggle_smart_alarm_handler,
     .action_data = data,
   };
+#endif
 #ifdef CONFIG_SPEAKER
   main_menu->items[DetailMenuItemIndexSound] = (ActionMenuItem){
     .label = pbl_i18n_get("Sound", data),
@@ -305,12 +315,14 @@ void alarm_detail_window_push(AlarmId alarm_id, AlarmInfo *alarm_info,
     .next_level = prv_create_sound_menu(main_menu),
   };
 #endif
+#ifndef CONFIG_EINK_NO_VIBRATION
   main_menu->items[DetailMenuItemIndexVibration] = (ActionMenuItem){
     .label = data->alarm_info.vibrate_enabled ? pbl_i18n_get("Vibration: On", data)
                                               : pbl_i18n_get("Vibration: Off", data),
     .perform_action = prv_toggle_vibrate_handler,
     .action_data = data,
   };
+#endif
   main_menu->items[DetailMenuItemIndexSnooze] = (ActionMenuItem){
     .label = pbl_i18n_get("Snooze Delay", data),
     .is_leaf = 0,

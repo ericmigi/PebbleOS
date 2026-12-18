@@ -89,6 +89,35 @@ void test_phone_pp__incoming(void) {
                         true /* check_name_number */, "Bobby", "555-555-5555");
 }
 
+void test_phone_pp__incoming_long_name(void) {
+  const char name[] = "Alexandria Jefferson-Sanchez, Office";
+  uint8_t msg[7 + sizeof(name) - 1] = {0x04, 0x1a, 0xd4, 0x77, 0x08, 0, sizeof(name) - 1};
+  memcpy(msg + 7, name, sizeof(name) - 1);
+  phone_protocol_msg_callback(s_session, msg, sizeof(msg));
+  fake_sys_work_callbacks_invoke_pending();
+  prv_assert_last_event(PhoneEventType_Incoming, true, true, name, "");
+}
+
+void test_phone_pp__incoming_utf8_boundary(void) {
+  uint8_t msg[7 + 97] = {0x04, 0x1a, 0xd4, 0x77, 0x08, 0, 97};
+  memset(msg + 7, 'A', 94);
+  memcpy(msg + 7 + 94, "雪", 3);
+  phone_protocol_msg_callback(s_session, msg, sizeof(msg));
+  fake_sys_work_callbacks_invoke_pending();
+  char expected[95] = {};
+  memset(expected, 'A', 94);
+  prv_assert_last_event(PhoneEventType_Incoming, true, true, expected, "");
+}
+
+void test_phone_pp__incomplete_incoming_does_not_ring(void) {
+  uint8_t msg[] = {0x04, 0x1a, 0xd4, 0x77, 0x08, 1, '1', 2, 'A', 'B'};
+  for (size_t i = 0; i < sizeof(msg); ++i) {
+    phone_protocol_msg_callback(s_session, msg, i);
+  }
+  fake_sys_work_callbacks_invoke_pending();
+  cl_assert_equal_i(fake_event_get_count(), 0);
+}
+
 void test_phone_pp__start(void) {
   uint8_t pp_msg[] = {0x08, 0x1a, 0xd4, 0x77, 0x08};
   phone_protocol_msg_callback(s_session, pp_msg, sizeof(pp_msg));

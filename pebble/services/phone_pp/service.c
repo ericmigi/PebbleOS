@@ -16,7 +16,8 @@
 
 PBL_LOG_MODULE_DEFINE(service_phone_pp, CONFIG_SERVICE_PHONE_PP_LOG_LEVEL);
 
-#define CALLER_BUFFER_LENGTH 32
+#define CALLER_NUMBER_LENGTH 32
+#define CALLER_NAME_LENGTH   96
 
 static bool s_get_phone_state_enabled;
 
@@ -40,34 +41,24 @@ enum PhoneCmd {
   PhoneCmdEnd = 0x09
 };
 
-typedef struct {
-  uint32_t cookie;
-  char caller_number[CALLER_BUFFER_LENGTH];
-  char caller_name[CALLER_BUFFER_LENGTH];
-} PebbleCallInfo;
-
-static bool get_call_info_from_msg(const uint8_t *msg, unsigned int length, PebbleCallInfo *info) {
-  unsigned int msg_length = 0;
-  info->cookie = *((uint32_t *)msg);
-  msg += 4;
-  msg_length += 4;
-
-  uint8_t caller_number_size = *msg++;
-  memcpy(&info->caller_number, msg, PBL_MIN(caller_number_size, sizeof(info->caller_number)));
-  msg += caller_number_size;
-  msg_length += caller_number_size + 1;
-
-  uint8_t caller_name_size = *msg++;
-  memcpy(&info->caller_name, msg, PBL_MIN(caller_name_size, sizeof(info->caller_name)));
-  msg_length += caller_name_size + 1;
-
-  // Ensure that we haven't run off the end of our buffer
-  if (msg_length > length) {
+// The phone sends byte-counted UTF-8 strings, with or without a trailing NUL.
+static bool prv_read_field(const uint8_t **cursor, size_t *remaining, char *dest, size_t capacity) {
+  if (!*remaining) {
     return false;
   }
-
-  info->caller_number[CALLER_BUFFER_LENGTH - 1] = '\0';
-  info->caller_name[CALLER_BUFFER_LENGTH - 1] = '\0';
+  const size_t length = **cursor;
+  if (length > *remaining - 1) {
+    return false;
+  }
+  const uint8_t *data = *cursor + 1;
+  size_t count = PBL_MIN(length, capacity - 1);
+  while (count && count < length && (data[count] & 0xc0) == 0x80) {
+    --count;
+  }
+  memcpy(dest, data, count);
+  dest[count] = '\0';
+  *cursor = data + length;
+  *remaining -= length + 1;
   return true;
 }
 
@@ -132,12 +123,15 @@ void pp_get_phone_state_set_enabled(bool enabled) {
 
 static bool prv_parse_msg_to_event(const uint8_t *iter, size_t length, PebbleEvent *event_out,
                                    bool is_state_response) {
-  uint8_t msg_type = *iter++;
-  --length;
-
+  uint32_t cookie;
+  if (length < 1 + sizeof(cookie)) {
+    return false;
+  }
+  const uint8_t msg_type = *iter++;
+  memcpy(&cookie, iter, sizeof(cookie));
+  iter += sizeof(cookie);
+  length -= 1 + sizeof(cookie);
   bool did_parse = false;
-  PebbleCallInfo call_info;
-  call_info = (PebbleCallInfo){};
 
   PebblePhoneCaller *caller = nullptr;
   PhoneEventType type = ~0;
@@ -148,28 +142,28 @@ static bool prv_parse_msg_to_event(const uint8_t *iter, size_t length, PebbleEve
       if (is_state_response) {
         return false;
       }
-      bool result = get_call_info_from_msg(iter, length, &call_info);
-      if (!result) {
+      char number[CALLER_NUMBER_LENGTH];
+      char name[CALLER_NAME_LENGTH];
+      if (!prv_read_field(&iter, &length, number, sizeof(number)) ||
+          !prv_read_field(&iter, &length, name, sizeof(name))) {
         PBL_LOG_ERR("Failed to read caller information from 'Incoming' phone event");
         return false;
       }
 
       type = PhoneEventType_Incoming;
-      caller = phone_call_util_create_caller(call_info.caller_number, call_info.caller_name);
+      caller = phone_call_util_create_caller(number, name);
       did_parse = true;
       break;
     }
 
     case PhoneCmdStart: {
       type = PhoneEventType_Start;
-      call_info.cookie = *((uint32_t *)iter);
       did_parse = true;
       break;
     }
 
     case PhoneCmdEnd: {
       type = PhoneEventType_End;
-      call_info.cookie = *((uint32_t *)iter);
       did_parse = true;
       break;
     }
@@ -195,7 +189,7 @@ static bool prv_parse_msg_to_event(const uint8_t *iter, size_t length, PebbleEve
       .phone = {
         .type = type,
         .source = PhoneCallSource_PP,
-        .call_identifier = call_info.cookie,
+        .call_identifier = cookie,
         .caller = caller,
       }
     };
@@ -218,6 +212,9 @@ static void prv_parse_msg_and_emit_event(const uint8_t *msg, size_t length,
 
 void phone_protocol_msg_callback(struct pbl_pp_session *session, const uint8_t *iter,
                                  size_t length) {
+  if (!length) {
+    return;
+  }
   PBL_LOG_HEXDUMP_DBG(iter, length);
 
   // Get State Response is basically a list representing the state of current calls. It's

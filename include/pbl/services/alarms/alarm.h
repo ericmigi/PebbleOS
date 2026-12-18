@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -355,17 +356,21 @@ void alarm_service_enable_alarms(bool enable);
  */
 const char *alarm_get_string_for_kind(AlarmKind kind, bool all_caps);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define ALARM_DAY_TEXT_BYTES 112
+#else
+#define ALARM_DAY_TEXT_BYTES 32
+#endif
+
 /**
- * @brief Describe the days of a custom alarm.
- *
- * For example "Mondays" for one day, or "Mon,Sat,Sun" for several, translated and starting on
- * Monday.
+ * @brief Describe a custom schedule starting on Monday.
  *
  * @param scheduled_days One flag per weekday (Sunday = index 0).
- * @param[in,out] alarm_day_text Buffer of at least 28 bytes holding an empty string; the text is
- *                               appended to it.
+ * @param[out] alarm_day_text Receives complete translated names that fit.
+ * @param capacity Available bytes including the terminating null.
  */
-void alarm_get_string_for_custom(bool scheduled_days[PBL_DAY_PER_WEEK], char *alarm_day_text);
+void alarm_get_string_for_custom(const bool scheduled_days[PBL_DAY_PER_WEEK], char *alarm_day_text,
+                                 size_t capacity);
 
 /**
  * @brief Record the version of the alarms app that was last opened.

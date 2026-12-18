@@ -273,50 +273,71 @@ void test_alarm__alarm_get_custom_days(void) {
   prv_assert_alarm_config(id2, 4, 14, false, ALARM_KIND_CUSTOM, verify_schedule_2);
 }
 
+void test_alarm__custom_days_respect_capacity(void) {
+  bool days[7] = {false, true, true};
+  char text[9] = "xxxxxxxx";
+  alarm_get_string_for_custom(days, text, 0);
+  cl_assert_equal_s(text, "xxxxxxxx");
+  alarm_get_string_for_custom(days, text, 1);
+  cl_assert_equal_i(text[0], 0);
+  cl_assert_equal_i(text[1], 'x');
+  alarm_get_string_for_custom(days, text, 7);
+  cl_assert_equal_s(text, "Mon...");
+  cl_assert_equal_i(text[7], 'x');
+  alarm_get_string_for_custom(days, text, 8);
+  cl_assert_equal_s(text, "Mon,Tue");
+  days[2] = false;
+  alarm_get_string_for_custom(days, text, 5);
+  cl_assert_equal_s(text, "...");
+  days[1] = false;
+  alarm_get_string_for_custom(days, text, sizeof(text));
+  cl_assert_equal_s(text, "");
+}
+
 void test_alarm__alarm_get_string_for_custom(void) {
   bool schedule_1[7] = {true, false, false, false, false, false, true};
   char alarm_day_text_1[32] = {};
-  alarm_get_string_for_custom(schedule_1, alarm_day_text_1);
+  alarm_get_string_for_custom(schedule_1, alarm_day_text_1, sizeof(alarm_day_text_1));
   cl_assert_equal_s(alarm_day_text_1, "Sat,Sun");
 
   bool schedule_2[7] = {true, true, true, true, true, true, true};
   char alarm_day_text_2[32] = {};
-  alarm_get_string_for_custom(schedule_2, alarm_day_text_2);
+  alarm_get_string_for_custom(schedule_2, alarm_day_text_2, sizeof(alarm_day_text_2));
   cl_assert_equal_s(alarm_day_text_2, "Mon,Tue,Wed,Thu,Fri,Sat,Sun");
 
   bool schedule_3[7] = {false, true, false, false, false, false, false};
   char alarm_day_text_3[32] = {};
-  alarm_get_string_for_custom(schedule_3, alarm_day_text_3);
+  alarm_get_string_for_custom(schedule_3, alarm_day_text_3, sizeof(alarm_day_text_3));
   cl_assert_equal_s(alarm_day_text_3, "Mondays");
 
   bool schedule_4[7] = {false, false, true, false, false, false, false};
   char alarm_day_text_4[32] = {};
-  alarm_get_string_for_custom(schedule_4, alarm_day_text_4);
+  alarm_get_string_for_custom(schedule_4, alarm_day_text_4, sizeof(alarm_day_text_4));
   cl_assert_equal_s(alarm_day_text_4, "Tuesdays");
 
   bool schedule_5[7] = {false, false, false, true, false, false, false};
   char alarm_day_text_5[32] = {};
-  alarm_get_string_for_custom(schedule_5, alarm_day_text_5);
+  alarm_get_string_for_custom(schedule_5, alarm_day_text_5, sizeof(alarm_day_text_5));
   cl_assert_equal_s(alarm_day_text_5, "Wednesdays");
 
   bool schedule_6[7] = {false, false, false, false, true, false, false};
   char alarm_day_text_6[32] = {};
-  alarm_get_string_for_custom(schedule_6, alarm_day_text_6);
+  alarm_get_string_for_custom(schedule_6, alarm_day_text_6, sizeof(alarm_day_text_6));
   cl_assert_equal_s(alarm_day_text_6, "Thursdays");
 
   bool schedule_7[7] = {false, false, false, false, false, true, false};
   char alarm_day_text_7[32] = {};
-  alarm_get_string_for_custom(schedule_7, alarm_day_text_7);
+  alarm_get_string_for_custom(schedule_7, alarm_day_text_7, sizeof(alarm_day_text_7));
   cl_assert_equal_s(alarm_day_text_7, "Fridays");
 
   bool schedule_8[7] = {false, false, false, false, false, false, true};
   char alarm_day_text_8[32] = {};
-  alarm_get_string_for_custom(schedule_8, alarm_day_text_8);
+  alarm_get_string_for_custom(schedule_8, alarm_day_text_8, sizeof(alarm_day_text_8));
   cl_assert_equal_s(alarm_day_text_8, "Saturdays");
 
   bool schedule_9[7] = {true, false, false, false, false, false, false};
   char alarm_day_text_9[32] = {};
-  alarm_get_string_for_custom(schedule_9, alarm_day_text_9);
+  alarm_get_string_for_custom(schedule_9, alarm_day_text_9, sizeof(alarm_day_text_9));
   cl_assert_equal_s(alarm_day_text_9, "Sundays");
 }
 
@@ -1225,7 +1246,20 @@ void test_alarm__alarm_is_next_enabled_alarm_smart(void) {
 
   // Schedule a smart alarm before the basic alarm, our function should return true
   id2 = alarm_create(&(AlarmInfo){.hour = 9, .minute = 30, .is_smart = true});
+#ifdef CONFIG_EINK_NO_HEALTH
+  AlarmInfo info;
+  cl_assert(alarm_get_info(id2, &info));
+  cl_assert(!info.is_smart);
+  cl_assert(!alarm_is_next_enabled_alarm_smart());
+  s_current_hour = 9;
+  pbl_cron_wakeup();
+  cl_assert_equal_i(s_num_alarms_fired, 0);
+  s_current_minute = 30;
+  pbl_cron_wakeup();
+  cl_assert_equal_i(s_num_alarms_fired, 1);
+#else
   cl_assert_equal_b(alarm_is_next_enabled_alarm_smart(), true);
+#endif
 
   // Schedule another basic alarm before the smart alarm, our function should return false again
   id3 = alarm_create(&(AlarmInfo){.hour = 8, .minute = 30, .kind = ALARM_KIND_WEEKDAYS});

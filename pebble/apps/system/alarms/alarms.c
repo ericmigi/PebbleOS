@@ -206,6 +206,8 @@ static int16_t prv_alarm_list_get_cell_height_callback(struct MenuLayer *menu_la
   return menu_layer_is_index_selected(menu_layer, cell_index)
              ? MENU_CELL_ROUND_FOCUSED_SHORT_CELL_HEIGHT
              : 38;
+#elif defined(CONFIG_PLATFORM_XTEINKX4PRO)
+  return prv_is_add_alarm_cell(cell_index) ? READER_MENU_HEADER_HEIGHT : 114;
 #else
   return menu_cell_basic_cell_height();
 #endif
@@ -258,8 +260,8 @@ static void prv_alarm_list_draw_row_callback(GContext *ctx, const Layer *cell_la
     }
 
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-    menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get("New Alarm", data), nullptr,
-                         &data->plus_icon);
+    menu_cell_draw_reader_add(ctx, cell_layer, pbl_i18n_get("New Alarm", data),
+                              data->can_schedule_alarm);
     return;
 #endif
     box.origin = GPoint((cell_layer->bounds.size.w - data->plus_icon.bounds.size.w) / 2,
@@ -294,7 +296,7 @@ static void prv_alarm_list_draw_row_callback(GContext *ctx, const Layer *cell_la
   graphics_context_set_tint_color(ctx,
                                   node->info.is_smart ? system_theme_get_fg_color() : GColorClear);
 #endif
-  char alarm_day_text[32] = {};
+  char alarm_day_text[ALARM_DAY_TEXT_BYTES] = {};
   MenuCellLayerConfig config = {
     .title = alarm_time_text,
     .value = enabled,
@@ -309,10 +311,34 @@ static void prv_alarm_list_draw_row_callback(GContext *ctx, const Layer *cell_la
     const bool all_caps = false;
     config.subtitle = pbl_i18n_get(alarm_get_string_for_kind(node->info.kind, all_caps), data);
   } else {
-    alarm_get_string_for_custom(node->scheduled_days, alarm_day_text);
+    alarm_get_string_for_custom(node->scheduled_days, alarm_day_text, sizeof(alarm_day_text));
     config.subtitle = alarm_day_text;
   }
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Reserve the right edge for the switch state. Give custom schedules the full second line.
+  const int width = cell_layer->bounds.size.w;
+  const int left = READER_MENU_INSET + 20;
+  const GColor fg = system_theme_get_fg_color();
+  graphics_context_set_text_color(ctx, fg);
+  graphics_draw_text(ctx, config.title, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+                     GRect(left, 6, width - left - 136, 54), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentLeft, nullptr);
+  graphics_draw_text(ctx, config.value, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(width - 128, 17, 88, 42), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentRight, nullptr);
+  int text_x = left;
+  if (node->info.is_smart) {
+    const GSize icon = data->smart_alarm_icon.bounds.size;
+    graphics_draw_bitmap_in_rect(ctx, &data->smart_alarm_icon,
+                                 &GRect(left, 82 - icon.h / 2, icon.w, icon.h));
+    text_x += icon.w + 12;
+  }
+  graphics_draw_text(ctx, config.subtitle, fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                     GRect(text_x, 60, width - text_x - left, 44),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+#else
   menu_cell_layer_draw(ctx, cell_layer, &config);
+#endif
 }
 
 static void prv_alarm_list_select_callback(MenuLayer *menu_layer, MenuIndex *cell_index,
@@ -343,6 +369,7 @@ static void prv_alarm_list_selection_changed_callback(MenuLayer *menu_layer, Men
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+#ifndef CONFIG_EINK_NO_HEALTH
 //! Smart Alarm first use dialog
 
 typedef struct FirstUseDialog {
@@ -379,6 +406,7 @@ static void prv_push_alarms_app_opened_dialog(AlarmsAppData *data) {
   // Show immediately since this is the first window and there is already a compositor animation
   app_window_stack_push(&expandable_dialog->dialog.window, false /* animated */);
 }
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 //! App boilerplate
@@ -474,11 +502,13 @@ static void prv_handle_init(void) {
     app_window_stack_insert_next(&data->window);
   }
 
+#ifndef CONFIG_EINK_NO_HEALTH
   uint32_t version = alarm_prefs_get_alarms_app_opened();
   if (version == 0) {
     prv_push_alarms_app_opened_dialog(data);
   }
   alarm_prefs_set_alarms_app_opened(CURRENT_ALARMS_APP_VERSION);
+#endif
 }
 
 static void prv_handle_deinit(void) {

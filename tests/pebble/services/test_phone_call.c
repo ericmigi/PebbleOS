@@ -226,6 +226,17 @@ void test_phone_call__call_start(void) {
 
   prv_call_start();
   ASSERT_LAST_CALL(phone_ui_handle_call_start);
+
+  prv_call_end();
+  ASSERT_LAST_CALL(phone_ui_handle_call_end);
+  cl_assert(phone_ui_handle_call_end_fake.arg0_val);
+  cl_assert(!phone_ui_handle_call_end_fake.arg1_val);
+
+  // A later unanswered call must not inherit the previous connection.
+  prv_put_incoming_call_event(PhoneCallSource_PP, true);
+  prv_call_end();
+  ASSERT_LAST_CALL(phone_ui_handle_call_end);
+  cl_assert(!phone_ui_handle_call_end_fake.arg0_val);
 }
 
 // ---------------------------------------------------------------------------------------
