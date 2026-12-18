@@ -89,16 +89,15 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       title = pbl_i18n_noop("Mute Speaker");
       subtitle =
           alerts_preferences_get_speaker_muted() ? pbl_i18n_noop("On") : pbl_i18n_noop("Off");
-      menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, data), pbl_i18n_get(subtitle, data),
-                           nullptr);
+      settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, data),
+                               pbl_i18n_get(subtitle, data));
       return;
     }
     case VibeSettingsRow_SpeakerVolume: {
       title = pbl_i18n_noop("Volume");
       snprintf(data->volume_subtitle, sizeof(data->volume_subtitle), "%u%%",
                alerts_preferences_get_speaker_volume());
-      menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, data), data->volume_subtitle,
-                           nullptr);
+      settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, data), data->volume_subtitle);
       return;
     }
 #endif
@@ -141,8 +140,8 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       subtitle = nullptr;
     }
   }
-  menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, data), pbl_i18n_get(subtitle, data),
-                       nullptr);
+  settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, data),
+                           pbl_i18n_get(subtitle, data));
 }
 
 static void prv_selection_changed_cb(SettingsCallbacks *context, uint16_t new_row,

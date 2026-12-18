@@ -18,6 +18,7 @@
 #include <pbl/util/units.h>
 
 #include <applib/graphics/gtypes.h>
+#include <apps/system/notifications.h>
 #include <apps/system/timeline/timeline.h>
 #include <apps/system/toggle/quiet_time.h>
 #include <popups/timeline/peek.h>
@@ -255,7 +256,11 @@ static QuickLaunchPreference s_quick_launch_back = {
 
 static QuickLaunchPreference s_quick_launch_single_click_up = {
   .enabled = true,
+#ifdef CONFIG_PLATFORM_EINK
+  .uuid = NOTIFICATIONS_APP_UUID,
+#else
   .uuid = UUID_HEALTH_DATA_SOURCE,
+#endif
 };
 
 static QuickLaunchPreference s_quick_launch_single_click_down = {
@@ -284,6 +289,14 @@ static uint8_t s_welcome_version = 0;
 
 #define PREF_KEY_ACTIVITY_PREFERENCES "activityPreferences"
 static ActivitySettings s_activity_preferences = ACTIVITY_DEFAULT_PREFERENCES;
+
+static bool prv_tracking_available(void) {
+#ifdef CONFIG_EINK_NO_HEALTH
+  return false;
+#else
+  return true;
+#endif
+}
 
 #define PREF_KEY_ACTIVITY_ACTIVATED_TIMESTAMP "activityActivated"
 // Stored on flash as 32 bits.
@@ -722,6 +735,12 @@ static bool prv_set_s_quick_launch_back(QuickLaunchPreference *pref) {
 static bool prv_set_s_quick_launch_single_click_up(QuickLaunchPreference *pref) {
   prv_normalize_quick_launch_pref(pref);
   s_quick_launch_single_click_up = *pref;
+#ifdef CONFIG_EINK_NO_HEALTH
+  // Resolve the old default without overwriting a saved shortcut or its enabled state.
+  if (uuid_equal(&pref->uuid, &(Uuid)UUID_HEALTH_DATA_SOURCE)) {
+    s_quick_launch_single_click_up.uuid = (Uuid)NOTIFICATIONS_APP_UUID;
+  }
+#endif
   return true;
 }
 
@@ -783,6 +802,7 @@ static bool prv_set_s_activity_preferences(ActivitySettings *new_settings) {
     invalid_data = true;
   }
 
+#ifndef CONFIG_EINK_NO_HEALTH
   // Ensure activity is enabled before trying to start tracking. This is necessary because
   // services_set_runlevel() may have already run before activity was initialized (e.g., when
   // time is not valid at boot), which means the enabled_run_level flag was never set.
@@ -791,12 +811,12 @@ static bool prv_set_s_activity_preferences(ActivitySettings *new_settings) {
     activity_set_enabled(true);
   }
 
-  if (new_settings->tracking_enabled) {
+  if (new_settings->tracking_enabled && prv_tracking_available()) {
     activity_start_tracking(false);
   } else {
     activity_stop_tracking();
   }
-
+#endif
   s_activity_preferences = *new_settings;
 
   // If we received invalid data, we return false, so that prefs_private_handle_blob_db_event
@@ -1236,6 +1256,9 @@ void shell_prefs_init(void) {
   pbl_settings_close(&file);
 
   // Loading preferences bypasses their setters.
+#ifdef CONFIG_EINK_NO_HEALTH
+  prv_set_s_quick_launch_single_click_up(&s_quick_launch_single_click_up);
+#endif
   prv_set_s_vibe_log_info_enabled(&s_vibe_log_info_enabled);
 
   if (!prv_backlight_intensity_is_valid(s_backlight_intensity)) {
@@ -2205,7 +2228,7 @@ void activity_prefs_sleep_insights_set_enabled(bool enable) {
 }
 
 bool activity_prefs_tracking_is_enabled(void) {
-  return s_activity_preferences.tracking_enabled;
+  return prv_tracking_available() && s_activity_preferences.tracking_enabled;
 }
 
 ActivitySleepAlgorithm activity_prefs_get_sleep_algorithm(void) {

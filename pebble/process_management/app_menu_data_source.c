@@ -48,7 +48,7 @@ static const struct {
 } s_override_table[] = {
   {APP_ID_SPORTS, false},
   {APP_ID_GOLF, false},
-#ifdef APP_ID_WORKOUT
+#if defined(APP_ID_WORKOUT) && !defined(CONFIG_EINK_NO_HEALTH)
   {APP_ID_WORKOUT, true},
 #endif
   {APP_ID_MUSIC, true},

@@ -119,10 +119,15 @@ static StoredRemote *stored_remote_create(void) {
 }
 
 static void prv_copy_device_name_with_fallback(StoredRemote *remote, const char *name) {
-  if (!name || strlen(name) == 0) {
+  if (!name || !name[0]) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    pbl_i18n_get_with_buffer("Paired phone", remote->name, sizeof(remote->name));
+#else
     pbl_i18n_get_with_buffer("<Untitled>", remote->name, sizeof(remote->name));
+#endif
   } else {
-    strncpy(remote->name, name, sizeof(remote->name));
+    strncpy(remote->name, name, sizeof(remote->name) - 1);
+    remote->name[sizeof(remote->name) - 1] = '\0';
   }
 }
 
@@ -256,7 +261,7 @@ static void prv_draw_stored_remote_item_rect(GContext *ctx, const Layer *cell_la
                        GTextOverflowModeFill, GTextAlignmentRight, nullptr);
   }
 
-  menu_cell_basic_draw(ctx, cell_layer, remote_name, connected_string, nullptr);
+  settings_draw_preference(ctx, cell_layer, remote_name, connected_string);
 }
 #endif
 
@@ -278,24 +283,27 @@ static void draw_stored_remote_item(GContext *ctx, const Layer *cell_layer, uint
 
   const char *le_string = nullptr;
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const char *connected_string =
+      connected ? pbl_i18n_get("Connected", data) : pbl_i18n_get("Not connected", data);
+#else
   const char *connected_string =
       connected ? pbl_i18n_get("Connected", data) : PBL_IF_RECT_ELSE("", nullptr);
+#endif
 
   // Add ellipsis if the name might have been cut off by the mobile
   const char ellipsis[] = UTF8_ELLIPSIS_STRING;
   const size_t max_name_size = PBL_BT_DEVICE_NAME_BUFFER_SIZE - 2;
   const size_t name_size = strnlen(remote->name, PBL_BT_DEVICE_NAME_BUFFER_SIZE);
-  char *remote_name = app_zalloc_check(max_name_size + sizeof(ellipsis));
-  strncpy(remote_name, remote->name, name_size);
+  char remote_name[PBL_BT_DEVICE_NAME_BUFFER_SIZE + sizeof(ellipsis)] = {0};
+  memcpy(remote_name, remote->name, name_size);
   if (name_size > max_name_size) {
     const size_t ellipsis_start_offset = utf8_get_size_truncate(remote_name, name_size);
-    strncpy(&remote_name[ellipsis_start_offset], ellipsis, sizeof(ellipsis));
+    memcpy(&remote_name[ellipsis_start_offset], ellipsis, sizeof(ellipsis));
   }
 
   PBL_IF_RECT_ELSE(prv_draw_stored_remote_item_rect, prv_draw_stored_remote_item_round)(
       ctx, cell_layer, remote_name, connected_string, le_string);
-
-  app_free(remote_name);
 }
 
 #if PBL_RECT
@@ -307,6 +315,35 @@ static int16_t prv_get_row_base_height(SettingsBluetoothData *data, uint16_t row
   return height;
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_draw_footer(SettingsCallbacks *context, GContext *ctx, GRect bounds) {
+  SettingsBluetoothData *data = (SettingsBluetoothData *)context;
+  if (data->toggle_state != ToggleStateIdle) {
+    return;
+  }
+  const bool airplane = bt_ctl_is_airplane_mode_on();
+  char name[PBL_BT_DEVICE_NAME_BUFFER_SIZE];
+  bt_local_id_copy_device_name(name, false);
+  const char *hint;
+  if (airplane) {
+    hint = pbl_i18n_get("Select Connection above to turn Bluetooth back on.", data);
+  } else if (!data->remote_list_head) {
+    hint = pbl_i18n_get("Open the Pebble app on your phone and select this reader to pair.", data);
+  } else if (!is_remote_connected((StoredRemote *)data->remote_list_head)) {
+    hint = pbl_i18n_get("Open the Pebble app on your phone to reconnect.", data);
+  } else {
+    hint = pbl_i18n_get("To pair a different phone, select your phone above and forget it first.",
+                        data);
+  }
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  GRect box = grect_inset(bounds, GEdgeInsets(40, 32, 0, 32));
+  graphics_draw_text(ctx, name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), box,
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  box = grect_inset(box, GEdgeInsets(76, 0, 0, 0));
+  graphics_draw_text(ctx, hint, system_theme_get_font(TextStyleFont_MenuCellSubtitle), box,
+                     GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
+}
+#else
 static const char *prv_get_hint(SettingsBluetoothData *data) {
   if (data->remote_list_head) {
     return pbl_i18n_get("Forget this device to pair a new device.", data);
@@ -360,6 +397,7 @@ static void prv_draw_hint(GContext *ctx, SettingsBluetoothData *data, const GRec
                      GTextAlignmentCenter, nullptr);
 }
 #endif
+#endif
 
 static uint16_t prv_num_rows_cb(SettingsCallbacks *context) {
   SettingsBluetoothData *data = (SettingsBluetoothData *)context;
@@ -367,7 +405,9 @@ static uint16_t prv_num_rows_cb(SettingsCallbacks *context) {
 }
 
 static int16_t prv_row_height_cb(SettingsCallbacks *context, uint16_t row, bool is_selected) {
-#if PBL_RECT
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  return prv_get_row_base_height((SettingsBluetoothData *)context, row);
+#elif PBL_RECT
   SettingsBluetoothData *data = (SettingsBluetoothData *)context;
   GFont hint_font;
   return prv_get_row_base_height(data, row) + prv_get_hint_height(data, row, &hint_font);
@@ -381,13 +421,15 @@ static int16_t prv_row_height_cb(SettingsCallbacks *context, uint16_t row, bool 
 static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Layer *cell_layer,
                             uint16_t row, bool selected) {
   SettingsBluetoothData *data = (SettingsBluetoothData *)context;
-#if PBL_RECT
+#if PBL_RECT && !defined(CONFIG_PLATFORM_XTEINKX4PRO)
   GFont hint_font = nullptr;
   const int16_t hint_height = prv_get_hint_height(data, row, &hint_font);
   ((Layer *)cell_layer)->bounds.size.h -= hint_height;
 #endif
   if (row == 0) {
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     char device_name_buffer[PBL_BT_DEVICE_NAME_BUFFER_SIZE];
+#endif
     const char *subtitle = nullptr;
     const char *title = pbl_i18n_get("Connection", data);
     GBitmap *icon = nullptr;
@@ -396,9 +438,13 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
         subtitle = pbl_i18n_get("Airplane Mode", data);
         icon = &data->icon_heap_bitmap[AirplaneIconIdx];
       } else {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+        subtitle = pbl_i18n_get("On", data);
+#else
         // Always show device name as subtitle
         bt_local_id_copy_device_name(device_name_buffer, false);
         subtitle = device_name_buffer;
+#endif
         icon = &data->icon_heap_bitmap[BluetoothIconIdx];
       }
     } else {
@@ -413,7 +459,7 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
     const uint16_t device_index = row - 1;
     draw_stored_remote_item(ctx, cell_layer, device_index, data);
   }
-#if PBL_RECT
+#if PBL_RECT && !defined(CONFIG_PLATFORM_XTEINKX4PRO)
   ((Layer *)cell_layer)->bounds.size.h += hint_height;
   if (hint_height) {
     prv_draw_hint(ctx, data, &cell_layer->bounds, hint_height, hint_font);
@@ -531,6 +577,9 @@ static Window *prv_init(void) {
   data->callbacks = (SettingsCallbacks){
     .deinit = prv_deinit_cb,
     .draw_row = prv_draw_row_cb,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .draw_footer = prv_draw_footer,
+#endif
     .select_click = prv_select_click_cb,
     .num_rows = prv_num_rows_cb,
     .row_height = prv_row_height_cb,

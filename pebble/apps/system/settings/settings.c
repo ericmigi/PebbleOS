@@ -18,6 +18,7 @@
 #include <resource/resource_ids.auto.h>
 #include <shell/normal/app_idle_timeout.h>
 #include <shell/prefs.h>
+#include <shell/system_theme.h>
 
 #define SETTINGS_CATEGORY_MENU_CELL_UNFOCUSED_ROUND_VERTICAL_PADDING 14
 
@@ -28,18 +29,23 @@
 #define SETTINGS_CATEGORY_MENU_NUM_UNFOCUSED_ROWS_PER_SIDE 1
 #endif
 
-#ifdef CONFIG_SETTINGS_ICONS
+#if defined(CONFIG_SETTINGS_ICONS) || defined(CONFIG_PLATFORM_XTEINKX4PRO)
+#define SHOW_CATEGORY_ICONS
 // Icon resource IDs for each settings menu item (RESOURCE_ID_INVALID means no icon)
 static const uint32_t SETTINGS_MENU_ICON_RESOURCES[SettingsMenuItem_Count] = {
   [SettingsMenuItemBluetooth] = RESOURCE_ID_SETTINGS_MENU_ICON_BLUETOOTH,
   [SettingsMenuItemNotifications] = RESOURCE_ID_SETTINGS_MENU_ICON_NOTIFICATIONS,
+#ifndef CONFIG_EINK_NO_VIBRATION
   [SettingsMenuItemVibrations] = RESOURCE_ID_SETTINGS_MENU_ICON_VIBRATIONS,
+#endif
   [SettingsMenuItemQuietTime] = RESOURCE_ID_SETTINGS_MENU_ICON_QUIET_TIME,
   [SettingsMenuItemTimeline] = RESOURCE_ID_SETTINGS_MENU_ICON_TIMELINE,
   [SettingsMenuItemQuickLaunch] = RESOURCE_ID_SETTINGS_MENU_ICON_QUICK_LAUNCH,
   [SettingsMenuItemDateTime] = RESOURCE_ID_SETTINGS_MENU_ICON_DATE_TIME,
   [SettingsMenuItemDisplay] = RESOURCE_ID_SETTINGS_MENU_ICON_DISPLAY,
+#ifndef CONFIG_EINK_NO_HEALTH
   [SettingsMenuItemHealth] = RESOURCE_ID_SETTINGS_MENU_ICON_HEALTH,
+#endif
   [SettingsMenuItemThemes] = RESOURCE_ID_SETTINGS_MENU_ICON_THEMES,
   [SettingsMenuItemActivity] = RESOURCE_ID_SETTINGS_MENU_ICON_BACKGROUND_APP,
   [SettingsMenuItemSystem] = RESOURCE_ID_SETTINGS_MENU_ICON_SYSTEM,
@@ -49,7 +55,7 @@ static const uint32_t SETTINGS_MENU_ICON_RESOURCES[SettingsMenuItem_Count] = {
 typedef struct {
   Window window;
   MenuLayer menu_layer;
-#ifdef CONFIG_SETTINGS_ICONS
+#ifdef SHOW_CATEGORY_ICONS
   GBitmap *icons[SettingsMenuItem_Count];
 #endif
   EventServiceInfo pref_change_event_info; //!< Subscription for pref change notifications
@@ -96,15 +102,39 @@ static void prv_draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIn
   menu_layer_set_scroll_vibe_on_blocked(
       &(data->menu_layer), shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnLocked);
 
-#ifdef CONFIG_SETTINGS_ICONS
+#ifdef SHOW_CATEGORY_ICONS
   GBitmap *icon = data->icons[cell_index->row];
 #else
   GBitmap *icon = nullptr;
 #endif
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
   menu_cell_draw_reader_selection(ctx, cell_layer);
-#endif
+  const GRect bounds = cell_layer->bounds;
+  const GColor ink = system_theme_get_fg_color();
+  const int y = bounds.size.h / 2;
+  const int x = bounds.size.w - 46;
+  graphics_context_set_stroke_width(ctx, 3);
+  graphics_context_set_stroke_color(ctx, ink);
+  graphics_draw_line(ctx, GPoint(x - 4, y - 8), GPoint(x + 4, y));
+  graphics_draw_line(ctx, GPoint(x + 4, y), GPoint(x - 4, y + 8));
+  graphics_context_set_stroke_width(ctx, 1);
+  if (icon) {
+    const GSize size = gbitmap_get_bounds(icon).size;
+    graphics_context_set_compositing_mode(ctx, GCompOpTint);
+    graphics_context_set_tint_color(ctx, ink);
+    graphics_draw_bitmap_in_rect(ctx, icon,
+                                 &GRect(51 - size.w / 2, y - size.h / 2, size.w, size.h));
+  }
+  const GFont font = system_theme_get_font(TextStyleFont_MenuCellTitle);
+  const int h = fonts_get_font_height(font);
+  const int top = y - h / 2 - fonts_get_font_cap_offset(font);
+  graphics_context_set_text_color(ctx, ink);
+  graphics_draw_text(ctx, title, font,
+                     GRect(READER_BACK_WIDTH, top, x - READER_BACK_WIDTH - 20, h + 4),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+#else
   menu_cell_basic_draw(ctx, cell_layer, title, nullptr, icon);
+#endif
 }
 
 static void prv_select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
@@ -123,6 +153,14 @@ static int16_t prv_get_cell_height_callback(MenuLayer *menu_layer, MenuIndex *ce
       SETTINGS_CATEGORY_MENU_NUM_UNFOCUSED_ROWS_PER_SIDE;
   return menu_layer_is_index_selected(menu_layer, cell_index) ? focused_cell_height
                                                               : unfocused_cell_height;
+#elif defined(CONFIG_PLATFORM_XTEINKX4PRO)
+  // Fit every category on the first screen when the chosen text size allows it.
+  const int available = PBL_DISPLAY_HEIGHT - READER_MENU_HEADER_HEIGHT;
+  const int row = cell_index->row;
+  const int height =
+      available * (row + 1) / SettingsMenuItem_Count - available * row / SettingsMenuItem_Count;
+  const GFont font = system_theme_get_font(TextStyleFont_MenuCellTitle);
+  return PBL_MAX(height, fonts_get_font_height(font) + 24);
 #else
   return menu_cell_basic_cell_height();
 #endif
@@ -136,7 +174,7 @@ static int16_t prv_get_separator_height_callback(MenuLayer *menu_layer, MenuInde
 static void prv_window_load(Window *window) {
   SettingsAppData *data = window_get_user_data(window);
 
-#ifdef CONFIG_SETTINGS_ICONS
+#ifdef SHOW_CATEGORY_ICONS
   // Load icons
   for (size_t i = 0; i < PBL_ARRAY_SIZE(data->icons); i++) {
     if (SETTINGS_MENU_ICON_RESOURCES[i] != RESOURCE_ID_INVALID) {
@@ -189,7 +227,7 @@ static void prv_window_unload(Window *window) {
 
   event_service_client_unsubscribe(&data->pref_change_event_info);
 
-#ifdef CONFIG_SETTINGS_ICONS
+#ifdef SHOW_CATEGORY_ICONS
   // Free icons
   for (size_t i = 0; i < PBL_ARRAY_SIZE(data->icons); i++) {
     if (data->icons[i]) {

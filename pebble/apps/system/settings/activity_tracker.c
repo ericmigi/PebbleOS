@@ -17,6 +17,7 @@
 #include <process_management/app_menu_data_source.h>
 #include <process_management/worker_manager.h>
 #include <process_state/app_state/app_state.h>
+#include <shell/system_theme.h>
 
 typedef struct SettingsActivityTrackerData {
   OptionMenu option_menu;
@@ -74,7 +75,10 @@ static void prv_reload_menu_data(void *context) {
   option_menu_set_icons_enabled(&data->option_menu, use_icons /* icons_enabled */);
 
   option_menu_set_choice(&data->option_menu, prv_get_chosen_row_index(data));
-  option_menu_reload_data(&data->option_menu);
+  // The initial load installs the callbacks and reads the current choice.
+  if (window_is_loaded(&data->option_menu.window)) {
+    option_menu_reload_data(&data->option_menu);
+  }
 }
 
 // Settings Menu callbacks
@@ -117,6 +121,13 @@ static void prv_draw_no_activities_cell_rect(GContext *ctx, const Layer *cell_la
                                              const char *no_activities_string) {
   const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   GRect box = cell_layer->bounds;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // An empty state has no selectable row.
+  graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+  graphics_fill_rect(ctx, &box);
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+  box = grect_inset(box, GEdgeInsets(0, menu_cell_basic_horizontal_inset()));
+#endif
 
   const GTextOverflowMode overflow = GTextOverflowModeTrailingEllipsis;
   const GTextAlignment alignment = GTextAlignmentCenter;

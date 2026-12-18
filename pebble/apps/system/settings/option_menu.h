@@ -21,3 +21,9 @@ OptionMenu *settings_option_menu_push(const char *i18n_title_key,
                                       bool icons_enabled, const char **rows, void *context);
 
 void *settings_option_menu_get_context(SettingsOptionMenuData *data);
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+uint16_t settings_text_size_height(OptionMenu *menu, uint16_t row, bool selected, void *context);
+void settings_draw_text_size(OptionMenu *menu, GContext *ctx, const Layer *cell, const GRect *frame,
+                             uint32_t row, bool selected, void *context);
+#endif

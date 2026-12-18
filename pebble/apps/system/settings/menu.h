@@ -13,13 +13,17 @@
 typedef enum {
   SettingsMenuItemBluetooth = 0,
   SettingsMenuItemNotifications,
+#ifndef CONFIG_EINK_NO_VIBRATION
   SettingsMenuItemVibrations,
+#endif
   SettingsMenuItemQuietTime,
   SettingsMenuItemTimeline,
   SettingsMenuItemQuickLaunch,
   SettingsMenuItemDateTime,
   SettingsMenuItemDisplay,
+#ifndef CONFIG_EINK_NO_HEALTH
   SettingsMenuItemHealth,
+#endif
   SettingsMenuItemThemes,
   SettingsMenuItemActivity,
   SettingsMenuItemSystem,
@@ -47,6 +51,9 @@ typedef void (*SettingsAppearCallback)(SettingsCallbacks *context);
 typedef void (*SettingsHideCallback)(SettingsCallbacks *context);
 
 struct SettingsCallbacks {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  void (*draw_footer)(SettingsCallbacks *context, GContext *ctx, GRect bounds);
+#endif
   SettingsDeinit deinit;
   SettingsDrawRowCallback draw_row;
   SettingsGetInitialSelection get_initial_selection;

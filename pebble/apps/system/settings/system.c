@@ -38,6 +38,7 @@
 #include <applib/ui/dialogs/confirmation_dialog.h>
 #include <applib/ui/dialogs/dialog.h>
 #include <applib/ui/dialogs/expandable_dialog.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/option_menu_window.h>
 #include <applib/ui/ui.h>
 #include <kernel/event_loop.h>
@@ -269,7 +270,7 @@ static void prv_information_draw_row_callback(GContext *ctx, const Layer *cell_l
   menu_cell_draw_reader_selection(ctx, cell_layer);
 #endif
   const char *title = pbl_i18n_get(s_information_titles[cell_index->row], data);
-  menu_cell_basic_draw(ctx, cell_layer, title, info->subtitle_text[cell_index->row], nullptr);
+  settings_draw_preference(ctx, cell_layer, title, info->subtitle_text[cell_index->row]);
 }
 
 int16_t prv_information_get_cell_height_callback(MenuLayer *menu_layer, MenuIndex *cell_index,
@@ -640,7 +641,7 @@ static void prv_debugging_draw_row_callback(GContext *ctx, const Layer *cell_lay
     subtitle_text =
         pbl_i18n_get(s_sleep_algorithm_labels[activity_prefs_get_sleep_algorithm()], data);
   }
-  menu_cell_basic_draw(ctx, cell_layer, title, subtitle_text, nullptr);
+  settings_draw_preference(ctx, cell_layer, title, subtitle_text);
 }
 
 int16_t prv_debugging_get_cell_height_callback(MenuLayer *menu_layer, MenuIndex *cell_index,
@@ -1365,6 +1366,15 @@ static void prv_shutdown_click_provider(void *context) {
   window_single_click_subscribe(BUTTON_ID_BACK, prv_shutdown_back_cb);
 }
 
+#ifdef CONFIG_READER_GREY
+static void prv_confirm_header(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  char title[80];
+  pbl_i18n_get_with_buffer("Shut Down", title, sizeof(title));
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, title);
+}
+#endif
+
 static void prv_shutdown_cb(void *data) {
   ActionableDialog *a_dialog = actionable_dialog_create("Shutdown");
   Dialog *dialog = actionable_dialog_get_dialog(a_dialog);
@@ -1372,8 +1382,12 @@ static void prv_shutdown_cb(void *data) {
   actionable_dialog_set_action_bar_type(a_dialog, DialogActionBarConfirm, nullptr);
   actionable_dialog_set_click_config_provider(a_dialog, prv_shutdown_click_provider);
 
+#ifdef CONFIG_READER_GREY
+  layer_set_update_proc(window_get_root_layer(&dialog->window), prv_confirm_header);
+#else
   dialog_set_text_color(dialog, GColorWhite);
   dialog_set_background_color(dialog, GColorCobaltBlue);
+#endif
   dialog_set_text(dialog, pbl_i18n_get("Do you want to shut down?", a_dialog));
   dialog_set_icon(dialog, RESOURCE_ID_GENERIC_QUESTION_LARGE);
 
@@ -1387,10 +1401,29 @@ static void prv_deinit_cb(SettingsCallbacks *context) {
   pbl_i18n_free_all(data);
 }
 
+static bool prv_show_standby(void) {
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && !defined(CONFIG_SERVICE_STATIONARY_MODE)
+  return false;
+#else
+  return true;
+#endif
+}
+
+static SystemMenuItem prv_system_item_from_row(uint16_t row) {
+  if (row >= SystemMenuItemCertification && !prv_show_certification()) {
+    ++row;
+  }
+  if (row >= SystemMenuItemStationaryToggle && !prv_show_standby()) {
+    ++row;
+  }
+  return row;
+}
+
 static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Layer *cell_layer,
                             uint16_t row, bool selected) {
   SettingsSystemData *data = (SettingsSystemData *)context;
   const char *subtitle = nullptr;
+  row = prv_system_item_from_row(row);
   PBL_ASSERTN(row < SystemMenuItem_Count);
   switch (row) {
     case SystemMenuItemStationaryToggle:
@@ -1406,7 +1439,7 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
     default:
       pbl_panic();
   }
-  menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(s_item_titles[row], data), subtitle, nullptr);
+  settings_draw_preference(ctx, cell_layer, pbl_i18n_get(s_item_titles[row], data), subtitle);
 }
 
 void factory_reset_select_callback(int index, void *context) {
@@ -1416,7 +1449,7 @@ void factory_reset_select_callback(int index, void *context) {
 static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
   SettingsSystemData *data = (SettingsSystemData *)context;
 
-  switch (row) {
+  switch (prv_system_item_from_row(row)) {
     case SystemMenuItemInformation:
       prv_information_window_push(data);
       break;
@@ -1442,7 +1475,7 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
 }
 
 static uint16_t prv_num_rows_cb(SettingsCallbacks *context) {
-  return SystemMenuItem_Count;
+  return SystemMenuItem_Count - !prv_show_certification() - !prv_show_standby();
 }
 
 static Window *prv_init(void) {

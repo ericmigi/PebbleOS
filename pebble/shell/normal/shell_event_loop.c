@@ -61,11 +61,13 @@ void shell_event_loop_init(void) {
   watchface_init();
   timeline_peek_init();
   mic_banner_init();
+#ifndef CONFIG_EINK_NO_HEALTH
   // Start activity tracking if enabled
   if (activity_prefs_tracking_is_enabled()) {
     activity_start_tracking(false /*test_mode*/);
   }
   workout_service_init();
+#endif
 }
 
 void shell_event_loop_handle_event(PebbleEvent *e) {
@@ -144,6 +146,7 @@ void shell_event_loop_handle_event(PebbleEvent *e) {
       }
       return;
 
+#ifndef CONFIG_EINK_NO_HEALTH
     case PEBBLE_HEALTH_SERVICE_EVENT:
       workout_service_health_event_handler(&e->health_event);
       return;
@@ -159,10 +162,13 @@ void shell_event_loop_handle_event(PebbleEvent *e) {
       PebbleWorkoutEvent *workout_e = &e->workout;
       // Derive the pin from the workout state rather than the event type: closing the app while
       // the workout keeps running must not downgrade the pin to an expiring one.
-      app_install_mark_prioritized(APP_ID_WORKOUT, !workout_service_is_workout_ongoing());
+      if (APP_ID_WORKOUT != INSTALL_ID_INVALID) {
+        app_install_mark_prioritized(APP_ID_WORKOUT, !workout_service_is_workout_ongoing());
+      }
       workout_service_workout_event_handler(workout_e);
       return;
     }
+#endif
     case PEBBLE_DARK_MODE_CHANGE_EVENT:
       // Modal UI resolves the theme colors while drawing
       modal_manager_mark_dirty();

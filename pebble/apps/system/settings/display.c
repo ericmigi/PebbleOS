@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <pbl/drivers/als.h>
+#include <pbl/drivers/backlight.h>
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
 #include <pbl/drivers/display/ssd1677.h>
 #endif
@@ -36,6 +37,10 @@ typedef struct SettingsDisplayData {
   struct pbl_i18n_catalog_info packs[LANGUAGE_PACK_COUNT];
   uint8_t pack_slots[LANGUAGE_PACK_COUNT];
   uint8_t pack_count;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  char brightness[5];
+  bool edit_night;
+#endif
   const char *language_labels[LANGUAGE_PACK_COUNT + 1];
 } SettingsDisplayData;
 
@@ -96,9 +101,15 @@ static void prv_language_menu_push(SettingsDisplayData *data) {
 /////////////////////////////
 
 static const char *s_text_size_names[] = {
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && defined(CONFIG_SMALLER_TEXT_BY_DEFAULT)
+  [SettingsContentSize_Small] = pbl_i18n_noop("Standard"),
+  [SettingsContentSize_Default] = pbl_i18n_noop("Large"),
+  [SettingsContentSize_Large] = pbl_i18n_noop("Extra Large"),
+#else
   [SettingsContentSize_Small] = pbl_i18n_noop("Smaller"),
   [SettingsContentSize_Default] = pbl_i18n_ctx_noop("TextSize", "Default"),
   [SettingsContentSize_Large] = pbl_i18n_noop("Larger"),
+#endif
 };
 
 static void prv_text_size_menu_select(OptionMenu *option_menu, int selection, void *context) {
@@ -109,6 +120,10 @@ static void prv_text_size_menu_select(OptionMenu *option_menu, int selection, vo
 static void prv_text_size_menu_push(SettingsDisplayData *data) {
   const OptionMenuCallbacks callbacks = {
     .select = prv_text_size_menu_select,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .draw_row = settings_draw_text_size,
+    .get_cell_height = settings_text_size_height,
+#endif
   };
   /// The option in the Settings app for choosing the text size of the system UI.
   const char *title = pbl_i18n_noop("Text Size");
@@ -123,8 +138,9 @@ static void prv_text_size_menu_push(SettingsDisplayData *data) {
 /////////////////////////////
 
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-static const uint32_t s_intensity_values[] = {1, 5, 10, 25, 50, 75, 100};
-static const char *s_intensity_labels[] = {"1%", "5%", "10%", "25%", "50%", "75%", "100%"};
+static const uint32_t s_intensity_values[] = {1, 5, 10, 15, 25, 35, 50, 75, 90, 100};
+static const char *s_intensity_labels[] = {"1%",  "5%",  "10%", "15%", "25%",
+                                           "35%", "50%", "75%", "90%", "100%"};
 #define BACKLIGHT_SCALE_GRANULARITY 1
 #else
 static const uint32_t s_intensity_values[] = {10, 25, 50, 100};
@@ -145,12 +161,22 @@ static uint8_t prv_get_scaled_brightness(void) {
 
 static int prv_intensity_get_selection_index() {
   const uint8_t intensity = prv_get_scaled_brightness();
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // A phone can set a level between the reader's presets.
+  int index = 0;
+  while (index + 1 < (int)PBL_ARRAY_SIZE(s_intensity_values) &&
+         2U * intensity > s_intensity_values[index] + s_intensity_values[index + 1]) {
+    index++;
+  }
+  return index;
+#else
   for (int i = 0; i < (int)PBL_ARRAY_SIZE(s_intensity_values); i++) {
     if (s_intensity_values[i] == intensity) {
       return i;
     }
   }
   return 0;
+#endif
 }
 
 static void prv_intensity_menu_select(OptionMenu *option_menu, int selection, void *context) {
@@ -180,6 +206,53 @@ static void prv_intensity_menu_push(void *data) {
                             PBL_ARRAY_SIZE(s_intensity_labels), true /* icons_enabled */,
                             s_intensity_labels, data);
 }
+
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && defined(CONFIG_BACKLIGHT_HAS_COLOR)
+static const char *s_warmth_labels[] = {
+  pbl_i18n_noop("Cool"),          pbl_i18n_noop("Slightly cool"), pbl_i18n_noop("Balanced"),
+  pbl_i18n_noop("Slightly warm"), pbl_i18n_noop("Warm"),
+};
+
+static const uint32_t s_warmth_colors[] = {
+  BACKLIGHT_COLOR_WHITE, 0xFFEFE8, 0xFFDFD1, 0xFFCFB9, BACKLIGHT_COLOR_WARM_WHITE,
+};
+static_assert(PBL_ARRAY_SIZE(s_warmth_colors) == PBL_ARRAY_SIZE(s_warmth_labels));
+
+static int prv_warmth_index(bool night) {
+  // Both reader drivers mix the two emitters using the blue component.
+  const uint8_t blue = night ? backlight_get_night_color() : backlight_get_default_color();
+  const unsigned span = 255 - (BACKLIGHT_COLOR_WARM_WHITE & 255);
+  const unsigned last = PBL_ARRAY_SIZE(s_warmth_colors) - 1;
+  return PBL_MIN(last, ((255 - blue) * last + span / 2) / span);
+}
+
+static void prv_warmth_select(OptionMenu *option_menu, int selection, void *context) {
+  SettingsDisplayData *data = settings_option_menu_get_context(context);
+  if (data->edit_night) {
+    backlight_set_night_color(s_warmth_colors[selection]);
+  } else {
+    backlight_set_default_color(s_warmth_colors[selection]);
+  }
+  if (!backlight_is_enabled()) {
+    light_toggle_enabled();
+  }
+  settings_menu_mark_dirty(SettingsMenuItemDisplay);
+  app_window_stack_remove(&option_menu->window, true);
+}
+
+static const char *prv_warmth_title(bool night) {
+  return night ? pbl_i18n_noop("Night warmth") : pbl_i18n_noop("Warmth");
+}
+
+static void prv_warmth_menu_push(SettingsDisplayData *data) {
+  // Keep the selected profile stable if sunset occurs while the picker is open.
+  data->edit_night = light_uses_night_color();
+  const OptionMenuCallbacks callbacks = {.select = prv_warmth_select};
+  settings_option_menu_push(prv_warmth_title(data->edit_night), OptionMenuContentType_SingleLine,
+                            prv_warmth_index(data->edit_night), &callbacks,
+                            PBL_ARRAY_SIZE(s_warmth_labels), true, s_warmth_labels, data);
+}
+#endif
 
 #ifdef CONFIG_ORIENTATION_MANAGER
 // Orientation Settings
@@ -517,8 +590,8 @@ static void prv_backlight_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
     default:
       pbl_panic();
   }
-  menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, data), pbl_i18n_get(subtitle, data),
-                       nullptr);
+  settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, data),
+                           pbl_i18n_get(subtitle, data));
 }
 
 static uint16_t prv_backlight_num_rows_cb(SettingsCallbacks *context) {
@@ -606,6 +679,9 @@ enum SettingsDisplayItem {
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
   SettingsDisplayFrontlight,
   SettingsDisplayBrightness,
+#ifdef CONFIG_BACKLIGHT_HAS_COLOR
+  SettingsDisplayWarmth,
+#endif
 #endif
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
   SettingsDisplayRefresh,
@@ -671,6 +747,11 @@ static void prv_display_select_click_cb(SettingsCallbacks *context, uint16_t row
     case SettingsDisplayBrightness:
       prv_intensity_menu_push(context);
       break;
+#ifdef CONFIG_BACKLIGHT_HAS_COLOR
+    case SettingsDisplayWarmth:
+      prv_warmth_menu_push((SettingsDisplayData *)context);
+      break;
+#endif
 #endif
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
     case SettingsDisplayRefresh:
@@ -721,7 +802,8 @@ static void prv_display_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
   SettingsDisplayData *data = (SettingsDisplayData *)context;
   const char *title = nullptr;
   const char *subtitle = nullptr;
-  switch (prv_display_item_from_row(row)) {
+  const uint16_t item = prv_display_item_from_row(row);
+  switch (item) {
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
     case SettingsDisplayFrontlight:
       title = pbl_i18n_noop("Frontlight");
@@ -729,8 +811,18 @@ static void prv_display_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
       break;
     case SettingsDisplayBrightness:
       title = pbl_i18n_noop("Brightness");
-      subtitle = s_intensity_labels[prv_intensity_get_selection_index()];
+      snprintf(data->brightness, sizeof(data->brightness), "%u%%",
+               (unsigned)backlight_get_intensity());
+      subtitle = data->brightness;
       break;
+#ifdef CONFIG_BACKLIGHT_HAS_COLOR
+    case SettingsDisplayWarmth: {
+      const bool night = light_uses_night_color();
+      title = prv_warmth_title(night);
+      subtitle = s_warmth_labels[prv_warmth_index(night)];
+      break;
+    }
+#endif
 #endif
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
     case SettingsDisplayRefresh:
@@ -783,8 +875,14 @@ static void prv_display_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
     default:
       pbl_panic();
   }
-  menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, data), pbl_i18n_get(subtitle, data),
-                       nullptr);
+#ifdef CONFIG_READER_THREE_BUTTON
+  if ((item == SettingsDisplayTouchNav && !touch_is_globally_enabled()) ||
+      (item == SettingsDisplayTouchNavMenus && !touch_navigation_menu_is_enabled())) {
+    subtitle = pbl_i18n_noop("Off · Hold Power 1s to select");
+  }
+#endif
+  settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, data),
+                           pbl_i18n_get(subtitle, data));
 }
 
 static uint16_t prv_display_num_rows_cb(SettingsCallbacks *context) {

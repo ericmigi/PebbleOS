@@ -365,10 +365,12 @@ LauncherAppGlance *launcher_app_glance_generic_create(const AppMenuNode *node,
   LauncherAppGlanceStructured *structured_glance = launcher_app_glance_structured_create(
       &node->uuid, &s_generic_structured_glance_impl, should_consider_slices, generic_glance);
   if (structured_glance) {
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     if (generic_glance->use_legacy_28x28_icon_size_limit) {
       launcher_app_glance_structured_set_icon_max_size(
           structured_glance, LAUNCHER_APP_GLANCE_STRUCTURED_ICON_LEGACY_MAX_SIZE);
     }
+#endif
     return &structured_glance->glance;
   } else {
     return nullptr;

@@ -252,7 +252,7 @@ static void prv_watchface_back(ClickRecognizerRef recognizer, void *data) {
   if (prv_is_any_combo_active()) {
     return;
   }
-#ifdef CONFIG_BOARD_BOOX_PICCO
+#ifdef CONFIG_READER_THREE_BUTTON
   // The Picco has no separate Select button next to its rocker.
   prv_launch_launcher_app(recognizer, data);
 #else

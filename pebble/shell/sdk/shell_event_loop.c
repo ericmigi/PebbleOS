@@ -28,10 +28,12 @@ void shell_event_loop_init(void) {
   watchface_init();
   timeline_peek_init();
   mic_banner_init();
+#ifndef CONFIG_EINK_NO_HEALTH
   // Start activity tracking if enabled
   if (activity_prefs_tracking_is_enabled()) {
     activity_start_tracking(false /*test_mode*/);
   }
+#endif
 }
 
 void shell_event_loop_handle_event(PebbleEvent *e) {

@@ -49,9 +49,11 @@ typedef struct {
   bool show_limit_reached_text;
 } SettingsQuietTimeScheduleData;
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 typedef struct {
   SettingsCallbacks callbacks;
 } SettingsQuietTimeBacklightData;
+#endif
 
 enum QuietTimeItem {
   QuietTimeItemManual,
@@ -59,7 +61,9 @@ enum QuietTimeItem {
   QuietTimeItemSchedule,
   QuietTimeItemInterruptions,
   QuietTimeItemNotifications,
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   QuietTimeItemBacklight,
+#endif
 #ifdef CONFIG_SPEAKER
   QuietTimeItemMuteSpeaker,
 #endif
@@ -71,6 +75,7 @@ static_assert((int)DoNotDisturbScheduleKindWeekdays == (int)DayPickerKindWeekday
 static_assert((int)DoNotDisturbScheduleKindWeekends == (int)DayPickerKindWeekends);
 static_assert((int)DoNotDisturbScheduleKindCustom == (int)DayPickerKindCustom);
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 enum QuietTimeBacklightItem {
   QuietTimeBacklightItemMotion,
 #ifdef CONFIG_TOUCH
@@ -79,6 +84,7 @@ enum QuietTimeBacklightItem {
   QuietTimeBacklightItemNotifications,
   QuietTimeBacklightItem_Count,
 };
+#endif
 
 static const AlertMask s_dnd_mask_cycle[] = {
   AlertMaskAllOff,
@@ -371,6 +377,12 @@ static void prv_schedule_deinit_cb(SettingsCallbacks *context) {
 
 static void prv_draw_add_schedule_row(SettingsQuietTimeScheduleData *data, GContext *ctx,
                                       const Layer *cell_layer) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const bool full = data->num_slots == DND_NUM_SCHEDULE_SLOTS;
+  const char *label =
+      full ? pbl_i18n_get("Limit reached.", data) : pbl_i18n_get("New Schedule", data);
+  menu_cell_draw_reader_add(ctx, cell_layer, label, !full);
+#else
   GRect box;
   uint32_t new_bitmap_resource = RESOURCE_ID_PLUS_ICON_BLACK;
 
@@ -408,6 +420,7 @@ static void prv_draw_add_schedule_row(SettingsQuietTimeScheduleData *data, GCont
   box.size = data->add_icon.bounds.size;
   graphics_context_set_compositing_mode(ctx, GCompOpTint);
   graphics_draw_bitmap_in_rect(ctx, &data->add_icon, &box);
+#endif
 }
 
 static void prv_schedule_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
@@ -421,7 +434,7 @@ static void prv_schedule_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
   const DoNotDisturbScheduleSlot *slot = &data->slots[data->row_slots[row - 1]];
   char time_text[32];
   prv_get_dnd_time(&slot->schedule, time_text, sizeof(time_text));
-  char day_text[32] = {};
+  char day_text[ALARM_DAY_TEXT_BYTES] = {};
   MenuCellLayerConfig config = {
     .title = time_text,
     .value = slot->enabled ? pbl_i18n_get("ON", data) : pbl_i18n_get("OFF", data),
@@ -430,7 +443,7 @@ static void prv_schedule_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
   };
   if (slot->kind == DoNotDisturbScheduleKindCustom) {
     DayPickerResult days = prv_get_day_picker_result(slot);
-    alarm_get_string_for_custom(days.custom_days, day_text);
+    alarm_get_string_for_custom(days.custom_days, day_text, sizeof(day_text));
     config.subtitle = day_text;
   } else {
     config.subtitle = pbl_i18n_get(day_picker_kind_get_string((DayPickerKind)slot->kind), data);
@@ -509,6 +522,7 @@ static void prv_cycle_dnd_notifications(void) {
   }
 }
 
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
 ///////////////////////////////
 // Backlight sub-menu
 ///////////////////////////////
@@ -545,8 +559,8 @@ static void prv_backlight_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
     default:
       pbl_panic();
   }
-  menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, data), pbl_i18n_get(subtitle, data),
-                       nullptr);
+  settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, data),
+                           pbl_i18n_get(subtitle, data));
 }
 
 static void prv_backlight_select_click_cb(SettingsCallbacks *context, uint16_t row) {
@@ -587,6 +601,7 @@ static void prv_backlight_submenu_push(void) {
                                                      pbl_i18n_noop("Backlight"), &data->callbacks);
   app_window_stack_push(window, true /* animated */);
 }
+#endif
 
 ///////////////////////////////
 // Top-level Quiet Time menu
@@ -626,9 +641,11 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       title = pbl_i18n_get("Notifications", data);
       subtitle = prv_get_dnd_notifications_subtitle(data);
       break;
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     case QuietTimeItemBacklight:
       title = pbl_i18n_get("Backlight", data);
       break;
+#endif
 #ifdef CONFIG_SPEAKER
     case QuietTimeItemMuteSpeaker:
       title = pbl_i18n_get("Mute Speaker", data);
@@ -639,7 +656,7 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
     default:
       pbl_panic();
   }
-  menu_cell_basic_draw(ctx, cell_layer, title, subtitle, nullptr);
+  settings_draw_preference(ctx, cell_layer, title, subtitle);
 }
 
 static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
@@ -659,9 +676,11 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
     case QuietTimeItemNotifications:
       prv_cycle_dnd_notifications();
       break;
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     case QuietTimeItemBacklight:
       prv_backlight_submenu_push();
       break;
+#endif
 #ifdef CONFIG_SPEAKER
     case QuietTimeItemMuteSpeaker:
       alerts_preferences_dnd_set_mute_speaker(!alerts_preferences_dnd_get_mute_speaker());

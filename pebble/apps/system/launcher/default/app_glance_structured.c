@@ -22,7 +22,8 @@
 
 // Use display height to determine icon margins: larger displays use more margin
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-#define LAUNCHER_APP_GLANCE_STRUCTURED_ICON_HORIZONTAL_MARGIN (10)
+#define LAUNCHER_APP_GLANCE_STRUCTURED_ICON_HORIZONTAL_MARGIN (14)
+#include "reader_icon.h"
 #elif PBL_DISPLAY_HEIGHT >= 200
 #define LAUNCHER_APP_GLANCE_STRUCTURED_ICON_HORIZONTAL_MARGIN (9)
 #else
@@ -32,6 +33,9 @@
 typedef struct GenericGlanceIconDrawCommandProcessor {
   GDrawCommandProcessor draw_command_processor;
   GColor8 *luminance_tint_lookup_table;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  bool double_size;
+#endif
 } GenericGlanceIconDrawCommandProcessor;
 
 static void prv_structured_glance_icon_draw_command_processor_process_command(
@@ -41,6 +45,22 @@ static void prv_structured_glance_icon_draw_command_processor_process_command(
   GenericGlanceIconDrawCommandProcessor *processor_with_data =
       (GenericGlanceIconDrawCommandProcessor *)processor;
   const GColor8 *luminance_tint_lookup_table = processor_with_data->luminance_tint_lookup_table;
+
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Transform the draw copy only. The original reel is reused across frames.
+  if (processor_with_data->double_size) {
+    const uint16_t count = gdraw_command_get_num_points(processed_command);
+    for (uint16_t i = 0; i < count; ++i) {
+      const GPoint pt = gdraw_command_get_point(processed_command, i);
+      gdraw_command_set_point(processed_command, i, GPoint(2 * pt.x, 2 * pt.y));
+    }
+    gdraw_command_set_stroke_width(processed_command,
+                                   2 * gdraw_command_get_stroke_width(processed_command));
+    if (gdraw_command_get_type(processed_command) == GDrawCommandTypeCircle) {
+      gdraw_command_set_radius(processed_command, 2 * gdraw_command_get_radius(processed_command));
+    }
+  }
+#endif
 
   // Luminance tint the fill color
   const GColor fill_color = gdraw_command_get_fill_color(processed_command);
@@ -130,6 +150,27 @@ void launcher_app_glance_structured_draw_icon(LauncherAppGlanceStructured *struc
     .luminance_tint_lookup_table = luminance_tint_lookup_table,
   };
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const GSize size = kino_reel_get_size(icon);
+  const GBitmap *bitmap = kino_reel_get_gbitmap(icon);
+  ReaderIcon enlarged;
+  if (bitmap && reader_icon_double(bitmap, &enlarged)) {
+    const GRect rect = {
+      .origin = GPoint(origin.x - size.w / 2, origin.y - size.h / 2),
+      .size = enlarged.bitmap.bounds.size
+    };
+    graphics_draw_bitmap_in_rect_processed(
+        ctx, &enlarged.bitmap, &rect, &structured_glance_icon_bitmap_processor.bitmap_processor);
+    return;
+  }
+  if (size.w <= READER_ICON_SIZE / 2 && size.h <= READER_ICON_SIZE / 2 &&
+      kino_reel_get_gdraw_command_list(icon)) {
+    structured_glance_icon_draw_command_processor.double_size = true;
+    origin.x -= size.w / 2;
+    origin.y -= size.h / 2;
+  }
+#endif
+
   KinoReelProcessor structured_glance_icon_processor = {
     .bitmap_processor = &structured_glance_icon_bitmap_processor.bitmap_processor,
     .draw_command_processor = &structured_glance_icon_draw_command_processor.draw_command_processor,
@@ -169,11 +210,7 @@ static void prv_structured_glance_icon_node_draw_cb(
   }
 
   if (size_out) {
-#ifdef CONFIG_PLATFORM_XTEINKX4PRO
-    *size_out = GSize(32, 32);
-#else
     *size_out = structured_glance->icon_max_size;
-#endif
   }
 }
 
@@ -329,6 +366,10 @@ static void prv_adjust_text_node_for_scrolling_animation(
     LauncherAppGlanceStructured *structured_glance, GContext *ctx, GTextNodeText *node_text,
     const char *text, const GRect *draw_box, TextLayoutExtended *layout,
     uint32_t *node_scroll_duration_ms) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep long titles and live subtitles static on e-paper. The text node already ellipsizes.
+  return;
+#endif
   const uint32_t cumulative_elapsed_ms = structured_glance->selection_animation_elapsed_ms;
 
   ScrollAnimationVars vars;
@@ -551,7 +592,11 @@ LauncherAppGlanceStructured *launcher_app_glance_structured_create(
   const LauncherAppGlanceHandlers *base_handlers = impl ? &impl->base_handlers : nullptr;
   structured_glance->impl = impl;
   structured_glance->data = data;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  structured_glance->icon_max_size = GSize(READER_ICON_SIZE, READER_ICON_SIZE);
+#else
   structured_glance->icon_max_size = LAUNCHER_APP_GLANCE_STRUCTURED_ICON_MAX_SIZE;
+#endif
   structured_glance->icon_horizontal_margin = LAUNCHER_APP_GLANCE_STRUCTURED_ICON_HORIZONTAL_MARGIN;
   const LauncherMenuLayerStyle *style = launcher_menu_layer_get_style();
   structured_glance->title_font = fonts_get_system_font(style->title_font_key);

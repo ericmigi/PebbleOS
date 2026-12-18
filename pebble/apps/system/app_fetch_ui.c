@@ -16,7 +16,9 @@
 #include <applib/app.h>
 #include <applib/app_malloc.h>
 #include <applib/fonts/fonts.h>
+#include <applib/touch_service.h>
 #include <applib/ui/app_window_stack.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/progress_window.h>
 #include <applib/ui/ui.h>
 #include <process_management/app_install_manager.h>
@@ -141,6 +143,13 @@ static void prv_set_progress_failure(AppFetchUIData *data) {
       break;
   }
 
+#ifdef CONFIG_READER_GREY
+  if (data->result == AppFetchResultNoBluetooth) {
+    layer_set_hidden(&data->window.progress_layer.layer, true);
+    layer_mark_dirty(window_get_root_layer(&data->window.window));
+    return;
+  }
+#endif
   progress_window_set_result_failure(&data->window, icon, message,
                                      PROGRESS_WINDOW_DEFAULT_FAILURE_DELAY_MS);
 
@@ -173,8 +182,14 @@ static void prv_progress_window_finished(ProgressWindow *window, bool success, v
 //! Used to clean up the application's data before exiting
 static void prv_app_fetch_cleanup(AppFetchUIData *data) {
   PBL_LOG_DBG("App Fetch: prv_app_fetch_cleanup");
-  event_service_client_unsubscribe(&data->fetch_event_info);
-  event_service_client_unsubscribe(&data->connect_event_info);
+  if (data->fetch_event_info.handler) {
+    event_service_client_unsubscribe(&data->fetch_event_info);
+    data->fetch_event_info.handler = nullptr;
+  }
+  if (data->connect_event_info.handler) {
+    event_service_client_unsubscribe(&data->connect_event_info);
+    data->connect_event_info.handler = nullptr;
+  }
 }
 
 //! Used when the app fetch process has failed
@@ -201,8 +216,8 @@ static void prv_app_fetch_failure(AppFetchUIData *data, uint8_t error_code) {
   }
 
   data->done = true;
-  prv_set_progress_failure(data);
   prv_app_fetch_cleanup(data);
+  prv_set_progress_failure(data);
 }
 
 //! App Fetch handler. Used for keeping track of progress and cleanup events
@@ -244,7 +259,7 @@ static void config_provider(void *context) {
   window_single_click_subscribe(BUTTON_ID_BACK, prv_click_handler);
   window_single_click_subscribe(BUTTON_ID_UP, prv_click_handler);
   window_single_click_subscribe(BUTTON_ID_SELECT, prv_click_handler);
-  window_single_click_subscribe(BUTTON_ID_BACK, prv_click_handler);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_click_handler);
 }
 
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
@@ -254,6 +269,22 @@ static void prv_reader_fetch_draw(Layer *layer, GContext *ctx) {
   if (data->window.state == ProgressWindowState_Result) {
     return;
   }
+#ifdef CONFIG_READER_GREY
+  const int width = layer->bounds.size.w;
+  menu_cell_draw_reader_header(ctx, layer, width, pbl_i18n_get("Install app", data));
+  if (data->done && data->result == AppFetchResultNoBluetooth) {
+    const int mid = layer->bounds.size.h / 2;
+    graphics_context_set_text_color(ctx, system_theme_get_fg_color());
+    graphics_draw_text(ctx, data->install_entry.name, system_theme_get_font(TextStyleFont_Title),
+                       GRect(20, mid - 90, width - 40, 80), GTextOverflowModeWordWrap,
+                       GTextAlignmentCenter, nullptr);
+    graphics_draw_text(
+        ctx, pbl_i18n_get("Connect your phone, then open this app again to install it.", data),
+        fonts_get_system_font(FONT_KEY_GOTHIC_18), GRect(44, mid, width - 88, 220),
+        GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
+    return;
+  }
+#endif
   const GRect bar = data->window.progress_layer.layer.frame;
   graphics_context_set_text_color(ctx, system_theme_get_fg_color());
   graphics_draw_text(ctx, data->install_entry.name, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
@@ -277,6 +308,14 @@ static void handle_init(void) {
 
   // Create and set up window
   progress_window_init(&data->window);
+#ifdef CONFIG_READER_GREY
+#ifdef CONFIG_TOUCH
+  // This window can launch by metadata without a built-in install ID.
+  app_touch_navigation_enable(true);
+#endif
+  // A synthetic progress tick costs a panel refresh even while waiting for the phone.
+  prv_set_progress(data, 0);
+#endif
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
   Layer *root = window_get_root_layer(&data->window.window);
   layer_set_update_proc(root, prv_reader_fetch_draw);
@@ -305,9 +344,13 @@ static void handle_init(void) {
   }
 
   // subscribe to PutBytes events
-  data->fetch_event_info =
-      (EventServiceInfo){.type = PEBBLE_APP_FETCH_EVENT, .handler = prv_app_fetch_event_handler};
-  event_service_client_subscribe(&data->fetch_event_info);
+  if (!data->done) {
+    data->fetch_event_info = (EventServiceInfo){
+      .type = PEBBLE_APP_FETCH_EVENT,
+      .handler = prv_app_fetch_event_handler,
+    };
+    event_service_client_subscribe(&data->fetch_event_info);
+  }
 
   app_progress_window_push(&data->window);
 }

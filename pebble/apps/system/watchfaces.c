@@ -10,6 +10,7 @@
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/dialogs/simple_dialog.h>
 #include <applib/ui/menu_layer.h>
+#include <applib/ui/ui.h>
 #include <applib/ui/window.h>
 #include <process_management/app_manager.h>
 #include <process_management/app_menu_data_source.h>
@@ -68,7 +69,13 @@ static void select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *
   });
 }
 
-#if PBL_ROUND
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static int16_t get_cell_height_callback(struct MenuLayer *menu_layer, MenuIndex *cell_index,
+                                        void *context) {
+  return PBL_MAX(82,
+                 fonts_get_font_height(system_theme_get_font(TextStyleFont_MenuCellTitle)) + 28);
+}
+#elif PBL_ROUND
 static int16_t get_cell_height_callback(struct MenuLayer *menu_layer, MenuIndex *cell_index,
                                         void *context) {
   const int16_t focused_cell_height =
@@ -97,6 +104,38 @@ static void draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIndex 
   SettingsWatchfacesData *data = context;
   AppMenuNode *node = app_menu_data_source_get_node_at_index(&data->data_source, cell_index->row);
   GBitmap *bitmap = app_menu_data_source_get_node_icon(&data->data_source, node);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_cell_draw_reader_selection(ctx, cell_layer);
+  const bool active = data->active_watchface_id == node->install_id;
+  const GColor ink = system_theme_get_fg_color();
+  const GRect bounds = cell_layer->bounds;
+  const int mid = bounds.size.h / 2;
+  if (bitmap) {
+    const GSize size = gbitmap_get_bounds(bitmap).size;
+    graphics_context_set_compositing_mode(
+        ctx, gbitmap_get_format(bitmap) == GBitmapFormat1Bit ? GCompOpTint : GCompOpSet);
+    graphics_context_set_tint_color(ctx, ink);
+    graphics_draw_bitmap_in_rect(ctx, bitmap,
+                                 &GRect(53 - size.w / 2, mid - size.h / 2, size.w, size.h));
+  }
+  const GFont font = system_theme_get_font(TextStyleFont_MenuCellTitle);
+  const int height = fonts_get_font_height(font);
+  const int top = mid - height / 2 - fonts_get_font_cap_offset(font);
+  graphics_context_set_text_color(ctx, ink);
+  graphics_draw_text(ctx, node->name, font,
+                     GRect(86, top, bounds.size.w - (active ? 168 : 126), height + 6),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  if (active) {
+    const int x = bounds.size.w - 52;
+    graphics_context_set_fill_color(ctx, ink);
+    graphics_fill_circle(ctx, GPoint(x, mid), 18);
+    graphics_context_set_stroke_color(ctx, system_theme_get_bg_color());
+    graphics_context_set_stroke_width(ctx, 4);
+    graphics_draw_line(ctx, GPoint(x - 9, mid), GPoint(x - 3, mid + 6));
+    graphics_draw_line(ctx, GPoint(x - 3, mid + 6), GPoint(x + 9, mid - 6));
+    graphics_context_set_stroke_width(ctx, 1);
+  }
+#else
   const char *subtitle =
       (data->active_watchface_id == node->install_id) ? pbl_i18n_get("Active", data) : nullptr;
 
@@ -112,11 +151,9 @@ static void draw_row_callback(GContext *ctx, const Layer *cell_layer, MenuIndex 
 #else
   const GFont title_font = nullptr;
 #endif
-#ifdef CONFIG_PLATFORM_XTEINKX4PRO
-  menu_cell_draw_reader_selection(ctx, cell_layer);
-#endif
   menu_cell_basic_draw_custom(ctx, cell_layer, title_font, node->name, nullptr, nullptr, nullptr,
                               subtitle, bitmap, false, GTextOverflowModeTrailingEllipsis);
+#endif
 }
 
 ///////////////////
@@ -170,7 +207,7 @@ static void prv_window_load(Window *window) {
 
   menu_layer_set_callbacks(menu_layer, data,
                            &(MenuLayerCallbacks){
-#if PBL_ROUND
+#if PBL_ROUND || defined(CONFIG_PLATFORM_XTEINKX4PRO)
                              .get_cell_height = get_cell_height_callback,
 #endif
                              .get_num_rows = get_num_rows_callback,

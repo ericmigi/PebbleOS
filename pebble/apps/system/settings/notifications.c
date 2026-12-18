@@ -26,7 +26,9 @@
 
 typedef struct {
   SettingsCallbacks callbacks;
+#ifndef CONFIG_EINK_NO_VIBRATION
   EventServiceInfo battery_connection_event_info;
+#endif
 } SettingsNotificationsData;
 
 enum NotificationsItem {
@@ -36,8 +38,12 @@ enum NotificationsItem {
 #if PBL_BW
   NotificationsItemDesignStyle,
 #endif
+#ifndef CONFIG_EINK_NO_VIBRATION
   NotificationsItemVibeDelay,
+#endif
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
   NotificationsItemBacklight,
+#endif
   NotificationsItemGroupBySender,
   NotificationsItemStatusBarStyle,
   NotificationsItem_Count,
@@ -105,9 +111,15 @@ enum {
 };
 
 static const char *s_text_size_names[NotificationsTextSizeCount] = {
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && defined(CONFIG_SMALLER_TEXT_BY_DEFAULT)
+  [SettingsContentSize_Small] = pbl_i18n_noop("Standard"),
+  [SettingsContentSize_Default] = pbl_i18n_noop("Large"),
+  [SettingsContentSize_Large] = pbl_i18n_noop("Extra Large"),
+#else
   [SettingsContentSize_Small] = pbl_i18n_noop("Smaller"),
   [SettingsContentSize_Default] = pbl_i18n_ctx_noop("TextSize", "Default"),
   [SettingsContentSize_Large] = pbl_i18n_noop("Larger"),
+#endif
   /// Notification text size option that follows the system Text Size setting
   [NotificationsTextSizeSystem] = pbl_i18n_noop("Same as System"),
 };
@@ -129,6 +141,10 @@ static void prv_text_size_menu_select(OptionMenu *option_menu, int selection, vo
 static void prv_text_size_menu_push(SettingsNotificationsData *data) {
   const OptionMenuCallbacks callbacks = {
     .select = prv_text_size_menu_select,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .draw_row = settings_draw_text_size,
+    .get_cell_height = settings_text_size_height,
+#endif
   };
   /// The option in the Settings app for choosing the text size of notifications.
   const char *title = pbl_i18n_noop("Text Size");
@@ -229,6 +245,7 @@ static void prv_design_style_menu_push(SettingsNotificationsData *data) {
 }
 #endif /* PBL_BW */
 
+#ifndef CONFIG_EINK_NO_VIBRATION
 // Vibe Delay
 ////////////////////////
 
@@ -259,6 +276,7 @@ static void prv_vibe_delay_menu_push(SettingsNotificationsData *data) {
                             PBL_ARRAY_SIZE(s_vibe_delay_labels), true /* icons_enabled */,
                             s_vibe_delay_labels, data);
 }
+#endif
 
 // Status Bar Style
 ////////////////////////
@@ -367,12 +385,15 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       break;
     }
 #endif /* PBL_BW */
+#ifndef CONFIG_EINK_NO_VIBRATION
     case NotificationsItemVibeDelay: {
       /// String within Settings->Notifications that describes when vibration happens
       title = pbl_i18n_noop("Vibe Timing");
       subtitle = s_vibe_delay_labels[prv_vibe_delay_get_selection_index()];
       break;
     }
+#endif
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     case NotificationsItemBacklight: {
       /// String within Settings->Notifications that describes backlight setting
       title = pbl_i18n_noop("Backlight");
@@ -380,6 +401,7 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
                                                                  : pbl_i18n_noop("Off");
       break;
     }
+#endif
     case NotificationsItemGroupBySender: {
       /// Notification settings item for grouping notifications by sender
       title = pbl_i18n_noop("Group by Sender");
@@ -397,8 +419,8 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       pbl_panic();
   }
 
-  menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, data), pbl_i18n_get(subtitle, data),
-                       nullptr);
+  settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, data),
+                           pbl_i18n_get(subtitle, data));
 }
 
 static void prv_deinit_cb(SettingsCallbacks *context) {
@@ -425,14 +447,18 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
       prv_design_style_menu_push(data);
       break;
 #endif /* PBL_BW */
+#ifndef CONFIG_EINK_NO_VIBRATION
     case NotificationsItemVibeDelay:
       prv_vibe_delay_menu_push(data);
       break;
+#endif
+#ifndef CONFIG_PLATFORM_XTEINKX4PRO
     case NotificationsItemBacklight:
       // Toggle backlight directly without submenu
       alerts_preferences_set_notification_backlight(
           !alerts_preferences_get_notification_backlight());
       break;
+#endif
     case NotificationsItemGroupBySender:
       prv_notification_grouping_range_menu_push(data);
       break;
@@ -445,6 +471,7 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
   settings_menu_reload_data(SettingsMenuItemNotifications);
 }
 
+#ifndef CONFIG_EINK_NO_VIBRATION
 static void prv_settings_notifications_event_handler(PebbleEvent *event, void *context) {
   switch (event->type) {
     case PEBBLE_BATTERY_CONNECTION_EVENT:
@@ -471,6 +498,7 @@ static void prv_hide_cb(SettingsCallbacks *context) {
 
   event_service_client_unsubscribe(&data->battery_connection_event_info);
 }
+#endif
 
 static Window *prv_init(void) {
   SettingsNotificationsData *data = app_malloc_check(sizeof(*data));
@@ -481,8 +509,10 @@ static Window *prv_init(void) {
     .draw_row = prv_draw_row_cb,
     .select_click = prv_select_click_cb,
     .num_rows = prv_num_rows_cb,
+#ifndef CONFIG_EINK_NO_VIBRATION
     .expand = prv_expand_cb,
     .hide = prv_hide_cb,
+#endif
   };
 
   return settings_window_create(SettingsMenuItemNotifications, &data->callbacks);

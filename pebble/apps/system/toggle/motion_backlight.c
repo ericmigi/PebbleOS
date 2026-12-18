@@ -40,6 +40,10 @@ static void prv_main(void) {
 }
 
 const PebbleProcessMd *motion_backlight_toggle_get_app_info(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Reader frontlights are manual, even on boards with an accelerometer.
+  return nullptr;
+#endif
   static const PebbleProcessMdSystem s_app_info = {
     .common =
         {

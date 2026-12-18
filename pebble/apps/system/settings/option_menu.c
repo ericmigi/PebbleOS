@@ -9,6 +9,36 @@
 
 #include <applib/app_malloc.h>
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#include "notifications_private.h"
+
+#include <applib/fonts/fonts.h>
+#include <applib/graphics/text.h>
+#include <shell/system_theme.h>
+
+uint16_t settings_text_size_height(OptionMenu *menu, uint16_t row, bool selected, void *context) {
+  return 112;
+}
+
+void settings_draw_text_size(OptionMenu *menu, GContext *ctx, const Layer *cell, const GRect *frame,
+                             uint32_t row, bool selected, void *context) {
+  SettingsOptionMenuData *data = context;
+  const PreferredContentSize size = row < SettingsContentSizeCount
+                                        ? settings_content_size_to_preferred_size(row)
+                                        : system_theme_get_content_size();
+  // The fourth notification option follows the system and needs room for its longer label.
+  const TextStyleFont role =
+      data->num_rows == SettingsContentSizeCount || row == SettingsContentSizeCount
+          ? TextStyleFont_MenuCellTitle
+          : TextStyleFont_Body;
+  const GFont font = system_theme_get_font_for_size(size, role);
+  GRect box = *frame;
+  box.origin.y += (box.size.h - fonts_get_font_height(font)) / 2 - fonts_get_font_cap_offset(font);
+  graphics_draw_text(ctx, pbl_i18n_get(data->rows[row], menu), font, box,
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+}
+#endif
+
 static void prv_menu_unload(OptionMenu *option_menu, void *context) {
   SettingsOptionMenuData *data = context;
   if (data->callbacks.unload) {
@@ -64,7 +94,9 @@ OptionMenu *settings_option_menu_create(const char *i18n_title_key,
     .num_rows = num_rows,
     .rows = rows,
   };
-  callbacks.draw_row = prv_menu_draw_row;
+  if (!callbacks.draw_row) {
+    callbacks.draw_row = prv_menu_draw_row;
+  }
   if (!callbacks.get_cell_height) {
     callbacks.get_cell_height = prv_menu_get_cell_height;
   }

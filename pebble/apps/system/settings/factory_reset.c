@@ -13,6 +13,7 @@
 #include <applib/ui/action_bar_layer.h>
 #include <applib/ui/action_bar_layer_private.h>
 #include <applib/ui/app_window_stack.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/ui.h>
 #include <apps/system/timeline/peek_layer.h>
 #include <kernel/ui/kernel_ui.h>
@@ -81,14 +82,30 @@ static void config_provider(void *context) {
   (void)context;
 }
 
+#ifdef CONFIG_READER_GREY
+static void prv_confirm_header(Layer *layer, GContext *ctx) {
+  window_do_layer_update_proc(layer, ctx);
+  char title[80];
+  pbl_i18n_get_with_buffer("Factory Reset", title, sizeof(title));
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, title);
+}
+#endif
+
 static void prv_window_load(Window *window) {
   ConfirmUIData *data = window_get_user_data(window);
   const GRect *root_layer_bounds = &window_get_root_layer(window)->bounds;
   const int16_t width = root_layer_bounds->size.w - ACTION_BAR_WIDTH;
   const uint16_t content_x_start = action_bar_layer_get_content_origin_x();
 
+#ifdef CONFIG_READER_GREY
+  window->touch_confirm_actions = true;
+  layer_set_update_proc(window_get_root_layer(window), prv_confirm_header);
+  const uint16_t x_margin_px = 26;
+  const uint16_t msg_text_y_offset_px = READER_MENU_HEADER_HEIGHT + 72;
+#else
   const uint16_t x_margin_px = PBL_IF_ROUND_ELSE(6, 3);
   const uint16_t msg_text_y_offset_px = PBL_IF_ROUND_ELSE(15, 0);
+#endif
   const uint16_t msg_text_max_height_px = root_layer_bounds->size.h - msg_text_y_offset_px;
 
   const GTextAlignment alignment =
@@ -106,6 +123,9 @@ static void prv_window_load(Window *window) {
                                   pbl_i18n_get("Perform factory reset?", data),
                                   fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), text_color,
                                   GColorClear, alignment, overflow_mode);
+#ifdef CONFIG_READER_GREY
+  text_layer_set_text_color_follows_theme(msg_text_layer);
+#endif
   layer_add_child(&window->layer, &msg_text_layer->layer);
 #if PBL_ROUND
   const uint8_t text_flow_inset = 8;
@@ -123,9 +143,19 @@ static void prv_window_load(Window *window) {
     .origin = GPoint(content_x_start + x_margin_px, forget_text_y_offset_px),
     .size = GSize(width - (2 * x_margin_px), root_layer_bounds->size.h - forget_text_y_offset_px)
   };
-  text_layer_init_with_parameters(
-      forget_text_layer, &forget_text_frame, pbl_i18n_get(BT_FORGET_PAIRING_STR, data),
-      fonts_get_system_font(FONT_KEY_GOTHIC_18), text_color, GColorClear, alignment, overflow_mode);
+#ifdef CONFIG_READER_GREY
+  const char *message = pbl_i18n_get(
+      "This erases your PebbleOS data and settings. After the reset, forget the Bluetooth pairing on your phone.",
+      data);
+#else
+  const char *message = pbl_i18n_get(BT_FORGET_PAIRING_STR, data);
+#endif
+  text_layer_init_with_parameters(forget_text_layer, &forget_text_frame, message,
+                                  fonts_get_system_font(FONT_KEY_GOTHIC_18), text_color,
+                                  GColorClear, alignment, overflow_mode);
+#ifdef CONFIG_READER_GREY
+  text_layer_set_text_color_follows_theme(forget_text_layer);
+#endif
   layer_add_child(&window->layer, &forget_text_layer->layer);
 #if PBL_ROUND
   text_layer_enable_screen_text_flow_and_paging(forget_text_layer, text_flow_inset);

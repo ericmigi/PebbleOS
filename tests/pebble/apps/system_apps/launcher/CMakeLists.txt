@@ -51,3 +51,9 @@ pbl_clar_test(test_launcher_menu_layer
   OVERRIDES dummy_board
   TEST_IMAGES
 )
+
+pbl_clar_test(test_reader_icon
+  MODULES graphics_bitdepth png
+  PLATFORMS flint
+  OVERRIDES dummy_board
+)

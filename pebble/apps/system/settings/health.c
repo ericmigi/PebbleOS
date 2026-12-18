@@ -188,8 +188,8 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
     default:
       pbl_panic();
   }
-  menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, data), pbl_i18n_get(subtitle, data),
-                       nullptr);
+  settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, data),
+                           pbl_i18n_get(subtitle, data));
 }
 
 static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {

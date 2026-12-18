@@ -102,6 +102,20 @@ static uint16_t prv_menu_get_num_rows(OptionMenu *option_menu, void *context) {
   return app_menu_data_source_get_count(&data->data_source) + NUM_CUSTOM_CELLS;
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static uint16_t prv_row_height(OptionMenu *menu, uint16_t row, bool selected, void *context) {
+  // Divide the viewport into whole rows so neither edge cuts through an app name.
+  const int height = menu->menu_layer.scroll_layer.layer.frame.size.h;
+  const int target = option_menu_default_cell_height(OptionMenuContentType_Default, selected);
+  const int count = (height + target / 2) / target;
+  if (count < 1) {
+    return target;
+  }
+  const int slot = row % count;
+  return (slot + 1) * height / count - slot * height / count;
+}
+#endif
+
 static void prv_menu_draw_row(OptionMenu *option_menu, GContext *ctx, const Layer *cell_layer,
                               const GRect *text_frame, uint32_t row, bool selected, void *context) {
   QuickLaunchAppMenuData *data = context;
@@ -192,12 +206,18 @@ void quick_launch_app_menu_window_push(ButtonId button, bool is_tap,
     .highlight_colors = {highlight_bg, gcolor_legible_over(highlight_bg)},
     .icons_enabled = true,
   };
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  menu_layer_pad_bottom_enable(&option_menu->menu_layer, false);
+#endif
   option_menu_configure(option_menu, &config);
   option_menu_set_colors_follow_theme(option_menu);
   option_menu_set_callbacks(option_menu,
                             &(OptionMenuCallbacks){
                               .select = prv_menu_select,
                               .get_num_rows = prv_menu_get_num_rows,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+                              .get_cell_height = prv_row_height,
+#endif
                               .draw_row = prv_menu_draw_row,
                               .unload = prv_menu_unload,
                             },

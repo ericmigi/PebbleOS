@@ -88,7 +88,7 @@ const CompositorTransition *shell_get_close_compositor_animation(AppInstallId cu
     if (current_app_id == APP_ID_LAUNCHER_MENU) {
       res = prv_get_watchface_compositor_animation(CompositorTransitionDirectionLeft);
       goto done;
-    } else if (current_app_id == APP_ID_HEALTH_APP) {
+    } else if (APP_ID_HEALTH_APP != INSTALL_ID_INVALID && current_app_id == APP_ID_HEALTH_APP) {
       res = prv_get_health_compositor_animation(prv_health_close_direction());
       goto done;
     } else {
@@ -120,11 +120,11 @@ const CompositorTransition *shell_get_open_compositor_animation(AppInstallId cur
       if (next_app_id == APP_ID_LAUNCHER_MENU) {
         res = prv_get_watchface_compositor_animation(CompositorTransitionDirectionRight);
         goto done;
-      } else if (next_app_id == APP_ID_HEALTH_APP) {
+      } else if (APP_ID_HEALTH_APP != INSTALL_ID_INVALID && next_app_id == APP_ID_HEALTH_APP) {
         res = prv_health_open_transition(config);
         goto done;
       }
-    } else if ((current_app_id == APP_ID_HEALTH_APP) &&
+    } else if ((APP_ID_HEALTH_APP != INSTALL_ID_INVALID && current_app_id == APP_ID_HEALTH_APP) &&
                app_install_get_entry_for_install_id(next_app_id, app_entry) &&
                app_install_entry_is_watchface(app_entry)) {
       res = prv_get_health_compositor_animation(prv_health_close_direction());

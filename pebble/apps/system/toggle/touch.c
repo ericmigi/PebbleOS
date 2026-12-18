@@ -24,7 +24,11 @@ static const ActionToggleImpl s_touch_action_toggle_impl = {
   .prompt_enable_message = pbl_i18n_noop("Turn On Touch?"),
   .prompt_disable_message = pbl_i18n_noop("Turn Off Touch?"),
   .result_enable_message = pbl_i18n_noop("Touch On"),
+#ifdef CONFIG_READER_THREE_BUTTON
+  .result_disable_message = pbl_i18n_noop("Touch off. Hold Power 1s to select."),
+#else
   .result_disable_message = pbl_i18n_noop("Touch Off"),
+#endif
   .callbacks = {
     .get_state = prv_get_state,
     .set_state = prv_set_state,

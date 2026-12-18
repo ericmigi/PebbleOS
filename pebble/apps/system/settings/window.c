@@ -87,6 +87,40 @@ static void prv_set_sub_menu_colors(GContext *ctx, const Layer *cell_layer, bool
 #endif
 }
 
+void settings_draw_preference(GContext *ctx, const Layer *cell_layer, const char *title,
+                              const char *value) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  if (title && value && *value) {
+    const GFont title_font = system_theme_get_font(TextStyleFont_MenuCellTitle);
+    const GFont value_font = system_theme_get_font(TextStyleFont_MenuCellSubtitle);
+    const int inset = menu_cell_basic_horizontal_inset();
+    const int width = cell_layer->bounds.size.w - inset * 2;
+    const int center = cell_layer->bounds.size.h / 2;
+    const GRect measure = GRect(0, 0, 2 * PBL_DISPLAY_WIDTH, cell_layer->bounds.size.h);
+    const int title_width =
+        graphics_text_layout_get_max_used_size(ctx, title, title_font, measure,
+                                               GTextOverflowModeFill, GTextAlignmentLeft, nullptr)
+            .w;
+    const int value_width =
+        graphics_text_layout_get_max_used_size(ctx, value, value_font, measure,
+                                               GTextOverflowModeFill, GTextAlignmentLeft, nullptr)
+            .w;
+    if (title_width + value_width + inset <= width) {
+      const int title_h = fonts_get_font_height(title_font);
+      const int value_h = fonts_get_font_height(value_font);
+      const int title_y = center - title_h / 2 - fonts_get_font_cap_offset(title_font);
+      const int value_y = center - value_h / 2 - fonts_get_font_cap_offset(value_font);
+      graphics_draw_text(ctx, title, title_font, GRect(inset, title_y, width, title_h + 4),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+      graphics_draw_text(ctx, value, value_font, GRect(inset, value_y, width, value_h + 4),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+      return;
+    }
+  }
+#endif
+  menu_cell_basic_draw(ctx, cell_layer, title, value, nullptr);
+}
+
 // Menu Layer Handling
 //////////////////////
 
@@ -172,6 +206,28 @@ static int16_t prv_get_cell_height_callback(MenuLayer *menu_layer, MenuIndex *ce
                                              : MENU_CELL_ROUND_UNFOCUSED_TALL_CELL_HEIGHT));
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Draw instructions outside the selectable rows so tapping them has no action.
+static void prv_draw_background(GContext *ctx, const Layer *layer, bool highlight, void *context) {
+  SettingsData *data = context;
+  SettingsCallbacks *callbacks = prv_get_current_callbacks(data);
+  graphics_context_set_fill_color(ctx, system_theme_get_bg_color());
+  // MenuLayer resets the background drawing origin to the top of the window.
+  GRect footer = layer_get_frame_by_value(layer);
+  graphics_fill_rect(ctx, &footer);
+  const uint16_t count = callbacks->num_rows(callbacks);
+  for (uint16_t row = 0; row < count; ++row) {
+    MenuIndex index = MenuIndex(0, row);
+    const int16_t height = prv_get_cell_height_callback(&data->menu_layer, &index, context);
+    footer.origin.y += height;
+    footer.size.h -= height;
+  }
+  if (footer.size.h > 0) {
+    callbacks->draw_footer(callbacks, ctx, footer);
+  }
+}
+#endif
+
 // Settings Window:
 ////////////////////////
 
@@ -199,15 +255,19 @@ static void prv_settings_window_load(Window *window) {
   // Create the menu
   MenuLayer *menu_layer = &data->menu_layer;
   menu_layer_init(menu_layer, &bounds);
-  menu_layer_set_callbacks(menu_layer, data,
-                           &(MenuLayerCallbacks){
-                             .get_num_rows = prv_get_num_rows_callback,
-                             .get_cell_height = prv_get_cell_height_callback,
-                             .draw_row = prv_draw_row_callback,
-                             .select_click = prv_select_callback,
-                             .selection_changed = prv_selection_changed_callback,
-                             .selection_will_change = prv_selection_will_change_callback,
-                           });
+  menu_layer_set_callbacks(
+      menu_layer, data,
+      &(MenuLayerCallbacks){
+        .get_num_rows = prv_get_num_rows_callback,
+        .get_cell_height = prv_get_cell_height_callback,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+        .draw_background = data->callbacks->draw_footer ? prv_draw_background : NULL,
+#endif
+        .draw_row = prv_draw_row_callback,
+        .select_click = prv_select_callback,
+        .selection_changed = prv_selection_changed_callback,
+        .selection_will_change = prv_selection_will_change_callback,
+      });
   menu_layer_set_click_config_onto_window(menu_layer, &data->window);
   menu_layer_set_scroll_wrap_around(menu_layer, shell_prefs_get_menu_scroll_wrap_around_enable());
   menu_layer_set_scroll_vibe_on_wrap(

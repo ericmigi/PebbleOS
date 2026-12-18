@@ -20,3 +20,7 @@ Window *settings_window_create_with_title(SettingsMenuItem category, const char 
                                           SettingsCallbacks *callbacks);
 
 void settings_window_destroy(Window *window);
+
+// Draw a named preference and its current value, stacking long values below the label.
+void settings_draw_preference(GContext *ctx, const Layer *cell_layer, const char *title,
+                              const char *value);

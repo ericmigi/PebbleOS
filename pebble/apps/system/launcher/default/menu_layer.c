@@ -5,15 +5,13 @@
 
 #include "app_glance_service.h"
 #include "menu_layer_private.h"
-
-#include <stdio.h>
+#include "reader_light.h"
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/services/light.h>
 #include <pbl/util/testing.h>
-#include <pbl/util/trig.h>
 
 #include <applib/graphics/gtypes.h>
 #include <applib/graphics/text_detail.h>
@@ -44,14 +42,9 @@ static int prv_num_unfocused_rows_per_side(const LauncherMenuLayerStyle *style) 
 // Misc. callbacks/helpers
 
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-static GRect prv_light_target(int width) {
-  // Keep the right edge free for the display counter.
-  return GRect(width - 200, 0, 136, READER_MENU_HEADER_HEIGHT - 3);
-}
-
 static bool prv_reader_header_tap(Window *window, GPoint point) {
   Layer *root = window_get_root_layer(window);
-  const GRect target = prv_light_target(root->bounds.size.w);
+  const GRect target = reader_light_target(root->bounds.size.w);
   if (!grect_contains_point(&target, &point)) {
     return false;
   }
@@ -61,57 +54,38 @@ static bool prv_reader_header_tap(Window *window, GPoint point) {
 }
 
 static void prv_draw_apps_header(Layer *layer, GContext *ctx) {
-  const bool enabled = backlight_is_enabled();
-  const int light_level = enabled ? (int)backlight_get_intensity() : -1;
-#ifdef CONFIG_READER_GREY
-  LauncherMenuLayer *launcher = (LauncherMenuLayer *)layer;
-  const bool moving = launcher->menu_layer.scrollbar_visible;
-  if (moving && reader_apps_header(ctx, light_level, true)) {
-    Window *window = layer_get_window(layer);
-    RecognizerManager *manager = window_get_recognizer_manager(window);
-    if (manager && manager->window == window) {
-      manager->reader_header_tap = prv_reader_header_tap;
-      manager->reader_back = GRect(0, 0, READER_BACK_WIDTH, READER_MENU_HEADER_HEIGHT);
-    }
-    return;
-  }
-#endif
-  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, pbl_i18n_get("Apps", layer));
+  const bool interactive = touch_is_globally_enabled() && touch_navigation_menu_is_enabled();
+  // Keep the button-only header distinct from an unlit frontlight in the scroll cache.
+  const int light_level = !interactive             ? -2
+                          : backlight_is_enabled() ? (int)backlight_get_intensity()
+                                                   : -1;
   Window *window = layer_get_window(layer);
   RecognizerManager *manager = window_get_recognizer_manager(window);
   if (manager && manager->window == window) {
-    manager->reader_header_tap = prv_reader_header_tap;
+    manager->reader_header_tap = interactive ? prv_reader_header_tap : nullptr;
+    manager->reader_back =
+        interactive ? GRect(0, 0, READER_BACK_WIDTH, READER_MENU_HEADER_HEIGHT) : GRectZero;
   }
-  const GRect target = prv_light_target(layer->bounds.size.w);
-  const GColor ink = enabled ? GColorWhite : GColorBlack;
-  GRect button = grect_inset(target, GEdgeInsets(12, 3));
-  graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_round_rect(ctx, &button, 14, GCornersAll);
-  if (!enabled) {
-    graphics_context_set_fill_color(ctx, GColorWhite);
-    graphics_fill_round_rect_by_value(ctx, grect_inset(button, GEdgeInsets(2)), 12, GCornersAll);
+#ifdef CONFIG_READER_GREY
+  LauncherMenuLayer *launcher = (LauncherMenuLayer *)layer;
+  if (launcher->menu_layer.scrollbar_visible && reader_apps_header(ctx, light_level, true)) {
+    return;
   }
-  const GPoint center = GPoint(button.origin.x + 30, button.origin.y + button.size.h / 2);
-  graphics_context_set_fill_color(ctx, ink);
-  graphics_fill_circle(ctx, center, 9);
-  graphics_context_set_stroke_color(ctx, ink);
-  graphics_context_set_stroke_width(ctx, 3);
-  for (int i = 0; i < 8; i++) {
-    const int angle = TRIG_MAX_ANGLE * i / 8;
-    const int dx = cos_lookup(angle), dy = sin_lookup(angle);
-    graphics_draw_line(
-        ctx, GPoint(center.x + 14 * dx / TRIG_MAX_RATIO, center.y + 14 * dy / TRIG_MAX_RATIO),
-        GPoint(center.x + 18 * dx / TRIG_MAX_RATIO, center.y + 18 * dy / TRIG_MAX_RATIO));
+#endif
+  menu_cell_draw_reader_header(ctx, interactive ? layer : nullptr, layer->bounds.size.w,
+                               pbl_i18n_get("Apps", layer));
+  if (interactive) {
+    reader_light_draw(layer, ctx, light_level);
+  } else {
+#ifdef CONFIG_READER_THREE_BUTTON
+    const char *hint = pbl_i18n_get("Hold Power 1s to select", layer);
+#else
+    const char *hint = pbl_i18n_get("Home selects", layer);
+#endif
+    graphics_draw_text(ctx, hint, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(174, 29, layer->bounds.size.w - 198, 46),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
   }
-  graphics_context_set_stroke_width(ctx, 1);
-  char value[8];
-  snprintf(value, sizeof(value), "%d%%", light_level);
-  graphics_context_set_text_color(ctx, ink);
-  graphics_draw_text(
-      ctx, enabled ? value : pbl_i18n_get("Off", layer),
-      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-      GRect(button.origin.x + 46, button.origin.y + 6, button.size.w - 50, button.size.h - 6),
-      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
 #ifdef CONFIG_READER_GREY
   reader_apps_header(ctx, light_level, false);
 #endif

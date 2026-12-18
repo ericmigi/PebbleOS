@@ -17,6 +17,7 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
+#include <pbl/util/size.h>
 
 #include <applib/app_launch_button.h>
 #include <applib/app_launch_reason.h>
@@ -27,16 +28,31 @@
 #include <resource/resource_ids.auto.h>
 #include <shell/normal/quick_launch.h>
 
-#define NUM_ROWS (NUM_BUTTONS + 2) // 4 hold buttons + 2 tap buttons (up and down)
-
-typedef enum {
-  ROW_TAP_UP = 0,
-  ROW_TAP_DOWN,
-  ROW_HOLD_UP,
-  ROW_HOLD_SELECT,
-  ROW_HOLD_DOWN,
-  ROW_HOLD_BACK,
+typedef struct {
+  ButtonId button;
+  bool is_tap;
+  const char *title;
 } QuickLaunchRow;
+
+static const QuickLaunchRow s_rows[] = {
+  {BUTTON_ID_UP, true, pbl_i18n_noop("Tap Up")},
+  {BUTTON_ID_DOWN, true, pbl_i18n_noop("Tap Down")},
+  {BUTTON_ID_UP, false, pbl_i18n_noop("Hold Up")},
+#ifndef CONFIG_READER_THREE_BUTTON
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  {BUTTON_ID_SELECT, false, pbl_i18n_noop("Hold Home")},
+#else
+  {BUTTON_ID_SELECT, false, pbl_i18n_noop("Hold Center")},
+#endif
+#endif
+  {BUTTON_ID_DOWN, false, pbl_i18n_noop("Hold Down")},
+#ifndef CONFIG_READER_THREE_BUTTON
+  // Picco has only the rocker and Power. A Power hold is reserved for shutdown.
+  {BUTTON_ID_BACK, false, pbl_i18n_noop("Hold Back")},
+#endif
+};
+
+#define NUM_ROWS PBL_ARRAY_SIZE(s_rows)
 
 typedef enum {
   CATEGORY_ROW_ACTIONS = 0,
@@ -52,21 +68,6 @@ typedef struct QuickLaunchData {
   ButtonId button;
   bool is_tap;
 } QuickLaunchData;
-
-static const char *s_row_titles[NUM_ROWS] = {
-  /// Shown in Quick Launch Settings as the title of the tap up button option.
-  [ROW_TAP_UP] = pbl_i18n_noop("Tap Up"),
-  /// Shown in Quick Launch Settings as the title of the tap down button option.
-  [ROW_TAP_DOWN] = pbl_i18n_noop("Tap Down"),
-  /// Shown in Quick Launch Settings as the title of the hold up button quick launch option.
-  [ROW_HOLD_UP] = pbl_i18n_noop("Hold Up"),
-  /// Shown in Quick Launch Settings as the title of the hold center button quick launch option.
-  [ROW_HOLD_SELECT] = pbl_i18n_noop("Hold Center"),
-  /// Shown in Quick Launch Settings as the title of the hold down button quick launch option.
-  [ROW_HOLD_DOWN] = pbl_i18n_noop("Hold Down"),
-  /// Shown in Quick Launch Settings as the title of the hold back button quick launch option.
-  [ROW_HOLD_BACK] = pbl_i18n_noop("Hold Back"),
-};
 
 static const char *s_category_row_titles[CategoryRowCount] = {
   /// Shown in Quick Launch Settings as the title of the list of actions.
@@ -102,30 +103,22 @@ static void prv_deinit_cb(SettingsCallbacks *context) {
 }
 
 static void prv_update_app_names(QuickLaunchData *data) {
-  // Tap buttons
-  prv_get_subtitle_string(quick_launch_single_click_get_app(BUTTON_ID_UP), data,
-                          data->app_names[ROW_TAP_UP], APP_NAME_SIZE_BYTES);
-  prv_get_subtitle_string(quick_launch_single_click_get_app(BUTTON_ID_DOWN), data,
-                          data->app_names[ROW_TAP_DOWN], APP_NAME_SIZE_BYTES);
-
-  // Hold buttons
-  prv_get_subtitle_string(quick_launch_get_app(BUTTON_ID_UP), data, data->app_names[ROW_HOLD_UP],
-                          APP_NAME_SIZE_BYTES);
-  prv_get_subtitle_string(quick_launch_get_app(BUTTON_ID_SELECT), data,
-                          data->app_names[ROW_HOLD_SELECT], APP_NAME_SIZE_BYTES);
-  prv_get_subtitle_string(quick_launch_get_app(BUTTON_ID_DOWN), data,
-                          data->app_names[ROW_HOLD_DOWN], APP_NAME_SIZE_BYTES);
-  prv_get_subtitle_string(quick_launch_get_app(BUTTON_ID_BACK), data,
-                          data->app_names[ROW_HOLD_BACK], APP_NAME_SIZE_BYTES);
+  for (size_t row = 0; row < NUM_ROWS; ++row) {
+    const QuickLaunchRow *shortcut = &s_rows[row];
+    const AppInstallId app_id = shortcut->is_tap
+                                    ? quick_launch_single_click_get_app(shortcut->button)
+                                    : quick_launch_get_app(shortcut->button);
+    prv_get_subtitle_string(app_id, data, data->app_names[row], APP_NAME_SIZE_BYTES);
+  }
 }
 
 static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Layer *cell_layer,
                             uint16_t row, bool selected) {
   QuickLaunchData *data = (QuickLaunchData *)context;
   PBL_ASSERTN(row < NUM_ROWS);
-  const char *title = pbl_i18n_get(s_row_titles[row], data);
+  const char *title = pbl_i18n_get(s_rows[row].title, data);
   char *subtitle_buf = data->app_names[row];
-  menu_cell_basic_draw(ctx, cell_layer, title, subtitle_buf, nullptr);
+  settings_draw_preference(ctx, cell_layer, title, subtitle_buf);
 }
 
 static uint16_t prv_get_initial_selection_cb(SettingsCallbacks *context) {
@@ -133,17 +126,10 @@ static uint16_t prv_get_initial_selection_cb(SettingsCallbacks *context) {
   if (app_launch_reason() == APP_LAUNCH_QUICK_LAUNCH) {
     ButtonId button = app_launch_button();
     // Map button to hold row (quick launch is always hold/long press)
-    switch (button) {
-      case BUTTON_ID_UP:
-        return ROW_HOLD_UP;
-      case BUTTON_ID_SELECT:
-        return ROW_HOLD_SELECT;
-      case BUTTON_ID_DOWN:
-        return ROW_HOLD_DOWN;
-      case BUTTON_ID_BACK:
-        return ROW_HOLD_BACK;
-      default:
-        break;
+    for (uint16_t row = 0; row < NUM_ROWS; ++row) {
+      if (!s_rows[row].is_tap && s_rows[row].button == button) {
+        return row;
+      }
     }
   }
   return 0;
@@ -181,41 +167,9 @@ static void prv_category_menu_push(QuickLaunchData *data) {
 static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
   PBL_ASSERTN(row < NUM_ROWS);
 
-  ButtonId button;
-  bool is_tap;
-
-  switch (row) {
-    case ROW_TAP_UP:
-      button = BUTTON_ID_UP;
-      is_tap = true;
-      break;
-    case ROW_TAP_DOWN:
-      button = BUTTON_ID_DOWN;
-      is_tap = true;
-      break;
-    case ROW_HOLD_UP:
-      button = BUTTON_ID_UP;
-      is_tap = false;
-      break;
-    case ROW_HOLD_SELECT:
-      button = BUTTON_ID_SELECT;
-      is_tap = false;
-      break;
-    case ROW_HOLD_DOWN:
-      button = BUTTON_ID_DOWN;
-      is_tap = false;
-      break;
-    case ROW_HOLD_BACK:
-      button = BUTTON_ID_BACK;
-      is_tap = false;
-      break;
-    default:
-      return;
-  }
-
   QuickLaunchData *data = (QuickLaunchData *)context;
-  data->button = button;
-  data->is_tap = is_tap;
+  data->button = s_rows[row].button;
+  data->is_tap = s_rows[row].is_tap;
   prv_category_menu_push(data);
 }
 

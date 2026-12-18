@@ -148,6 +148,15 @@ static const CertificationIds *prv_get_certification_ids(void) {
 #endif
 }
 
+static bool prv_show_certification(void) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Reader boards must not show the bigboard placeholder IDs.
+  return prv_get_certification_ids() != &s_certification_ids_fallback;
+#else
+  return true;
+#endif
+}
+
 #define ID_GETTER(ID_KIND)                                                               \
   static const char *prv_get_##ID_KIND(void) {                                           \
     return prv_get_certification_ids()->ID_KIND ?: s_certification_ids_fallback.ID_KIND; \

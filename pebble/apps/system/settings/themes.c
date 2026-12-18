@@ -167,8 +167,8 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
     title = pbl_i18n_noop("Accent Color");
     subtitle = s_color_definitions[idx < 0 ? 0 : idx].name;
   }
-  menu_cell_basic_draw(ctx, cell_layer, pbl_i18n_get(title, context),
-                       pbl_i18n_get(subtitle, context), nullptr);
+  settings_draw_preference(ctx, cell_layer, pbl_i18n_get(title, context),
+                           pbl_i18n_get(subtitle, context));
 }
 
 static uint16_t prv_num_rows_cb(SettingsCallbacks *context) {

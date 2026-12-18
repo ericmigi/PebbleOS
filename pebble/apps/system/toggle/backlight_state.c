@@ -24,10 +24,17 @@ static const ActionToggleImpl s_backlight_state_action_toggle_impl = {
   .window_name = "Backlight Toggle",
   .prompt_icon = RESOURCE_ID_BACKLIGHT,
   .result_icon = RESOURCE_ID_BACKLIGHT,
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  .prompt_enable_message = pbl_i18n_noop("Turn On Frontlight?"),
+  .prompt_disable_message = pbl_i18n_noop("Turn Off Frontlight?"),
+  .result_enable_message = pbl_i18n_noop("Frontlight On"),
+  .result_disable_message = pbl_i18n_noop("Frontlight Off"),
+#else
   .prompt_enable_message = pbl_i18n_noop("Turn On Backlight?"),
   .prompt_disable_message = pbl_i18n_noop("Turn Off Backlight?"),
   .result_enable_message = pbl_i18n_noop("Backlight On"),
   .result_disable_message = pbl_i18n_noop("Backlight Off"),
+#endif
   .callbacks = {
     .get_state = prv_get_state,
     .set_state = prv_set_state,
@@ -50,8 +57,12 @@ const PebbleProcessMd *backlight_state_toggle_get_app_info(void) {
           .uuid = BACKLIGHT_STATE_TOGGLE_UUID,
           .visibility = ProcessVisibilityQuickLaunch,
         },
-    /// The Quick Launch action that toggles the backlight.
+  /// The Quick Launch action that toggles the backlight.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    .name = pbl_i18n_noop("Toggle Frontlight"),
+#else
     .name = pbl_i18n_noop("Toggle Backlight"),
+#endif
   };
   return &s_app_info.common;
 }

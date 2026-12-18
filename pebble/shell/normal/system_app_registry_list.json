@@ -427,6 +427,7 @@
       "id": -95,
       "enum": "WORKOUT",
       "md_fn": "workout_app_get_info",
+      "ifdefs": ["CONFIG_APPS_HEALTH"],
       "color_argb8": "GColorYellowARGB8"
     },
     {
@@ -595,6 +596,7 @@
       "id": -82,
       "enum": "HEALTH_APP",
       "md_fn": "health_app_get_info",
+      "ifdefs": ["CONFIG_APPS_HEALTH"],
       "color_argb8": "GColorSunsetOrangeARGB8"
     },
     {

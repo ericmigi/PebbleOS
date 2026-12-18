@@ -24,6 +24,7 @@
 #include <applib/app_glance.h>
 #include <applib/app_malloc.h>
 #include <applib/ui/kino/kino_reel.h>
+#include <apps/system/notifications.h>
 #include <kernel/events.h>
 
 //! Cache twice the number of glances we'll show simultaneously in the launcher
@@ -228,9 +229,7 @@ static LauncherAppGlance *prv_load_glance_for_node(const AppMenuNode *node,
     },
     {
       // Notifications
-      .uuid =
-          {0xb2, 0xca, 0xe8, 0x18, 0x10, 0xf8, 0x46, 0xdf, 0xad, 0x2b, 0x98, 0xad, 0x22, 0x54, 0xa3,
-           0xc1},
+      .uuid = NOTIFICATIONS_APP_UUID,
       .constructor = launcher_app_glance_notifications_create,
     },
     {
@@ -247,6 +246,7 @@ static LauncherAppGlance *prv_load_glance_for_node(const AppMenuNode *node,
            0x55},
       .constructor = launcher_app_glance_watchfaces_create,
     },
+#ifndef CONFIG_EINK_NO_HEALTH
     {
       // Workout
       .uuid =
@@ -254,6 +254,7 @@ static LauncherAppGlance *prv_load_glance_for_node(const AppMenuNode *node,
            0x3f},
       .constructor = launcher_app_glance_workout_create,
     },
+#endif
   };
 
   LauncherAppGlance *glance = nullptr;
