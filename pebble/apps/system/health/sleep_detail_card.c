@@ -8,12 +8,15 @@
 #include <stdio.h>
 
 #include <pbl/i18n/i18n.h>
+#include <pbl/kernel/time.h>
 #include <pbl/services/activity/health_util.h>
 #include <pbl/services/clock.h>
+#include <pbl/services/time.h>
 #include <pbl/util/units.h>
 
 #include <applib/app_malloc.h>
 #include <applib/pbl_std/pbl_std.h>
+#include <applib/ui/menu_cell_layer.h>
 
 typedef struct HealthSleepDetailCard {
   HealthData *health_data;
@@ -31,7 +34,12 @@ typedef struct HealthSleepDetailCard {
 } HealthSleepDetailCardData;
 
 #ifdef HEALTH_DETAIL_TALL_RECT
-#define HERO_INSET         (8)
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+#define HERO_SIZE(reader, watch) (reader)
+#else
+#define HERO_SIZE(reader, watch) (watch)
+#endif
+#define HERO_INSET         HERO_SIZE(20, 8)
 #define HERO_CORNER_RADIUS (3)
 
 //! LECO number fonts have no letters, so a 12h time with AM/PM falls back to Gothic
@@ -52,7 +60,8 @@ static void prv_draw_hero_stat_block(GContext *ctx, const GRect *block, GColor f
 
   const GColor fg = gcolor_legible_over(fill_color);
   graphics_context_set_text_color(ctx, fg);
-  const GRect label_rect = GRect(block->origin.x, block->origin.y + 5, block->size.w, 14);
+  const GRect label_rect =
+      GRect(block->origin.x, block->origin.y + HERO_SIZE(12, 5), block->size.w, HERO_SIZE(40, 14));
   graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), label_rect,
                      GTextOverflowModeFill, GTextAlignmentCenter, nullptr);
 
@@ -62,7 +71,8 @@ static void prv_draw_hero_stat_block(GContext *ctx, const GRect *block, GColor f
   } else {
     strncpy(value_buf, EN_DASH, sizeof(value_buf));
   }
-  const GRect value_rect = GRect(block->origin.x, block->origin.y + 22, block->size.w, 30);
+  const GRect value_rect =
+      GRect(block->origin.x, block->origin.y + HERO_SIZE(53, 22), block->size.w, HERO_SIZE(66, 30));
   graphics_draw_text(ctx, value_buf, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), value_rect,
                      GTextOverflowModeFill, GTextAlignmentCenter, nullptr);
 }
@@ -75,13 +85,13 @@ static void prv_draw_hero(GContext *ctx, const GRect *bounds, void *context) {
   const int16_t w = bounds->size.w;
   const GColor fg = gcolor_legible_over(PBL_IF_COLOR_ELSE(GColorOxfordBlue, GColorWhite));
 
-  const GRect caption_rect = GRect(0, 4, w, 20);
+  const GRect caption_rect = GRect(0, HERO_SIZE(24, 4), w, HERO_SIZE(48, 20));
   graphics_context_set_text_color(ctx, fg);
   graphics_draw_text(ctx, pbl_i18n_get("SLEEP SESSION", card_data),
                      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), caption_rect,
                      GTextOverflowModeFill, GTextAlignmentCenter, nullptr);
 
-  const GRect time_rect = GRect(0, 26, w, 40);
+  const GRect time_rect = GRect(0, HERO_SIZE(79, 26), w, HERO_SIZE(74, 40));
   char time_buf[24];
   const int32_t sleep_start = health_data_sleep_get_start_time(health_data);
   const int32_t sleep_end = health_data_sleep_get_end_time(health_data);
@@ -102,9 +112,9 @@ static void prv_draw_hero(GContext *ctx, const GRect *bounds, void *context) {
   }
 
   // Week bar chart, one bar per day
-  const int16_t chart_top = 76;
-  const int16_t chart_base = 130;
-  const int16_t gap = 4;
+  const int16_t chart_top = HERO_SIZE(190, 76);
+  const int16_t chart_base = HERO_SIZE(430, 130);
+  const int16_t gap = HERO_SIZE(10, 4);
   const int16_t bar_w =
       (w - 2 * HERO_INSET - (card_data->num_zones - 1) * gap) / card_data->num_zones;
   const int32_t max_progress = PBL_MAX(card_data->weekly_max, card_data->daily_avg) * 11 / 10;
@@ -122,16 +132,34 @@ static void prv_draw_hero(GContext *ctx, const GRect *bounds, void *context) {
     const GRect bar_rect = GRect(x, chart_base - bar_h, bar_w, bar_h);
     graphics_fill_rect(ctx, &bar_rect);
 
-    char day_letter[2] = {zone->label[0], '\0'};
-    const GRect letter_rect = GRect(x, chart_base + 3, bar_w, 14);
+    const char *day = zone->label;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    char weekday[16];
+    if (i == 0) {
+      const time_t now = pbl_realtime();
+      struct pbl_tm local;
+      pbl_localtime_r(&now, &local);
+      if (pbl_strftime_r(weekday, sizeof(weekday), "%a", &local))
+        day = weekday;
+    }
+#endif
+    // Keep complete UTF-8 characters when abbreviating the weekday.
+    char day_letter[4 * HERO_SIZE(2, 1) + 1] = {0};
+    int letters = 0;
+    for (size_t j = 0; j < sizeof(day_letter) - 1 && day[j] && day[j] != ' '; ++j) {
+      if ((day[j] & 0xc0) != 0x80 && ++letters > HERO_SIZE(2, 1))
+        break;
+      day_letter[j] = day[j];
+    }
+    const GRect letter_rect = GRect(x, chart_base + HERO_SIZE(10, 3), bar_w, HERO_SIZE(40, 14));
     graphics_context_set_text_color(ctx, fg);
     graphics_draw_text(ctx, day_letter, fonts_get_system_font(FONT_KEY_GOTHIC_14), letter_rect,
                        GTextOverflowModeFill, GTextAlignmentCenter, nullptr);
   }
 
   // Stat blocks: deep sleep and 30 day average
-  const int16_t block_y = 154;
-  const int16_t block_h = 64;
+  const int16_t block_y = HERO_SIZE(525, 154);
+  const int16_t block_h = HERO_SIZE(130, 64);
   const int16_t block_gap = 8;
   const int16_t block_w = (w - 2 * HERO_INSET - block_gap) / 2;
   const GRect left_block = GRect(HERO_INSET, block_y, block_w, block_h);
@@ -219,7 +247,11 @@ Window *health_sleep_detail_card_create(HealthData *health_data) {
     .zones = card_data->zones,
     .header =
         &(HealthDetailHeader){
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+          .height = PBL_DISPLAY_HEIGHT - READER_MENU_HEADER_HEIGHT,
+#else
           .height = PBL_DISPLAY_HEIGHT,
+#endif
           .draw = prv_draw_hero,
           .context = card_data,
         },

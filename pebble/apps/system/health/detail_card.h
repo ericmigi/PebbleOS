@@ -93,6 +93,9 @@ typedef struct HealthDetailCard {
   ContentIndicator up_indicator;
 #else
   ScrollLayer scroll_layer;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  Layer title;
+#endif
 #endif
 
   GColor bg_color;

@@ -5,6 +5,7 @@
 
 #include <pbl/kernel/malloc.h>
 #include <pbl/kernel/mutex.h>
+#include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
 #include <pbl/pp/protocol.h>
 #include <pbl/services/blob_db/watch_app_prefs_db.h>
@@ -160,6 +161,40 @@ static bool prv_get_default_location_key(WeatherDBKey *key_out) {
   return true;
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+// Keep the default location's hourly data with the cached forecast. Opening Apps
+// should not need another flash read or a timer to refresh its weather row.
+static struct {
+  bool valid;
+  uint8_t type[WEATHER_DB_HOURLY_COUNT];
+  int8_t temp[WEATHER_DB_HOURLY_COUNT];
+} s_hourly;
+
+static void prv_apply_hourly_forecast(WeatherLocationForecast *forecast) {
+  if (!s_hourly.valid) {
+    return;
+  }
+  const time_t now = pbl_realtime();
+  const time_t updated = forecast->time_updated_utc;
+  struct pbl_tm local;
+  if (!pbl_localtime_r(&now, &local)) {
+    return;
+  }
+  const unsigned hour = local.tm_hour;
+  // Match Weather: a reading synced in the current local hour takes priority.
+  if (forecast->current_temp != WEATHER_SERVICE_LOCATION_FORECAST_UNKNOWN_TEMP && now >= updated &&
+      now - updated < PBL_SEC_PER_HOUR && pbl_localtime_r(&updated, &local) &&
+      (unsigned)local.tm_hour == hour) {
+    return;
+  }
+  if (hour >= WEATHER_DB_HOURLY_COUNT || s_hourly.type[hour] > WeatherType_RainAndSnow) {
+    return;
+  }
+  forecast->current_weather_type = (WeatherType)s_hourly.type[hour];
+  forecast->current_temp = s_hourly.temp[hour];
+}
+#endif
+
 static void prv_update_default_location_cache(void) {
   pbl_mutex_lock(&s_mutex, PBL_FOREVER);
   weather_service_destroy_default_forecast(s_default_forecast);
@@ -172,12 +207,12 @@ static void prv_update_default_location_cache(void) {
 
   // The read refuses a record that has grown since its length was taken, so ask again once.
   WeatherDBEntry *entry = nullptr;
+  int entry_len;
   int rv = -EINVAL;
   for (int attempt = 0; attempt < 2 && rv == -EINVAL; attempt++) {
     pbl_free(entry);
     entry = nullptr;
-    const int entry_len =
-        weather_db_get_len((uint8_t *)&default_location_key, sizeof(default_location_key));
+    entry_len = weather_db_get_len((uint8_t *)&default_location_key, sizeof(default_location_key));
     if (entry_len == 0) {
       goto cleanup;
     }
@@ -191,6 +226,15 @@ static void prv_update_default_location_cache(void) {
   WeatherLocationForecast *forecast_out = pbl_zalloc_check(sizeof(WeatherLocationForecast));
   if (prv_fill_forecast_from_entry(entry, forecast_out)) {
     s_default_forecast = forecast_out;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    s_hourly.valid = entry_len >= (int)WEATHER_DB_V4_0_FIXED_SIZE &&
+                     entry->version == WEATHER_DB_CURRENT_VERSION &&
+                     entry->today_hourly_count == WEATHER_DB_HOURLY_COUNT;
+    if (s_hourly.valid) {
+      memcpy(s_hourly.type, entry->today_hourly_weather_type, sizeof(s_hourly.type));
+      memcpy(s_hourly.temp, entry->today_hourly_temp, sizeof(s_hourly.temp));
+    }
+#endif
   } else {
     pbl_free(forecast_out);
   }
@@ -211,10 +255,17 @@ WeatherLocationForecast *weather_service_create_default_forecast(void) {
     forecast->location_name = pbl_zalloc_check(location_name_length + 1);
     strncpy(forecast->location_name, s_default_forecast->location_name, location_name_length);
 
-    const size_t phrase_length = strlen(s_default_forecast->current_weather_phrase);
+    const char *phrase = s_default_forecast->current_weather_phrase;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    prv_apply_hourly_forecast(forecast);
+    if (forecast->current_weather_type != s_default_forecast->current_weather_type) {
+      const char *hourly_phrase = weather_type_get_phrase(forecast->current_weather_type);
+      phrase = hourly_phrase ? hourly_phrase : "";
+    }
+#endif
+    const size_t phrase_length = strlen(phrase);
     forecast->current_weather_phrase = pbl_zalloc_check(phrase_length + 1);
-    strncpy(forecast->current_weather_phrase, s_default_forecast->current_weather_phrase,
-            phrase_length);
+    strncpy(forecast->current_weather_phrase, phrase, phrase_length);
   }
   pbl_mutex_unlock(&s_mutex);
   return forecast;

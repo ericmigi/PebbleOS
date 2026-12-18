@@ -73,8 +73,12 @@ static GRect prv_render_typical_pill(GContext *ctx, Layer *layer, int pill_heigh
   // flint), a few px on taller displays (obelix, getafix). Applies to both
   // activity and sleep cards on those taller displays; the extra breathing
   // room reads better on both.
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int y = 516;
+#else
   const int y =
       PBL_IF_RECT_ELSE(PBL_IF_BW_ELSE(122, 120), 125) + HEALTH_Y_OFFSET + HEALTH_Y_OFFSET / 3;
+#endif
   GRect rect = GRect(0, y, layer->bounds.size.w, pill_height);
 #if PBL_RECT
   rect = grect_inset(rect, GEdgeInsets(0, HEALTH_INSET));

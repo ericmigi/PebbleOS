@@ -3,6 +3,27 @@
 
 menu "Applications"
 
+config APPS_HEALTH
+    bool "Pebble Health and Workout" if PLATFORM_EINK
+    default y if !PLATFORM_EINK
+    help
+      Include the Health and Workout apps, Health settings and activity tracking.
+      E-ink devices leave these off by default.
+
+config EINK_NO_HEALTH
+    def_bool PLATFORM_EINK && !APPS_HEALTH
+
+# Reader boards use a stub motor and have no speaker for alerts.
+config EINK_NO_VIBRATION
+    def_bool PLATFORM_EINK && VIBE_SIM && !SPEAKER
+
+# A simulated audio source cannot capture speech on the device.
+config EINK_NO_MIC
+    def_bool PLATFORM_EINK && (AUDIO_SIM_MIC || !MIC)
+
+config READER_TYPED_REPLY
+    def_bool PLATFORM_XTEINKX4PRO && PLATFORM_TOUCH && SHELL_NORMAL && !FRAMEBUFFER_SCALE2
+
 rsource "demo/Kconfig"
 rsource "prf/Kconfig"
 rsource "watch/Kconfig"

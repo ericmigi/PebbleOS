@@ -3,8 +3,8 @@
 
 config SERVICE_ACTIVITY
     bool "Activity"
-    select KRAEPELIN
-    select VANHEES
+    select KRAEPELIN if !EINK_NO_HEALTH
+    select VANHEES if !EINK_NO_HEALTH
     help
       Activity (step/sleep/workout) tracking service.
 

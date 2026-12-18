@@ -18,6 +18,19 @@
 #include <applib/ui/content_indicator.h>
 #include <applib/ui/content_indicator_private.h>
 
+#if defined(CONFIG_PLATFORM_XTEINKX4PRO) && !defined(CONFIG_HRM)
+#define READER_HEALTH_TABS
+#include <pbl/i18n/i18n.h>
+
+#include <applib/fonts/fonts.h>
+#include <applib/graphics/text.h>
+#include <applib/touch_service.h>
+#include <applib/ui/menu_cell_layer.h>
+enum {
+  TAB_HEIGHT = 86
+};
+#endif
+
 #define BACK_TO_WATCHFACE (-1)
 
 // Enum for different card types
@@ -33,6 +46,10 @@ typedef enum {
 // Main structure for card view
 typedef struct HealthCardView {
   Window window;
+#ifdef READER_HEALTH_TABS
+  GPoint start;
+  bool tracking;
+#endif
   HealthData *health_data;
   Card current_card_index;
   Layer *card_layers[CardCount];
@@ -119,19 +136,47 @@ static Card prv_get_last_card_idx(void) {
 
 static void prv_select_indicator_layer_update_proc(Layer *layer, GContext *ctx) {
   HealthCardView *health_card_view = window_get_user_data(layer_get_window(layer));
+#ifdef READER_HEALTH_TABS
+  const int width = layer->bounds.size.w;
+  const int top = layer->bounds.size.h - TAB_HEIGHT;
+  Card card = health_card_view->current_card_index;
+  GColor ink = health_card_view->select_indicator_color;
+  const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  graphics_context_set_fill_color(ctx, ink);
+  graphics_fill_rect(ctx, &GRect(0, top, width, 2));
+  graphics_fill_rect(ctx, &GRect(card * width / 2, top, width / 2, 8));
+  graphics_context_set_text_color(ctx, ink);
+  const char *labels[] = {pbl_i18n_noop("Steps"), pbl_i18n_noop("Sleep")};
+  for (int i = 0; i < CardCount; ++i) {
+    graphics_draw_text(ctx, pbl_i18n_get(labels[i], layer), font,
+                       GRect(i * width / 2, top + 19, width / 2, TAB_HEIGHT - 19),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+  }
+  if (s_card_view_show_select_indicator[card](health_card_view->card_layers[card])) {
+    graphics_draw_text(ctx, pbl_i18n_get("View details", layer), font,
+                       GRect(0, top - 64, width, 58), GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentCenter, nullptr);
+  }
+  pbl_i18n_free_all(layer);
+#else
   action_button_draw(ctx, layer, health_card_view->select_indicator_color);
+#endif
 }
 
 static void prv_refresh_select_indicator(HealthCardView *health_card_view) {
   Layer *card_layer = health_card_view->card_layers[health_card_view->current_card_index];
 
-  const bool is_hidden =
-      !s_card_view_show_select_indicator[health_card_view->current_card_index](card_layer);
-
   GColor card_bg_color = s_card_view_get_bg_color[health_card_view->current_card_index](card_layer);
   health_card_view->select_indicator_color = gcolor_legible_over(card_bg_color);
 
+#ifdef READER_HEALTH_TABS
+  layer_set_hidden(&health_card_view->select_indicator_layer, false);
+  layer_mark_dirty(&health_card_view->select_indicator_layer);
+#else
+  const bool is_hidden =
+      !s_card_view_show_select_indicator[health_card_view->current_card_index](card_layer);
   layer_set_hidden(&health_card_view->select_indicator_layer, is_hidden);
+#endif
 }
 
 static void prv_content_indicator_setup_direction(HealthCardView *health_card_view,
@@ -172,12 +217,14 @@ static void prv_refresh_content_indicators(HealthCardView *health_card_view) {
                                           ContentIndicatorDirectionDown, is_down_visible);
 }
 
+#ifndef READER_HEALTH_TABS
 static void prv_hide_content_indicators(HealthCardView *health_card_view) {
   content_indicator_set_content_available(&health_card_view->up_indicator,
                                           ContentIndicatorDirectionUp, false);
   content_indicator_set_content_available(&health_card_view->down_indicator,
                                           ContentIndicatorDirectionDown, false);
 }
+#endif
 
 static void prv_set_window_background_color(HealthCardView *health_card_view) {
   Layer *card_layer = health_card_view->card_layers[health_card_view->current_card_index];
@@ -198,6 +245,7 @@ static void prv_dark_mode_change_handler(PebbleEvent *event, void *context) {
   prv_refresh_content_indicators(health_card_view);
 }
 
+#ifndef READER_HEALTH_TABS
 #define NUM_MID_FRAMES 1
 
 static void prv_bg_animation_update(Animation *animation, AnimationProgress normalized) {
@@ -251,10 +299,20 @@ static Animation *prv_create_slide_animation(Layer *layer, GRect *from_frame, GR
   animation_set_custom_interpolation(anim, prv_interpolate_moook_soft);
   return anim;
 }
+#endif
 
 // Create animation
 static void prv_schedule_slide_animation(HealthCardView *health_card_view, Card next_card_index,
                                          bool slide_up) {
+#ifdef READER_HEALTH_TABS
+  layer_set_hidden(health_card_view->card_layers[health_card_view->current_card_index], true);
+  health_card_view->current_card_index = next_card_index;
+  Layer *card = health_card_view->card_layers[next_card_index];
+  layer_set_frame(card, &health_card_view->window.layer.bounds);
+  layer_set_hidden(card, false);
+  prv_set_window_background_color(health_card_view);
+  prv_refresh_select_indicator(health_card_view);
+#else
   animation_unschedule(health_card_view->slide_animation);
   health_card_view->slide_animation = nullptr;
 
@@ -285,6 +343,7 @@ static void prv_schedule_slide_animation(HealthCardView *health_card_view, Card 
   animation_schedule(health_card_view->slide_animation);
 
   health_card_view->current_card_index = next_card_index;
+#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -322,6 +381,53 @@ static void prv_select_click_handler(ClickRecognizerRef recognizer, void *contex
   s_card_view_select_click_handler[health_card_view->current_card_index](layer);
   health_card_view_mark_dirty(health_card_view);
 }
+
+#ifdef READER_HEALTH_TABS
+static void prv_touch(const TouchEvent *event, void *context) {
+  HealthCardView *view = context;
+  if (event->type == TouchEvent_Touchdown) {
+    view->start = GPoint(event->x, event->y);
+    view->tracking = !event->non_navigational;
+    return;
+  }
+  if (!view->tracking || event->type != TouchEvent_Liftoff)
+    return;
+  view->tracking = false;
+  const int dx = event->x - view->start.x;
+  const int dy = event->y - view->start.y;
+  const GSize size = view->window.layer.bounds.size;
+  Card current = view->current_card_index;
+  Card next = current;
+  const bool tap = PBL_ABS(dx) <= 20 && PBL_ABS(dy) <= 20;
+  if (view->start.y < READER_MENU_HEADER_HEIGHT) {
+    if (tap && view->start.x < READER_BACK_WIDTH)
+      app_window_stack_pop(true);
+    return;
+  }
+  if (!tap) {
+    if (PBL_ABS(dx) <= PBL_ABS(dy))
+      return;
+    next = dx < 0 ? Card_SleepSummary : Card_ActivitySummary;
+  } else if (view->start.y >= size.h - TAB_HEIGHT) {
+    next = view->start.x < size.w / 2 ? Card_ActivitySummary : Card_SleepSummary;
+  } else if (s_card_view_show_select_indicator[current](view->card_layers[current])) {
+    prv_select_click_handler(nullptr, view);
+    return;
+  }
+  if (next != current)
+    prv_schedule_slide_animation(view, next, false);
+}
+
+static void prv_appear(Window *window) {
+  HealthCardView *view = window_get_user_data(window);
+  view->tracking = false;
+  touch_service_subscribe(prv_touch, view);
+}
+
+static void prv_disappear(Window *window) {
+  touch_service_unsubscribe();
+}
+#endif
 
 // Click config provider
 static void prv_click_config_provider(void *context) {
@@ -403,6 +509,14 @@ HealthCardView *health_card_view_create(HealthData *health_data) {
   prv_refresh_select_indicator(health_card_view);
   prv_refresh_content_indicators(health_card_view);
 
+#ifdef READER_HEALTH_TABS
+  layer_set_hidden(&health_card_view->up_arrow_layer, true);
+  layer_set_hidden(&health_card_view->down_arrow_layer, true);
+  window_set_window_handlers(&health_card_view->window, &(WindowHandlers){
+                                                          .appear = prv_appear,
+                                                          .disappear = prv_disappear,
+                                                        });
+#endif
   health_card_view->dark_mode_event_info = (EventServiceInfo){
     .type = PEBBLE_DARK_MODE_CHANGE_EVENT,
     .handler = prv_dark_mode_change_handler,
@@ -428,5 +542,8 @@ void health_card_view_push(HealthCardView *health_card_view) {
 }
 
 void health_card_view_mark_dirty(HealthCardView *health_card_view) {
+#ifdef READER_HEALTH_TABS
+  layer_mark_dirty(&health_card_view->select_indicator_layer);
+#endif
   layer_mark_dirty(health_card_view->card_layers[health_card_view->current_card_index]);
 }

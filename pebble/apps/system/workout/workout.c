@@ -198,8 +198,13 @@ static void prv_init(void) {
 
   if (!activity_prefs_tracking_is_enabled()) {
     /// Health disabled text
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    static const char *msg = pbl_i18n_noop(
+        "To record workouts, open Settings, then Health, and turn on Health Tracking.");
+#else
     static const char *msg =
         pbl_i18n_noop("Enable Pebble Health in the mobile app to track workouts");
+#endif
     health_tracking_ui_show_message(RESOURCE_ID_HEART_TINY, msg, true);
     return;
   }

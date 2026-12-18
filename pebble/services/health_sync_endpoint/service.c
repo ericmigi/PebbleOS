@@ -42,11 +42,12 @@ static void prv_send_ack_nack(bool ok) {
 #include <pbl/services/activity/activity_algorithm.h>
 
 static void prv_sync_health_sys_work_cb(void *unused) {
+#ifndef CONFIG_EINK_NO_HEALTH
   if (activity_tracking_on()) {
     // tell the activity service to pool the minutes it's got so far
     activity_algorithm_send_minutes();
   }
-
+#endif
   // send all data logging data
   dls_send_all_sessions();
   // ACK

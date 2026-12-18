@@ -679,9 +679,16 @@ PBL_T_STATIC void prv_update_timer_callback(void *data) {
     return;
   }
 
+  active_window->update_timer = app_timer_register(1000, prv_update_timer_callback, active_window);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Keep polling for a remote resume or finish. The paused dashboard is static.
+  if (active_window->layout == WorkoutLayout_Dashboard && !active_window->has_hrm &&
+      active_window->action_bar.window && active_window->workout_controller->is_paused()) {
+    return;
+  }
+#endif
   prv_record_hr_sample(active_window);
   prv_update_ui(active_window);
-  active_window->update_timer = app_timer_register(1000, prv_update_timer_callback, active_window);
   if (active_window->layout == WorkoutLayout_Dashboard) {
     prv_beat(active_window);
   }
@@ -1109,6 +1116,17 @@ static void prv_draw_status(GContext *ctx, WorkoutActiveWindow *window, GSize si
   char clock[16];
   clock_copy_time_string(clock, sizeof(clock));
   const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int middle = w / 2;
+  graphics_context_set_text_color(ctx, INK_COLOR);
+  graphics_draw_text(ctx, clock, font,
+                     GRect(READER_BACK_WIDTH, text_y, middle - READER_BACK_WIDTH, 52),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  graphics_draw_text(ctx, pbl_i18n_get("Hold to pause", window),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                     GRect(middle, text_y + 5, w - middle - 20, 44),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
+#else
   const GSize clock_size = graphics_text_layout_get_max_used_size(
       ctx, clock, font, GRect(0, 0, w, 24), GTextOverflowModeFill, GTextAlignmentLeft, nullptr);
   const int clock_x = (w - clock_size.w) / 2;
@@ -1126,6 +1144,7 @@ static void prv_draw_status(GContext *ctx, WorkoutActiveWindow *window, GSize si
     graphics_context_set_compositing_mode(ctx, GCompOpAssign);
   }
 
+#endif
   const GRect rule = workout_heading_rule(GSize(w, size.h));
   graphics_context_set_fill_color(ctx, workout_activity_color(window->activity_type));
   graphics_fill_rect(ctx, &rule);
@@ -1625,7 +1644,14 @@ PBL_T_STATIC void prv_finish_workout(WorkoutActiveWindow *active_window) {
 //! Handlers
 
 static void prv_handle_pause_button(WorkoutActiveWindow *active_window) {
-  active_window->workout_controller->pause(!active_window->workout_controller->is_paused());
+  const WorkoutController *controller = active_window->workout_controller;
+  controller->pause(!controller->is_paused());
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // Capture the final fraction of the timer interval before freezing the dashboard.
+  if (controller->update_data && controller->is_paused()) {
+    controller->update_data(active_window->workout_data);
+  }
+#endif
   prv_update_ui(active_window);
 }
 
@@ -1658,7 +1684,9 @@ PBL_T_STATIC void prv_up_click_handler(ClickRecognizerRef recognizer, void *cont
 PBL_T_STATIC void prv_select_click_handler(ClickRecognizerRef recognizer, void *context) {
   WorkoutActiveWindow *window = context;
   if (window->finished) {
+#ifndef CONFIG_EINK_NO_HEALTH
     workout_push_summary_window();
+#endif
     app_window_stack_remove(&window->window, false);
     return;
   }

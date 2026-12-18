@@ -33,6 +33,9 @@ endchoice
 # Before the symbols, so that a platform's defaults come first.
 rsource "platforms/Kconfig.*"
 
+config PLATFORM_EINK
+    def_bool PLATFORM_XTEINKX4 || PLATFORM_XTEINKX4PRO || PLATFORM_TDECKPRO || PLATFORM_WATCHY
+
 config PLATFORM_NAME
     string
     help

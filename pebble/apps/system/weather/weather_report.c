@@ -10,6 +10,7 @@
 #include <applib/app_timer.h>
 #include <applib/ui/animation.h>
 #include <applib/ui/animation_interpolate.h>
+#include <applib/ui/menu_cell_layer.h>
 
 // "The Weather Report" — the SELECT screen.
 //
@@ -484,12 +485,17 @@ static void prv_navigate(bool is_down) {
     i--;
   }
   s_report->current_day_index = i;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  // A day change only needs one e-paper update.
+  prv_seed_day(i);
+#else
   const WeatherLocationForecast *new_today = &s_report->days[i];
   const WeatherLocationForecast *new_next =
       (i + 1 < (int)s_report->num_days) ? &s_report->days[i + 1] : nullptr;
   weather_app_layout_set_fin_allowed(&s_report->layout,
                                      s_report->num_days > 1 && i + 1 >= (int)s_report->num_days);
   weather_app_layout_animate(&s_report->layout, new_today, new_next, is_down);
+#endif
 }
 
 static void prv_click_up_down(ClickRecognizerRef r, void *ctx) {
@@ -520,8 +526,15 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
     int16_t dy = event->y - s_report->touch_start_y;
     int16_t adx = dx < 0 ? -dx : dx;
     int16_t ady = dy < 0 ? -dy : dy;
-    if (adx <= SWIPE_THRESHOLD && ady <= SWIPE_THRESHOLD)
-      return; // tap — no action
+    if (adx <= SWIPE_THRESHOLD && ady <= SWIPE_THRESHOLD) {
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+      if (s_report->touch_start_x < READER_BACK_WIDTH &&
+          s_report->touch_start_y < READER_MENU_HEADER_HEIGHT) {
+        window_stack_pop(false);
+      }
+#endif
+      return;
+    }
     if (ady >= adx) {
       prv_navigate(dy < 0); // swipe up = next day (like DOWN), swipe down = previous
     } else if (dx > 0) {
@@ -703,7 +716,7 @@ void weather_report_push(const WeatherLocationForecast *days, size_t num_days,
                          int start_day_index) {
   // Consume the entrance latch up front so NO early return (guard, alloc, window failure)
   // can leave it armed for an unrelated future push; re-armed below just before the push.
-  const bool static_in = s_pending_static_in;
+  [[maybe_unused]] const bool static_in = s_pending_static_in;
   s_pending_static_in = false;
   if (s_report || !days || num_days == 0)
     return;
@@ -727,8 +740,12 @@ void weather_report_push(const WeatherLocationForecast *days, size_t num_days,
                                                  .unload = prv_window_unload,
                                                });
   window_set_click_config_provider(s_report->window, prv_click_provider);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  window_stack_push(s_report->window, false);
+#else
   s_pending_static_in = static_in; // re-arm for prv_window_appear (-> the moook slide-in)
   window_stack_push(s_report->window, !static_in);
+#endif
 }
 
 bool weather_report_is_showing(void) {

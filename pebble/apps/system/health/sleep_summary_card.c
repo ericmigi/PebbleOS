@@ -26,6 +26,10 @@
 typedef struct HealthSleepSummaryCardData {
   HealthData *health_data;
   HealthProgressBar progress_bar;
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  HealthProgressSegment segments[PBL_ARRAY_SIZE(s_sleep_summary_progress_segments)];
+  GRect outline;
+#endif
   KinoReel *icon;
 
   GFont number_font;
@@ -144,7 +148,11 @@ static void prv_render_progress_bar(GContext *ctx, Layer *base_layer) {
   // This is required to get the rounded corners on the outside of the rectangle
   graphics_context_set_stroke_width(ctx, 2);
   graphics_context_set_stroke_color(ctx, CARD_BACKGROUND_COLOR);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  graphics_draw_round_rect(ctx, &data->outline, 15);
+#else
   graphics_draw_round_rect(ctx, &s_sleep_summary_masking_rect, 5);
+#endif
 
   // This needs to be done after drawing the progress bars or else the progress fill
   // overlaps the outline and things look weird
@@ -154,7 +162,11 @@ static void prv_render_progress_bar(GContext *ctx, Layer *base_layer) {
 static void prv_render_icon(GContext *ctx, Layer *base_layer) {
   HealthSleepSummaryCardData *data = layer_get_data(base_layer);
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int y = 276;
+#else
   const int y = PBL_IF_RECT_ELSE(PBL_IF_BW_ELSE(37, 32), 39) + HEALTH_Y_OFFSET;
+#endif
   const int x_center_offset = 17;
   kino_reel_draw(data->icon, ctx, GPoint(base_layer->bounds.size.w / 2 - x_center_offset, y));
 }
@@ -217,7 +229,11 @@ static void prv_render_no_sleep_data_text(GContext *ctx, Layer *base_layer) {
   const GRect rect = GRect(0, y, base_layer->bounds.size.w, 60);
 #endif
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const char *text = pbl_i18n_get("No sleep data yet", base_layer);
+#else
   const char *text = pbl_i18n_get("No sleep data,\nwear your watch\nto sleep", base_layer);
+#endif
 
   graphics_context_set_text_color(ctx, NO_DATA_TEXT_COLOR);
   graphics_draw_text(ctx, text, data->typical_font, rect, GTextOverflowModeWordWrap,
@@ -283,6 +299,22 @@ Layer *health_sleep_summary_card_create(HealthData *health_data) {
     .typical_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
     .em_dash_font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
   };
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  HealthSleepSummaryCardData *data = health_sleep_summary_card_data;
+  const GRect mask = s_sleep_summary_masking_rect;
+  const GPoint center = grect_center_point(&mask);
+  data->outline = GRect(PBL_DISPLAY_WIDTH / 2 - 3 * (center.x - mask.origin.x),
+                        294 - 3 * (center.y - mask.origin.y), mask.size.w * 3, mask.size.h * 3);
+  memcpy(data->segments, s_sleep_summary_progress_segments, sizeof(data->segments));
+  data->progress_bar.segments = data->segments;
+  for (int i = 0; i < data->progress_bar.num_segments; ++i) {
+    for (int j = 0; j < 4; ++j) {
+      GPoint *point = &data->segments[i].points[j];
+      point->x = PBL_DISPLAY_WIDTH / 2 + (point->x - center.x) * 3;
+      point->y = 294 + (point->y - center.y) * 3;
+    }
+  }
+#endif
   return base_layer;
 }
 

@@ -159,6 +159,9 @@ static const BlobDB s_blob_dbs[NumBlobDBs] = {
         .compact = watch_app_prefs_db_compact,
         .name = "watch_app_prefs_db",
       },
+#ifdef CONFIG_EINK_NO_HEALTH
+  [BlobDBIdHealth] = {.disabled = true},
+#else
   [BlobDBIdHealth] =
       {
         .init = health_db_init,
@@ -170,6 +173,7 @@ static const BlobDB s_blob_dbs[NumBlobDBs] = {
         .compact = health_db_compact,
         .name = "health_db",
       },
+#endif
   [BlobDBIdAppGlance] =
       {
         .init = app_glance_db_init,

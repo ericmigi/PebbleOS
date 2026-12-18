@@ -77,7 +77,11 @@ static void prv_base_layer_update_proc(Layer *layer, GContext *ctx) {
   const int w = layer->bounds.size.w;
   const int h = layer->bounds.size.h;
   const GPoint center = prv_circle_center(window);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  const int radius = 96;
+#else
   const int radius = h >= 200 ? 48 : 34;
+#endif
   const bool morphing = window->phase == CountdownPhase_Bar;
   const int header_y =
       WORKOUT_PICKER_HEADER_Y - (morphing ? interpolate_int16(window->progress, 0, 60) : 0);
@@ -106,8 +110,13 @@ static void prv_base_layer_update_proc(Layer *layer, GContext *ctx) {
   if (window->phase == CountdownPhase_Number && window->number == 0) {
     graphics_context_set_text_color(ctx, GColorBlack);
     graphics_draw_text(ctx, pbl_i18n_get("GO!", window),
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+                       fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
+                       GRect(center.x - radius, center.y - 36, 2 * radius, 72),
+#else
                        fonts_get_system_font(FONT_KEY_BITHAM_30_BLACK),
                        GRect(center.x - radius, center.y - 21, 2 * radius, 40),
+#endif
                        GTextOverflowModeFill, GTextAlignmentCenter, nullptr);
   } else if (window->phase == CountdownPhase_Number) {
     const char number[] = {'0' + window->number, '\0'};

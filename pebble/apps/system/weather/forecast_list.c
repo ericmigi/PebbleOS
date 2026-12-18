@@ -2361,11 +2361,7 @@ static void prv_canvas_draw_round_5day(Layer *layer, GContext *ctx) {
                            WX_PX(44)), // -2: LECO parks low
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, nullptr);
 #endif
-  char cond[32];
-  snprintf(cond, sizeof(cond), "%s",
-           (today->current_weather_phrase && today->current_weather_phrase[0])
-               ? today->current_weather_phrase
-               : "--");
+  const char *cond = s_list->condition_str[0];
   // Title-case (e.g. "Partly Cloudy") — Pebble reserves ALL CAPS for terse labels/units.
   // Condition matches the date: same font/size/weight, same baseline (date is on
   // the left under the icon, condition on the right under the temp).

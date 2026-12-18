@@ -107,9 +107,14 @@ static void prv_finish_initialization_cb(bool in_focus) {
 static void prv_initialize(void) {
   if (!activity_prefs_tracking_is_enabled()) {
     /// Health disabled text
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+    static const char *msg =
+        pbl_i18n_noop("To track steps, open Settings, then Health, and turn on Health Tracking.");
+#else
     static const char *msg = pbl_i18n_noop(
         "Track your steps, sleep, and more!"
         " Enable Pebble Health in the mobile app.");
+#endif
     health_tracking_ui_show_message(RESOURCE_ID_HEART_TINY, msg, true);
     return;
   }

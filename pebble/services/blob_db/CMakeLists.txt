@@ -10,7 +10,6 @@ set(sources
   endpoint.c
   endpoint2.c
   endpoint_private.c
-  health_db.c
   ios_notif_pref_db.c
   notif_db.c
   pin_db.c
@@ -24,5 +23,8 @@ set(sources
   watch_app_prefs_db.c
   weather_db.c
 )
+if(NOT CONFIG_EINK_NO_HEALTH)
+  list(APPEND sources health_db.c)
+endif()
 pbl_library()
 pbl_library_sources(${sources})

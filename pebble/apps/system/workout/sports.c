@@ -64,6 +64,7 @@ typedef struct {
 // App
 //
 
+#ifndef CONFIG_EINK_NO_HEALTH
 // Activity change callback
 static void prv_health_service_event_handler(HealthEventType event, void *context) {
   SportsAppData *sports_app_data = context;
@@ -72,7 +73,7 @@ static void prv_health_service_event_handler(HealthEventType event, void *contex
     ;
   }
 }
-
+#endif
 static void prv_sync_error_callback(DictionaryResult dict_error, AppMessageResult app_message_error,
                                     void *context) {
   PBL_LOG_DBG("Sports error! dict: %u, app msg: %u", dict_error, app_message_error);
@@ -84,7 +85,11 @@ static void prv_update_scrollable_metrics(SportsAppData *data) {
   int num_scrollable_metrics = 0;
   scrollable_metrics[num_scrollable_metrics++] = data->pace_speed_metric;
 
+#ifdef CONFIG_EINK_NO_HEALTH
+  const bool has_builtin_hrm = false;
+#else
   const bool has_builtin_hrm = activity_is_hrm_present() && activity_prefs_heart_rate_is_enabled();
+#endif
   if (has_builtin_hrm || data->supports_third_party_hr) {
     scrollable_metrics[num_scrollable_metrics++] = WorkoutMetricType_Hr;
   }
@@ -131,7 +136,9 @@ static void prv_sync_tuple_changed_callback(uint32_t key, const Tuple *new_tuple
       }
       if (!data->supports_third_party_hr) {
         data->supports_third_party_hr = true;
+#ifndef CONFIG_EINK_NO_HEALTH
         health_service_set_heart_rate_sample_period(0 /* interval_s */);
+#endif
         prv_update_scrollable_metrics(data);
       }
       data->current_bpm = new_tuple->value->uint8;
@@ -316,19 +323,25 @@ static void prv_init(void) {
   // overall reduce the sniff-mode latency at the expense of some power...
   app_comm_set_sniff_interval(SNIFF_INTERVAL_REDUCED);
 
+#ifndef CONFIG_EINK_NO_HEALTH
   health_service_set_heart_rate_sample_period(1 /* interval_s */);
   health_service_events_subscribe(prv_health_service_event_handler, data);
 
   activity_algorithm_enable_activity_tracking(false /* disable */);
+#endif
 }
 
 static void prv_deinit(void) {
   SportsAppData *data = app_state_get_user_data();
+#ifndef CONFIG_EINK_NO_HEALTH
   health_service_set_heart_rate_sample_period(0 /* interval_s */);
+#endif
   app_sync_deinit(&data->sync);
   app_free(data);
 
+#ifndef CONFIG_EINK_NO_HEALTH
   activity_algorithm_enable_activity_tracking(true /* enable */);
+#endif
 }
 
 ////////////////////

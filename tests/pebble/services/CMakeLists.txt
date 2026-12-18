@@ -399,7 +399,7 @@ pbl_clar_test(test_do_not_disturb
   OVERRIDES dummy_board
 )
 
-pbl_clar_test(test_weather_service
+set(weather_service_test_args
   MODULES settings time
   SOURCES
     tests/fakes/fake_rtc.c
@@ -409,12 +409,31 @@ pbl_clar_test(test_weather_service
   OVERRIDES dummy_board
 )
 
-pbl_clar_test(test_vibe
+pbl_clar_test(test_weather_service ${weather_service_test_args})
+pbl_clar_test(test_reader_weather_service
+  SOURCE test_weather_service.c
+  DEFINES CONFIG_PLATFORM_XTEINKX4PRO=1
+  ${weather_service_test_args}
+)
+
+set(vibe_test_sources
   SOURCES
     pebble/services/vibe_pattern/service.c
     pebble/applib/ui/vibes.c
     tests/fakes/fake_events.c
     tests/fakes/fake_rtc.c
+)
+
+pbl_clar_test(test_vibe ${vibe_test_sources})
+pbl_clar_test(test_reader_activity
+  SOURCES pebble/services/activity/unavailable.c
+  DEFINES CONFIG_EINK_NO_HEALTH=1
+  OVERRIDES dummy_board
+)
+
+pbl_clar_test(test_reader_vibe
+  DEFINES CONFIG_EINK_NO_VIBRATION=1
+  ${vibe_test_sources}
 )
 
 pbl_clar_test(test_vibe_intensity

@@ -52,6 +52,7 @@
 #include <pbl/services/voice/voice.h>
 #include <pbl/util/size.h>
 
+#ifndef CONFIG_EINK_NO_HEALTH
 // Minimum valid time: January 1, 2020 00:00:00 UTC (timestamp: 1577836800)
 // This represents the minimum time we consider valid for activity initialization
 #define MIN_VALID_TIME_TIMESTAMP 1577836800
@@ -85,7 +86,7 @@ static void prv_time_set_event_handler(PebbleEvent *e, void *context) {
 static bool prv_is_time_valid_for_activity_init(void) {
   return pbl_realtime() >= MIN_VALID_TIME_TIMESTAMP;
 }
-
+#endif
 void services_normal_early_init(void) {
   static struct pbl_fs_mount s_pfs_mount = {.mnt_point = "/", .ops = &pbl_fs_pfs_ops};
 #ifdef CONFIG_SDMMC_FATFS
@@ -116,6 +117,7 @@ void services_normal_init(void) {
 
   app_order_storage_init();
 
+#ifndef CONFIG_EINK_NO_HEALTH
   // Check if time is valid before initializing activity
   if (prv_is_time_valid_for_activity_init()) {
     activity_init();
@@ -130,7 +132,7 @@ void services_normal_init(void) {
     };
     event_service_client_subscribe(&s_time_event_info);
   }
-
+#endif
   notifications_init();
   alerts_init();
   send_text_service_init();
@@ -168,10 +170,12 @@ static struct ServiceRunLevelSetting s_runlevel_settings[] = {
     .set_enable_fn = alarm_service_enable_alarms,
     .enable_mask = R_LowPower | R_Stationary | R_Normal,
   },
+#ifndef CONFIG_EINK_NO_HEALTH
   {
     .set_enable_fn = activity_set_enabled,
     .enable_mask = R_Stationary | R_Normal,
   },
+#endif
   {
     .set_enable_fn = stationary_run_level_enable,
     .enable_mask = R_Stationary | R_Normal,

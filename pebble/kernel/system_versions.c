@@ -128,8 +128,12 @@ static void prv_send_watch_versions(struct pbl_pp_session *session) {
   versions_msg.capabilities.extended_notification_service = 1;
   versions_msg.capabilities.lang_pack_support = 1;
   versions_msg.capabilities.app_message_8k_support = 1;
+#ifndef CONFIG_EINK_NO_HEALTH
   versions_msg.capabilities.activity_insights_support = 1;
+#endif
+#ifndef CONFIG_EINK_NO_MIC
   versions_msg.capabilities.voice_api_support = 1;
+#endif
   versions_msg.capabilities.unread_coredump_support = 1;
 #ifdef APP_ID_SEND_TEXT
   versions_msg.capabilities.send_text_support = (APP_ID_SEND_TEXT != INSTALL_ID_INVALID) ? 1 : 0;
@@ -147,7 +151,9 @@ static void prv_send_watch_versions(struct pbl_pp_session *session) {
 #endif
   versions_msg.capabilities.continue_fw_install_across_disconnect_support = 1;
   versions_msg.capabilities.smooth_fw_install_progress_support = 1;
+#ifndef CONFIG_EINK_NO_VIBRATION
   versions_msg.capabilities.custom_vibe_pattern_support = 1;
+#endif
   versions_msg.capabilities.blob_db_version_support = 1;
   versions_msg.capabilities.weather_db_v4_support = 1;
   versions_msg.capabilities.weather_db_sized_records_support = 1;
@@ -169,7 +175,7 @@ static void prv_send_watch_versions(struct pbl_pp_session *session) {
   resource_version_to_network_endian(&versions_msg.system_resources_version);
 
   versions_msg.is_unfaithful = bt_settings_is_unfaithful();
-#if !defined(CONFIG_RECOVERY_FW)
+#if !defined(CONFIG_RECOVERY_FW) && !defined(CONFIG_EINK_NO_HEALTH)
   versions_msg.activity_insights_version = pbl_be16_make(activity_insights_settings_get_version());
 #endif
 

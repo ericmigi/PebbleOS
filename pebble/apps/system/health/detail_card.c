@@ -13,6 +13,7 @@
 #include <applib/app_malloc.h>
 #include <applib/pbl_std/pbl_std.h>
 #include <applib/platform.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <kernel/events.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
@@ -33,12 +34,12 @@
 #define CHART_HEADING_GAP (2)
 
 #ifdef CONFIG_PLATFORM_XTEINKX4PRO
-#define RECT_PADDING         18
+#define RECT_PADDING         12
 #define RECT_HEADING_HEIGHT  108
 #define RECT_SUBTITLE_HEIGHT 54
-#define RECT_ZONE_HEIGHT     61
-#define ZONE_BAR_DY          47
-#define ZONE_BAR_HEIGHT      14
+#define RECT_ZONE_HEIGHT     54
+#define ZONE_BAR_DY          41
+#define ZONE_BAR_HEIGHT      13
 #define HEADING_LABEL_HEIGHT 36
 #define HEADING_VALUE_PAD    38
 #elif defined(HEALTH_DETAIL_TALL_RECT)
@@ -585,6 +586,13 @@ static void prv_dark_mode_change_handler(PebbleEvent *event, void *context) {
 #endif
 }
 
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+static void prv_title_update(Layer *layer, GContext *ctx) {
+  menu_cell_draw_reader_header(ctx, layer, layer->bounds.size.w, pbl_i18n_get("Health", layer));
+  pbl_i18n_free_all(layer);
+}
+#endif
+
 HealthDetailCard *health_detail_card_create(const HealthDetailCardConfig *config) {
   HealthDetailCard *detail_card = app_zalloc_check(sizeof(HealthDetailCard));
   window_init(&detail_card->window, WINDOW_NAME("Health Detail Card"));
@@ -625,7 +633,13 @@ HealthDetailCard *health_detail_card_create(const HealthDetailCardConfig *config
   content_indicator_init(&detail_card->up_indicator);
 
   prv_configure_content_indicators(detail_card);
-#else  // PBL_RECT
+#else // PBL_RECT
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_init(&detail_card->title, &GRect(0, 0, window_frame.size.w, READER_MENU_HEADER_HEIGHT));
+  layer_set_update_proc(&detail_card->title, prv_title_update);
+  layer_add_child(&detail_card->window.layer, &detail_card->title);
+  window_frame = grect_inset(window_frame, GEdgeInsets(READER_MENU_HEADER_HEIGHT, 0, 0, 0));
+#endif
   // setup scroll layer
   scroll_layer_init(&detail_card->scroll_layer, &window_frame);
   scroll_layer_set_click_config_onto_window(&detail_card->scroll_layer, &detail_card->window);
@@ -666,6 +680,9 @@ void health_detail_card_destroy(HealthDetailCard *detail_card) {
   content_indicator_deinit(&detail_card->up_indicator);
 #else
   scroll_layer_deinit(&detail_card->scroll_layer);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  layer_deinit(&detail_card->title);
+#endif
 #endif
   pbl_i18n_free_all(detail_card);
   app_free(detail_card);

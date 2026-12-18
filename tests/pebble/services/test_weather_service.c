@@ -7,6 +7,7 @@
 
 #include <pbl/fs/fs.h>
 #include <pbl/kernel/mutex.h>
+#include <pbl/kernel/time.h>
 #include <pbl/pp/protocol.h>
 #include <pbl/services/blob_db/weather_db.h>
 #include <pbl/services/weather/weather_service.h>
@@ -254,4 +255,42 @@ void test_weather_service__default_forecast_survives_a_record_growing_mid_read(v
   cl_assert_equal_s(forecast->current_weather_phrase, phrase);
   weather_service_destroy_default_forecast(forecast);
   pbl_free(grown);
+}
+
+void test_weather_service__reader_glance_prefers_fresh_reading_then_hourly_forecast(void) {
+  const WeatherDBKey *key = weather_shared_data_get_key(0);
+  WeatherDBEntry *entry = weather_shared_data_get_entry(0);
+  entry->today_hourly_count = WEATHER_DB_HOURLY_COUNT;
+  memset(entry->today_hourly_weather_type, WeatherType_CloudyDay, WEATHER_DB_HOURLY_COUNT);
+  memset(entry->today_hourly_temp, 11, WEATHER_DB_HOURLY_COUNT);
+  cl_assert_equal_i(0, weather_db_insert((uint8_t *)key, sizeof(*key), (uint8_t *)entry,
+                                         weather_shared_data_get_entry_size(0)));
+  weather_service_init();
+  WeatherLocationForecast *forecast = weather_service_create_default_forecast();
+  cl_assert(forecast);
+  prv_assert_forecast_equal(forecast, &s_forecasts[0]);
+  weather_service_destroy_default_forecast(forecast);
+
+  // The local hour changes with no new phone sync.
+  pbl_realtime_set(entry->last_update_time_utc + 3600);
+  forecast = weather_service_create_default_forecast();
+  cl_assert(forecast);
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  cl_assert_equal_i(WeatherType_CloudyDay, forecast->current_weather_type);
+  cl_assert_equal_i(11, forecast->current_temp);
+  cl_assert(strcmp(forecast->current_weather_phrase, s_forecasts[0].current_weather_phrase));
+#else
+  prv_assert_forecast_equal(forecast, &s_forecasts[0]);
+#endif
+  weather_service_destroy_default_forecast(forecast);
+
+  // A replacement record without hourly data must discard the previous series.
+  entry->today_hourly_count = 0;
+  cl_assert_equal_i(0, weather_db_insert((uint8_t *)key, sizeof(*key), (uint8_t *)entry,
+                                         weather_shared_data_get_entry_size(0)));
+  weather_service_init();
+  forecast = weather_service_create_default_forecast();
+  cl_assert(forecast);
+  prv_assert_forecast_equal(forecast, &s_forecasts[0]);
+  weather_service_destroy_default_forecast(forecast);
 }

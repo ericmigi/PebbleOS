@@ -329,6 +329,10 @@ uint32_t vibes_get_time_since_last_vibe_ms(void) {
 }
 
 bool prv_vibe_pattern_enqueue_step_raw(uint32_t duration_ms, int32_t strength) {
+#ifdef CONFIG_EINK_NO_VIBRATION
+  // Keep the SDK entry points but never allocate steps or arm a timer for a simulated motor.
+  return false;
+#endif
   pbl_mutex_lock(&s_vibe_pattern_mutex, PBL_FOREVER);
 
   if (s_pattern_in_progress ||

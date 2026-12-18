@@ -76,7 +76,15 @@ static void prv_render_activity_type(GContext *ctx, Layer *layer, const char *na
     graphics_context_set_stroke_color(ctx, color);
     graphics_draw_circle(ctx, center, 4);
   }
+#ifdef CONFIG_PLATFORM_XTEINKX4PRO
+  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_draw_text(ctx, pbl_i18n_get("Tap to start", layer),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(0, footer_y + 126, w, 56), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentCenter, nullptr);
+#else
   workout_draw_select_indicator(ctx, layer->bounds.size);
+#endif
   pbl_i18n_free_all(layer);
 }
 

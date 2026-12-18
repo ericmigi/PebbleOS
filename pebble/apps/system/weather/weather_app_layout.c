@@ -13,6 +13,7 @@
 #include <pbl/kernel/compiler.h>
 
 #include <applib/graphics/gdraw_command_transforms.h>
+#include <applib/ui/menu_cell_layer.h>
 #include <shell/prefs.h>
 
 #define WEATHER_APP_LAYOUT_TOP_PADDING PBL_IF_RECT_ELSE(4, 0)
@@ -1047,10 +1048,19 @@ static void prv_draw_top_rows(const WeatherAppLayout *layout, GPoint *off, int c
     GColor fg = system_theme_get_fg_color();
     graphics_context_set_text_color(ctx, fg);
     graphics_context_set_stroke_color(ctx, fg);
-    prv_reader_line(ctx, t->label, layout->location_font, GRect(x, y + 12, w, 60));
+    menu_cell_draw_reader_back(ctx, nullptr, GPoint(off->x, y), fg);
+    prv_reader_line(ctx, t->label, layout->location_font,
+                    GRect(off->x + READER_BACK_WIDTH, y, cw - READER_BACK_WIDTH - 12, 72));
     graphics_draw_line(ctx, GPoint(x, y + 82), GPoint(x + w, y + 82));
-    prv_reader_line(ctx, t->temp, fonts_get_system_font(FONT_KEY_LECO_60_NUMBERS_AM_PM),
-                    GRect(x, y + 108, w - 80, 80));
+    const GFont digits = fonts_get_system_font(FONT_KEY_LECO_60_NUMBERS_AM_PM);
+    const GRect box = GRect(x, y + 108, w - 116, 80);
+    prv_reader_line(ctx, t->temp, digits, box);
+    if (t->temp && t->temp[0]) {
+      const GSize size = graphics_text_layout_get_content_size(
+          t->temp, digits, box, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+      prv_reader_line(ctx, prv_is_imperial() ? "F" : "C", layout->high_low_phrase_font,
+                      GRect(x + size.w + 4, y + 100, 36, 60));
+    }
     prv_reader_line(ctx, t->highlow, layout->high_low_phrase_font, GRect(x, y + 183, w, 48));
     prv_reader_line(ctx, t->phrase, layout->tomorrow_font, GRect(x, y + 245, w, 42));
     prv_reader_line(ctx, t->desc, layout->metrics_value_font, GRect(x, y + 295, w, 120));
