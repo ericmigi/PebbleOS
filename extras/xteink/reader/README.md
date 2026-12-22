@@ -52,6 +52,9 @@ export PBL_CROSSPOINT=/tmp/reader-sim/crosspoint/.pio/build/simulator_x4_pro/pro
 
 The native PebbleOS launcher spawns the simulator and returns when it exits.
 Set PBL_CROSSPOINT to the simulator_picco executable to use the Picco profile.
+
+For the 540 × 960 LilyGO build, use `--sim --t5` in a separate output directory.
+See the [T5 paired emulator instructions](../../../boards/lilygo_t5_s3_pro/README.md#crosspoint).
 For a stock reference use the same pinned CrossPoint and simulator with only
 the GfxRenderer displayWindow compatibility hunk applied. The regression test
 uses a temporary directory, runs stock and both port profiles, checks the

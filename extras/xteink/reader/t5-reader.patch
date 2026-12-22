@@ -1,0 +1,19 @@
+--- a/src/CrossPointSettings.h
++++ b/src/CrossPointSettings.h
+@@ -337,3 +337,3 @@
+   uint8_t refreshFrequency = REFRESH_15;
+-  uint8_t hyphenationEnabled = 0;
++  uint8_t hyphenationEnabled = 1;
+
+@@ -343,3 +343,3 @@
+   static constexpr uint8_t SCREEN_MARGIN_STEP = 5;
+-  uint8_t screenMargin = SCREEN_MARGIN_MIN;
++  uint8_t screenMargin = 20;
+   // OPDS download destination folder ("" = SD root). Global; edited from the
+@@ -416,4 +416,4 @@
+   // Which gestures turn the page in each direction (PAGE_TURN_GESTURE).
+-  uint8_t pageTurnGesture = SWIPE_ONLY;
+-  uint8_t previousPageGesture = SWIPE_ONLY;
++  uint8_t pageTurnGesture = TAP_AND_SWIPE;
++  uint8_t previousPageGesture = TAP_AND_SWIPE;
+   // Reader menu open gesture (SHOW_READER_MENU: off / center tap / bottom-edge

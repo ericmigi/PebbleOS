@@ -172,7 +172,7 @@ static void prv_worker(void *unused) {
     id = next;
     if (id != -1) {
       x = f.pts[chosen].x * 8 / 9;
-      y = PBL_MAX(0, f.pts[chosen].y - 60) * 8 / 9;
+      y = f.pts[chosen].y * 5 / 6;
       pbl_touch_report(&s_dev->touch, true, x, y);
     }
   }

@@ -13,3 +13,5 @@ bool t5_button(bool home, bool pressed);
 int t5_lab_phase(void);
 int t5_lab_scrub(void);
 void t5_lab_drive(int step, int gate, uint32_t *black, uint32_t *white);
+
+const int8_t *t5_noise(void);

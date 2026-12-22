@@ -161,6 +161,12 @@ static void prv_sorted_add(AppMenuDataSource *source, AppMenuNode *menu_node) {
   }
 #endif
 
+#ifdef CONFIG_DISPLAY_T5
+  if (menu_node->install_id == APP_ID_INK_DEMO &&
+      menu_node->storage_order == AppMenuStorageOrder_NoOrder) {
+    menu_node->storage_order = AppMenuStorageOrder_InkDemo;
+  }
+#endif
   source->list = (AppMenuNode *)list_sorted_add(&source->list->node, &menu_node->node,
                                                 prv_app_node_comparator, true /* ascending */);
 }

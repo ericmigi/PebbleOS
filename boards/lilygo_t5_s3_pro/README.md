@@ -2,8 +2,8 @@
 
 Experimental PebbleOS reader target for the 540 × 960 ED047TC1 and GT911.
 The native board runs the PebbleOS launcher, compositor and shell. The same
-pulse scheduler runs on both boards. SDL integrates the pulses into four
-simulated shades. This does not predict optical ghosting, panel safety,
+pulse scheduler runs on both boards. SDL estimates luminance from the simulated drive
+history and measured T5 reference levels. This does not predict optical ghosting, panel safety,
 touch sensitivity or ESP32-S3 throughput.
 
 ## Native reader
@@ -20,17 +20,68 @@ Use a separate native flash image for this board. The native target boots
 with a fresh image. The console can also launch Motion, Vortex, Waterfall
 and Drifting Digits with `app launch -103` through `app launch -106`.
 
-The top strip selects Type, Read, Draw, Move, Drive or Play. Tap the active
-tab again to return to the OS. Tap during playback to stop. The keyboard
-sends only to local demo chat. The reader uses a 480 × 800 logical surface
-scaled by 9/8 below the strip. The T5 keyboard calibration also applies to
-PebbleOS chat and typed replies. Calibrate uses 24 targets and keeps the
-result until reboot. The default is the measured four-zone profile.
+Open **Apps > Ink Demo** for Type, Read, Draw, Move, Drive and Play. Use
+the back arrow or tap the selected tab to leave. Tap anywhere to stop Play.
+The demo keyboard sends only to local chat. The 480 × 800 OS surface fills
+540 × 960, with the inverse transform for touch. The T5 keyboard calibration
+also applies to PebbleOS chat and typed replies. Calibrate uses 24 targets
+and keeps the result until reboot. The default is the measured four-zone
+profile.
+
+### CrossPoint
+
+For the paired macOS emulator, use the [reader build prerequisites](../../extras/xteink/reader/README.md)
+and an isolated build directory. The build exports pinned reader and simulator
+sources and applies T5-specific patches there. Place EPUBs under the output
+directory's `data/` folder before starting the pair.
+
+```sh
+python extras/xteink/reader/build.py /tmp/t5-reader --sim --t5
+/tmp/t5-reader/run-t5
+```
+
+Open **Apps > CrossPoint** or **Read** on TicToc. Tap the page edge or swipe
+to turn pages. Tap the center for the reader menu. Escape goes back. Closing
+the reader returns to PebbleOS. Reader preferences and progress stay in
+`data/`. The native reader uses its own display backend and text antialiasing.
+Ink Demo's Read tab is a motion test, separate from the EPUB reader. The T5
+hardware image does not include a CrossPoint firmware port.
+
+To exercise both launch paths, tap and swipe page turns, and compare
+resumed pages on disposable storage, use a local copy of the
+[Treasure Island EPUB](https://www.gutenberg.org/ebooks/120).
+
+```sh
+python extras/xteink/reader/smoke.py --t5 /tmp/t5-reader /path/to/treasure.epub
+```
+
+### Selective grayscale
+
+Tap **Settings > Display > Grayscale** to cycle modes for this boot.
+**Refresh Screen** forces a cleaning cycle and redraws the current page.
+
+- **Auto** shows a monochrome preview during changes. After motion settles,
+  area filtering computes 16 target tones. Blue noise mixes five optical
+  reference levels (0, 79, 158, 213 and 255). The driver sends up to two
+  reverse pulses at intermediate pixels. The 16 shades are patch averages.
+- **Black and white** skips refinement.
+- **Fast** skips area filtering and spatial mixing. It preserves up to four
+  source tones from the compositor.
+
+The scanner can interrupt refinement between 32-row strips. Before switching
+away from a shaded frame, it reverses any correction pulses already sent.
+Ink Demo uses its own full-resolution waveforms. The approach follows
+[Caster's motion and grayscale stages](https://github.com/Modos-Labs/Caster/blob/2f714ab7c217e6441c46cfd647764d9a74967aec/rtl/pixel_processing.v).
+Pulse counts and settling times are specific to this experiment.
 
 Console examples:
 
 ```text
-t5demo type
+t5grey auto
+t5grey fast
+t5grey mono
+t5grey auto
+app launch -108
 t5tap 324 757
 t5tap 324 757 1
 t5tap 324 757 0
@@ -42,7 +93,9 @@ t5demo os
 
 The optional final argument to t5tap holds or releases a contact. Coordinates
 are physical pixels. Both t5tap and SDL mouse events feed the input queue.
-t5ink counts scans including clean cycles. last84_ms measures one uninterrupted
+Run t5grey without arguments for the last pass's target tone count,
+corrected pixel count and cumulative passes. t5ink counts scans including
+clean cycles. last84_ms measures one uninterrupted
 group of 84 scans. It is not an application frame rate.
 
 ## Bench and hardware

@@ -30,6 +30,9 @@ typedef enum AppMenuStorageOrder {
   AppMenuStorageOrder_ReaderDefaultOrder,
 #endif
 
+#ifdef CONFIG_DISPLAY_T5
+  AppMenuStorageOrder_InkDemo,
+#endif
   AppMenuStorageOrderGeneralOrderOffset
 } AppMenuStorageOrder;
 

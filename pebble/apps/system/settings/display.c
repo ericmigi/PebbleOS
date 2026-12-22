@@ -15,6 +15,8 @@
 #include <pbl/drivers/backlight.h>
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
 #include <pbl/drivers/display/ssd1677.h>
+#elif defined(CONFIG_DISPLAY_T5)
+#include <pbl/drivers/display/t5.h>
 #endif
 #include <pbl/i18n/i18n.h>
 #include <pbl/kernel/fatal.h>
@@ -685,6 +687,9 @@ enum SettingsDisplayItem {
 #endif
 #if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
   SettingsDisplayRefresh,
+#elif defined(CONFIG_DISPLAY_T5)
+  SettingsDisplayRefresh,
+  SettingsDisplayGrey,
 #endif
   SettingsDisplayBacklight,
   SettingsDisplayBacklightSettings,
@@ -757,6 +762,13 @@ static void prv_display_select_click_cb(SettingsCallbacks *context, uint16_t row
     case SettingsDisplayRefresh:
       ssd1677_fast_request_clean();
       return;
+#elif defined(CONFIG_DISPLAY_T5)
+    case SettingsDisplayRefresh:
+      t5_refresh();
+      return;
+    case SettingsDisplayGrey:
+      t5_set_grey_mode((t5_grey_mode() + 1) % 3);
+      break;
 #endif
     case SettingsDisplayBacklight:
       prv_preset_menu_push((SettingsDisplayData *)context);
@@ -824,7 +836,23 @@ static void prv_display_draw_row_cb(SettingsCallbacks *context, GContext *ctx,
     }
 #endif
 #endif
-#if defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)
+#ifdef CONFIG_DISPLAY_T5
+    case SettingsDisplayGrey:
+      title = pbl_i18n_noop("Grayscale");
+      switch (t5_grey_mode()) {
+        case T5_AUTO:
+          subtitle = pbl_i18n_noop("Auto · 16 tones");
+          break;
+        case T5_FAST:
+          subtitle = pbl_i18n_noop("Fast · 4 tones");
+          break;
+        case T5_MONO:
+          subtitle = pbl_i18n_noop("Black and white");
+          break;
+      }
+      break;
+#endif
+#if (defined(CONFIG_READER_GREY) && defined(CONFIG_DISPLAY_SSD1677)) || defined(CONFIG_DISPLAY_T5)
     case SettingsDisplayRefresh:
       title = pbl_i18n_noop("Refresh Screen");
       subtitle = pbl_i18n_noop("Clear ghosting");

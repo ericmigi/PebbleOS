@@ -25,6 +25,7 @@ static int s_width;
 static int s_height;
 static uint8_t *s_mask;
 static bool s_dirty;
+static bool s_grey;
 static bool s_sunlight;
 
 static int s_scale = 1;
@@ -71,7 +72,9 @@ static void prv_convert(void) {
   for (int y = 0; y < s_height; y++) {
     for (int x = 0; x < s_width; x++) {
       int i = y * s_width + x;
-      s_fb[i] = prv_masked(x, y) ? 0xff000000u : prv_argb2222_to_argb8888(s_raw[i]);
+      uint32_t color =
+          s_grey ? (0xff000000u | s_raw[i] * 0x10101u) : prv_argb2222_to_argb8888(s_raw[i]);
+      s_fb[i] = prv_masked(x, y) ? 0xff000000u : color;
     }
   }
   s_dirty = true;
@@ -94,12 +97,20 @@ void display_sdl_bottom_set_geometry(int width, int height, const uint8_t *mask)
   pthread_mutex_unlock(&s_lock);
 }
 
-void display_sdl_bottom_update(const uint8_t *fb) {
+static void prv_update(const uint8_t *fb, bool grey) {
   pthread_mutex_lock(&s_lock);
+  s_grey = grey;
   memcpy(s_raw, fb, s_width * s_height);
   prv_convert();
   pthread_mutex_unlock(&s_lock);
   posix_host_wake();
+}
+
+void display_sdl_bottom_update(const uint8_t *fb) {
+  prv_update(fb, false);
+}
+void display_sdl_bottom_update_grey(const uint8_t *fb) {
+  prv_update(fb, true);
 }
 
 // Main thread.

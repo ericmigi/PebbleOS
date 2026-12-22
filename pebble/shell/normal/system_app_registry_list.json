@@ -748,6 +748,14 @@
       "md_fn": "quick_launch_nothing_get_app_info"
     },
     {
+      "id": -108,
+      "enum": "INK_DEMO",
+      "md_fn": "ink_demo_get_app_info",
+      "ifdefs": [
+        "CONFIG_DISPLAY_T5"
+      ]
+    },
+    {
       "id": -107,
       "enum": "CROSSPOINT",
       "md_fn": "crosspoint_get_app_info",

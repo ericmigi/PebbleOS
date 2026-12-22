@@ -15,6 +15,9 @@
 #include <applib/app_timer.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/window.h>
+#ifdef CONFIG_DISPLAY_T5
+#include <applib/ui/dialogs/simple_dialog.h>
+#endif
 #include <spawn.h>
 #include <sys/wait.h>
 
@@ -36,6 +39,16 @@ static void prv_main(void) {
   char *argv[] = {program, nullptr};
   if (!program || posix_spawn(&s_child, program, nullptr, nullptr, argv, environ)) {
     PBL_LOG_ERR("Set PBL_CROSSPOINT to the CrossPoint simulator executable");
+#ifdef CONFIG_DISPLAY_T5
+    SimpleDialog *notice = simple_dialog_create("CrossPoint");
+    if (notice) {
+      Dialog *dialog = simple_dialog_get_dialog(notice);
+      dialog_set_text(dialog, "CrossPoint unavailable. Start the paired emulator with run-t5.");
+      dialog_set_timeout(dialog, 5000);
+      app_simple_dialog_push(notice);
+      app_event_loop();
+    }
+#endif
     return;
   }
   Window *window = window_create();

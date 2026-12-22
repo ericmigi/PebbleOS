@@ -42,7 +42,7 @@ static void prv_work(struct pbl_work *work) {
     pbl_irq_unlock();
     gt911_frame_t f = {.ts_us = pbl_uptime_ms() * 1000, .count = e.pressed, .pts = {{0, e.x, e.y}}};
     if (!t5_input(f) && s_enabled)
-      pbl_touch_report(SDL_TOUCH, e.pressed, e.x * 8 / 9, PBL_MAX(0, e.y - 60) * 8 / 9);
+      pbl_touch_report(SDL_TOUCH, e.pressed, e.x * 8 / 9, e.y * 5 / 6);
   }
 }
 static PBL_WORK_DEFINE(s_input, prv_work);

@@ -32,7 +32,12 @@ def main():
         "--source", type=Path, default=ROOT.parent / "crosspoint-reader"
     )
     parser.add_argument("--sim", action="store_true")
+    parser.add_argument(
+        "--t5", action="store_true", help="Build the native T5 simulator pair"
+    )
     args = parser.parse_args()
+    if args.t5 and not args.sim:
+        parser.error("The T5 reader port is native only")
     out = args.out.resolve()
     tree = out / "crosspoint"
     tree.mkdir(parents=True, exist_ok=True)
@@ -68,6 +73,28 @@ def main():
             )
         )
         targets = {"simulator_x4_pro": "native_xteinkx4pro", "simulator_picco": None}
+        if args.t5:
+            # The exported reader copy is disposable. Preserve user settings
+            # on the simulated SD card across rebuilds.
+            subprocess.run(
+                ["git", "apply", "--no-index", HERE / "t5-reader.patch"],
+                cwd=tree,
+                check=True,
+            )
+            profile = out / "t5-profile"
+            export(sim, SIM, profile)
+            subprocess.run(
+                ["git", "apply", "--no-index", HERE / "t5-sim.patch"],
+                cwd=profile,
+                check=True,
+            )
+            ini = ini.replace(
+                "simulator=https://github.com/crosspoint-reader/crosspoint-simulator",
+                "simulator=file://../t5-profile",
+            )
+            ini = ini.replace("simulator_x4_pro", "simulator_t5")
+            (tree / "platformio.local.ini").write_text(ini)
+            targets = {"simulator_t5": "native_lilygo_t5_s3_pro"}
     subprocess.run(
         ["pio", "run", *[item for env in targets for item in ("-e", env)]],
         cwd=tree,
@@ -94,6 +121,17 @@ def main():
             check=True,
         )
         subprocess.run(["cmake", "--build", build], check=True)
+        if args.t5:
+            (out / "data").mkdir(exist_ok=True)
+            run = out / "run-t5"
+            run.write_text("""#!/bin/sh
+set -eu
+root=$(cd "$(dirname "$0")" && pwd)
+export PBL_CROSSPOINT="$root/crosspoint/.pio/build/simulator_t5/program"
+export CROSSPOINT_SIM_SD="$root/data"
+exec "$root/native_lilygo_t5_s3_pro/pebbleos" -f "$root/t5-flash.bin" "$@"
+""")
+            run.chmod(0o755)
         if not args.sim:
             if (cp / "firmware.bin").stat().st_size > 0x500000:
                 raise ValueError("Reader exceeds flash partition")

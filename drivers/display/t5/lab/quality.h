@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 // Caster 2f714ab Fast Grey, from the bench. One step per physical scan.

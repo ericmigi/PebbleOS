@@ -8,7 +8,7 @@ mainmenu "Pebble Firmware Configuration"
 # file cannot express. Anything else belongs in prj*.conf or boards/*.conf.
 
 config CROSSPOINT_READER
-    def_bool y if "$(BOARD_VARIANT)" = "reader" && SHELL_NORMAL
+    def_bool y if (BOARD_NATIVE_LILYGO_T5_S3_PRO || "$(BOARD_VARIANT)" = "reader") && SHELL_NORMAL
 
 config X4_READER_OTA
     bool "X4 Pro developer OTA with trial boot"

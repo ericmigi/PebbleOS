@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check a stock X4 Pro, PebbleOS X4 Pro, Picco, stock X4 Pro SD round trip."""
+"""Check X4 Pro and Picco SD round trips or a paired T5 reader build."""
 
 import argparse
 import os
@@ -24,9 +24,11 @@ def run_reader(program, env, script, shot):
     return re.findall(rb"Progress saved: spine=(\d+) offset=(\d+) page=(\d+)", output)
 
 
-def launch_from_pebble(root, env, folder, port, *, from_home):
+def launch_from_pebble(root, env, folder, port, *, from_home, t5=False):
     # The native Reader returns to the caller when its child exits.
-    sim = root / "crosspoint/.pio/build/simulator_x4_pro/program"
+    profile = "simulator_t5" if t5 else "simulator_x4_pro"
+    sim = root / "crosspoint/.pio/build" / profile / "program"
+    board = "native_lilygo_t5_s3_pro" if t5 else "native_xteinkx4pro"
     script = "1000:SHOT:resume.bmp;1600:BACK;2800:BACK;5000:QUIT"
     if from_home:
         commands = (
@@ -39,8 +41,13 @@ def launch_from_pebble(root, env, folder, port, *, from_home):
     else:
         commands = ("button click 2", "app launch -107", "app active")
         caller = b"Launcher"
+    if t5:
+        # Exercise the actual 540x960 touch transform for both entry points.
+        tap = "t5tap 448 872" if from_home else "t5tap 170 231"
+        prefix = ("app launch -69", "app active") if from_home else ()
+        commands = (*prefix, tap + " 1", tap + " 0", "app active")
     cmd = [
-        root / "native_xteinkx4pro/pebbleos",
+        root / board / "pebbleos",
         "-f",
         "test.flash",
         "-c",
@@ -62,7 +69,7 @@ def launch_from_pebble(root, env, folder, port, *, from_home):
             with socket.create_connection(("localhost", port), timeout=2) as sock:
                 for command in commands:
                     sock.sendall((command + "\r\n").encode())
-                    time.sleep(0.7)
+                    time.sleep(0.12 if command.endswith(" 1") else 0.7)
                 time.sleep(4)
                 sock.sendall(b"app active\r\n")
                 time.sleep(0.5)
@@ -81,12 +88,15 @@ def launch_from_pebble(root, env, folder, port, *, from_home):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
-    parser.add_argument("stock", type=Path)
+    parser.add_argument("stock", type=Path, nargs="?")
+    parser.add_argument("--t5", action="store_true")
     parser.add_argument("epub", type=Path)
     parser.add_argument("--port", type=int, default=19642)
     args = parser.parse_args()
     root = args.build.resolve()
-    stock = args.stock.resolve()
+    if not args.t5 and not args.stock:
+        parser.error("The X4 Pro test needs a stock reader executable")
+    stock = args.stock.resolve() if args.stock else None
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         card = folder / "sd"
@@ -94,6 +104,28 @@ def main():
         shutil.copy2(args.epub, card / "Treasure Island.epub")
         os.chdir(folder)
         env = dict(os.environ, SDL_VIDEODRIVER="dummy", CROSSPOINT_SIM_SD=str(card))
+        if args.t5:
+            sim = root / "crosspoint/.pio/build/simulator_t5/program"
+            pages = run_reader(
+                sim,
+                env,
+                "1000:ENTER;1800:ENTER;3300:DOWN;4200:TAP:468,500;"
+                "4900:SWIPE:70,480,470,480,240;5700:SHOT:page.bmp;6300:BACK;7100:QUIT",
+                Path("page.bmp"),
+            )
+            if len(pages) < 4 or pages[-1] != pages[-3] or pages[-2] == pages[-1]:
+                raise RuntimeError(f"T5 page turns failed: {pages}")
+            for from_home in (False, True):
+                Path("resume.bmp").unlink(missing_ok=True)
+                launch_from_pebble(
+                    root, env, folder, args.port, from_home=from_home, t5=True
+                )
+                if not from_home:
+                    Path("resume.bmp").rename("apps.bmp")
+            if Path("apps.bmp").read_bytes() != Path("resume.bmp").read_bytes():
+                raise RuntimeError("T5 Apps and Home resumed different pages")
+            print("T5 tap, swipe, Apps and Home resume passed", pages[-1])
+            return
         initial = run_reader(
             stock,
             env,

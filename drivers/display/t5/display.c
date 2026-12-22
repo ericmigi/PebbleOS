@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "grey.h"
 #include "lab/lab.h"
 #include "motion.h"
 #include "panel.h"
@@ -9,6 +10,7 @@
 #include <string.h>
 
 #include <pbl/drivers/display.h>
+#include <pbl/drivers/display/t5.h>
 #include <pbl/drivers/touch/t5.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/mutex.h>
@@ -30,9 +32,16 @@ int t5_bus_init(struct pbl_i2c_dev io);
 
 // Physical target in gate order. The compositor can submit during a scan.
 struct frame {
-  uint32_t bits[T5_COUNT], grey[T5_COUNT];
+  uint32_t bits[T5_COUNT], grey[2][T5_COUNT];
 };
-static struct frame *s_next, *s_front;
+static struct frame *s_front;
+static struct {
+  uint32_t bits[T5_COUNT];
+  uint8_t ink[800][480];
+} *s_next;
+static enum t5_quality s_quality = T5_AUTO;
+static atomic_uint s_refines, s_tones, s_graded;
+
 static struct t5_motion *s_history;
 static struct t5_planes *s_planes;
 static struct pbl_thread s_thread;
@@ -71,8 +80,9 @@ void t5_prepare(int gate, struct t5_row *out) {
     uint32_t goal = s_front->bits[idx];
     if (s_correct) {
       uint32_t reverse = s_correct > 0 ? ~goal : goal;
-      out->black[i] = reverse & s_front->grey[idx];
-      out->white[i] = ~reverse & s_front->grey[idx];
+      const uint32_t mask = s_front->grey[abs(s_correct) - 1][idx];
+      out->black[i] = reverse & mask;
+      out->white[i] = ~reverse & mask;
       continue;
     }
     struct t5_motion *s = &s_history[idx];
@@ -93,9 +103,65 @@ static bool prv_scan(void) {
   return true;
 }
 
+// Called after the fast preview settles. The scanner owns s_front. Release
+// the input lock between strips so a finger can interrupt the conversion.
+// No strip reaches the panel until the whole pass has succeeded.
+static bool prv_refine(void) {
+  const int8_t *noise = t5_noise();
+  unsigned tones = 0, count = 0;
+  for (int y = 0; y < T5_H; y += 32) {
+    if (y) {
+      pbl_mutex_unlock(&s_lock);
+      pbl_mutex_lock(&s_lock, PBL_FOREVER);
+      if (s_pending || s_lab_dirty || !s_enabled || s_clean)
+        return false;
+    }
+    uint32_t dark[T5_W] = {0}, first[T5_W] = {0}, second[T5_W] = {0};
+    for (int bit = 0; bit < 32; bit++) {
+      int py = y + bit, sy = py * 5 / 6;
+      int dy = py * 5 % 6 - 1;
+      if (dy < 0)
+        dy = 0;
+      const uint8_t *row = s_next->ink[sy], *next = dy ? s_next->ink[sy + 1] : row;
+      for (int x = 0; x < T5_W; x++) {
+        unsigned level;
+        if (s_quality == T5_FAST) {
+          unsigned ink = row[x * 8 / 9];
+          level = ink == 0 ? 4 : ink == 1 ? 3 : ink == 2 ? 1 : 0;
+          tones |= 1u << (15 - ink * 5);
+        } else {
+          unsigned tone = t5_luminance(row, next, x, dy);
+          tones |= 1u << tone;
+          level = t5_anchor(tone, 128 + noise[(py & 63) * 64 + (x & 63)]);
+        }
+        uint32_t mask = 1u << bit;
+        if (level <= 2)
+          dark[x] |= mask;
+        if (level && level != 4) {
+          first[x] |= mask;
+          if (level != 1)
+            second[x] |= mask;
+          ++count;
+        }
+      }
+    }
+    for (int x = 0; x < T5_W; x++) {
+      int i = (T5_W - 1 - x) * T5_WORDS + y / 32;
+      s_front->bits[i] = dark[x];
+      s_front->grey[0][i] = first[x];
+      s_front->grey[1][i] = second[x];
+    }
+  }
+  s_tones = __builtin_popcount(tones);
+  s_graded = count;
+  ++s_refines;
+  return true;
+}
+
 static void prv_worker(void *unused) {
   bool reset = true;
   unsigned corrected = 0, blank = 0;
+  bool refine = false;
   for (;;) {
     pbl_sem_take(&s_wake, PBL_FOREVER);
     pbl_mutex_lock(&s_lock, PBL_FOREVER);
@@ -118,7 +184,7 @@ static void prv_worker(void *unused) {
         pbl_mutex_unlock(&s_lock);
         break;
       }
-      bool lab = t5_lab_tick();
+      bool lab = t5_lab_tab() >= 0 && t5_lab_tick();
       bool overlay = t5_lab_tab() >= 0;
       bool wash = t5_lab_wash();
       if (wash || (s_clean && !overlay) || reset) {
@@ -133,21 +199,30 @@ static void prv_worker(void *unused) {
       bool pending = lab || s_lab_dirty || (s_pending && !overlay);
       if (pending && !corrected && !s_wash && !blank) {
         s_shaded = false;
+        refine = !overlay && s_quality != T5_MONO;
         if (!overlay) {
-          memcpy(s_front, s_next, sizeof *s_next);
-          for (unsigned j = 0; j < T5_COUNT; j++)
-            if (s_front->grey[j]) {
-              s_shaded = true;
-              break;
-            }
+          memcpy(s_front->bits, s_next->bits, sizeof s_front->bits);
           s_pending = false;
+          if (!refine) {
+            s_tones = 2;
+            s_graded = 0;
+          }
         }
-        s_depth = t5_lab_render(s_front->bits);
+        s_depth = overlay ? t5_lab_render(s_front->bits) : 10;
         s_phase = t5_lab_phase();
         s_scrub = t5_lab_scrub();
         s_lab_dirty = false;
         quiet = 0;
         last = pbl_uptime_ms();
+      }
+      if (refine && !pending && !s_wash && !blank && quiet >= 2) {
+        if (!prv_refine()) {
+          pbl_mutex_unlock(&s_lock);
+          continue;
+        }
+        s_shaded = s_graded != 0;
+        refine = false;
+        quiet = 0;
       }
       bool keyboard = t5_lab_tab() == 0;
       pbl_mutex_unlock(&s_lock);
@@ -183,13 +258,12 @@ static void prv_worker(void *unused) {
         --blank;
       } else if (pending && corrected) {
         // Undo the optical refinement before the next monochrome transition.
-        s_correct = -1;
+        s_correct = -(int)corrected;
         failed = !prv_scan();
         --corrected;
       } else {
-        if (s_shaded && (quiet == 3 || quiet == 4)) {
-          s_correct = 1;
-          ++corrected;
+        if (s_shaded && corrected < 2 && (quiet == 3 || quiet == 4)) {
+          s_correct = ++corrected;
         }
         failed = !prv_scan();
         quiet = s_moving ? 0 : quiet + 1;
@@ -282,25 +356,34 @@ static int prv_update(const struct pbl_display *disp, const struct pbl_display_b
                       uint16_t y0, uint16_t y1) {
   const bool grey = buf->detail && buf->detail->grey;
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  bool changed = false;
   for (unsigned y = y0; y <= y1; ++y) {
     uint8_t levels[120];
     const bool detail = grey && buf->detail->row(buf->detail, y, levels);
     const uint8_t *src = buf->data + buf->pitch * y;
-    for (unsigned py = 60 + (y * 9 + 7) / 8; py < 60 + ((y + 1) * 9 + 7) / 8; ++py) {
+    uint8_t *ink = s_next->ink[y];
+    bool dirty = false;
+    for (unsigned x = 0; x < 480; x++) {
+      unsigned level = detail ? (levels[x / 4] >> (2 * (x % 4))) & 3 : 0;
+      if (!level)
+        level = (src[x / 8] & (1u << (x % 8))) ? 0 : 3;
+      dirty |= ink[x] != level;
+      ink[x] = level;
+    }
+    if (!dirty)
+      continue;
+    changed = true;
+    for (unsigned py = (y * 6 + 4) / 5; py < ((y + 1) * 6 + 4) / 5; py++) {
       uint32_t mask = 1u << (py % 32);
       for (unsigned px = 0; px < T5_W; px++) {
-        unsigned x = px * 8 / 9, i = (T5_W - 1 - px) * T5_WORDS + py / 32;
-        unsigned level = detail ? (levels[x / 4] >> (2 * (x % 4))) & 3 : 0;
-        bool shade = level == 1 || level == 2;
-        bool dark = shade ? level == 2 : !(src[x / 8] & (1u << (x % 8)));
-        s_next->bits[i] = (s_next->bits[i] & ~mask) | (dark ? mask : 0);
-        s_next->grey[i] = (s_next->grey[i] & ~mask) | (shade ? mask : 0);
+        unsigned i = (T5_W - 1 - px) * T5_WORDS + py / 32;
+        s_next->bits[i] = (s_next->bits[i] & ~mask) | (ink[px * 8 / 9] >= 2 ? mask : 0);
       }
     }
   }
   ++s_updates;
-  s_pending = true;
-  if (t5_lab_tab() < 0)
+  s_pending |= changed;
+  if (s_pending && t5_lab_tab() < 0)
     pbl_sem_give(&s_wake);
   pbl_mutex_unlock(&s_lock);
   pbl_display_complete(disp, 0);
@@ -334,6 +417,27 @@ bool t5_input(gt911_frame_t f) {
   pbl_mutex_unlock(&s_lock);
   return captured;
 }
+bool t5_demo_active(void) {
+  if (!s_ready)
+    return false;
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  bool active = t5_lab_tab() >= 0;
+  pbl_mutex_unlock(&s_lock);
+  return active;
+}
+
+void t5_demo_show(bool show) {
+  if (!s_ready)
+    return;
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (show || t5_lab_tab() >= 0) {
+    t5_lab_select(show ? 0 : -1);
+    s_lab_dirty = true;
+    pbl_sem_give(&s_wake);
+  }
+  pbl_mutex_unlock(&s_lock);
+}
+
 static const char *const tabs[] = {"os", "type", "read", "draw", "move", "drive", "play"};
 static int prv_demo(const struct pbl_shell *sh, size_t argc, char **argv) {
   if (argc != 2 || !s_ready)
@@ -350,6 +454,52 @@ static int prv_demo(const struct pbl_shell *sh, size_t argc, char **argv) {
   return -EINVAL;
 }
 PBL_SHELL_CMD_REGISTER(t5demo, nullptr, "os type read draw move drive play", prv_demo);
+enum t5_quality t5_grey_mode(void) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  enum t5_quality mode = s_quality;
+  pbl_mutex_unlock(&s_lock);
+  return mode;
+}
+
+void t5_set_grey_mode(enum t5_quality mode) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (s_quality != mode) {
+    s_quality = mode;
+    s_pending = true;
+    if (t5_lab_tab() < 0)
+      pbl_sem_give(&s_wake);
+  }
+  pbl_mutex_unlock(&s_lock);
+}
+
+void t5_refresh(void) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  s_clean = s_pending = true;
+  pbl_sem_give(&s_wake);
+  pbl_mutex_unlock(&s_lock);
+}
+
+static const char *const modes[] = {"mono", "fast", "auto"};
+static int prv_grey(const struct pbl_shell *sh, size_t argc, char **argv) {
+  if (!s_ready)
+    return -ENODEV;
+  if (argc > 2)
+    return -EINVAL;
+  unsigned mode = 0;
+  if (argc == 2) {
+    while (mode < 3 && strcmp(argv[1], modes[mode]))
+      mode++;
+    if (mode == 3)
+      return -EINVAL;
+  }
+  if (argc == 2)
+    t5_set_grey_mode(mode);
+  mode = t5_grey_mode();
+  pbl_shell_print(sh, "UI %s target_tones=%u corrected_px=%u refinements=%u", modes[mode],
+                  (unsigned)s_tones, (unsigned)s_graded, (unsigned)s_refines);
+  return 0;
+}
+PBL_SHELL_CMD_REGISTER(t5grey, nullptr, "UI quality: mono fast auto", prv_grey);
 static int prv_status(const struct pbl_shell *sh, size_t argc, char **argv) {
   if (!s_ready)
     return -ENODEV;

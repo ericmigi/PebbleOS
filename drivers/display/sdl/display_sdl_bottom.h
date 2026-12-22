@@ -14,6 +14,9 @@ void display_sdl_bottom_set_geometry(int width, int height, const uint8_t *mask)
 //! Shows a frame of 8-bit ARGB2222 pixels, of the size set. Any thread.
 void display_sdl_bottom_update(const uint8_t *fb);
 
+//! Shows a linear 8-bit luminance frame, including e-paper transition shades.
+void display_sdl_bottom_update_grey(const uint8_t *fb);
+
 //! Shows the colors as a watch's panel does in sunlight. Main thread.
 void display_sdl_bottom_set_sunlight(bool sunlight);
 

@@ -214,6 +214,28 @@ static void strip(int index, int y, int selection, int width) {
   }
 }
 
+// Keep the original tab glyphs, cropping five blank columns per side.
+// The reclaimed space gives the app its own visible back control.
+enum {
+  BackWidth = 60,
+  TabWidth = (W - BackWidth) / 6
+};
+static void demo_header(void) {
+  rect(0, 0, BackWidth, 64, false);
+  for (int y = -13; y <= 13; ++y)
+    rect(20 + abs(y), 30 + y, 7, 1, true);
+  for (int x = BackWidth; x < W; ++x) {
+    int item = (x - BackWidth) / TabWidth;
+    int src = item * 90 + 5 + (x - BackWidth) % TabWidth;
+    uint8_t *dst = buf + (W - 1 - x) * Pitch;
+    memcpy(dst, strips + (W - 1 - src) * 8, 8);
+    if (item == tab)
+      for (int j = 0; j < 8; ++j)
+        dst[j] ^= 255;
+  }
+  rect(0, 63, W, 1, true);
+}
+
 static int scene, frame, phase = -1, scrub;
 static uint64_t start;
 static void switchTab(int index) {
@@ -244,8 +266,9 @@ static void gesture(gt911_frame_t f) {
     return;
   }
   bool down = px < 0;
-  if (down && (y < 60 || tab == Play)) {
-    switchTab(tab == x / 90 || tab == Play ? -1 : x / 90);
+  if (down && (y < 64 || tab == Play)) {
+    int item = x < BackWidth ? -1 : (x - BackWidth) / TabWidth;
+    switchTab(tab == item || tab == Play ? -1 : item);
     ignoreGesture = true;
     return;
   }
@@ -334,7 +357,7 @@ static void render() {
     default:
       break;
   }
-  strip(0, 0, tab, 90);
+  demo_header();
 }
 
 static uint8_t reverse[256];
@@ -366,7 +389,7 @@ bool t5_lab_input(gt911_frame_t f) {
   // A drag starting inside PebbleOS must deliver its lift there too.
   static bool captured, held;
   if (f.count && !held)
-    captured = tab >= 0 || f.pts[0].y < 60;
+    captured = tab >= 0;
   held = f.count != 0;
   if (!captured)
     return false;
@@ -429,17 +452,8 @@ unsigned t5_lab_render(uint32_t *bits) {
       distance = (distance + 1) % 420000;
     render();
   }
-  if (tab < 0) {
-    for (int g = 0; g < W; g++)
-      for (int b = 0; b < 8; b++) {
-        uint8_t *v = ((uint8_t *)bits) + g * Pitch + b;
-        uint8_t mask = b == 7 ? 15 : 255;
-        *v = (*v & ~mask) | (reverse[buf[g * Pitch + b]] & mask);
-      }
-  } else {
-    for (int i = 0; i < Bytes; i++)
-      ((uint8_t *)bits)[i] = reverse[buf[i]];
-  }
+  for (int i = 0; i < Bytes; i++)
+    ((uint8_t *)bits)[i] = reverse[buf[i]];
   first = dirty = false;
   return depth;
 }
@@ -454,4 +468,8 @@ int t5_lab_scrub(void) {
 void t5_lab_drive(int step, int gate, uint32_t *black, uint32_t *white) {
   memcpy(black + 6, commands + step * 2 * Plane + gate * 64, 64);
   memcpy(white + 6, commands + (step * 2 + 1) * Plane + gate * 64, 64);
+}
+
+const int8_t *t5_noise(void) {
+  return (const int8_t *)(images + Picture + Pixels);
 }

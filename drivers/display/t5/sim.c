@@ -40,18 +40,21 @@ int t5_scan(void) {
         unsigned i = (j * 32 + bit) * T5_W + T5_W - 1 - gate;
         int v = s_ink[i] + ((row.black[j] >> bit & 1) ? 1 : -1);
         s_ink[i] = v < 0 ? 0 : v > 7 ? 7 : v;
-        s_screen[i] = 0xff - 0x15 * ((s_ink[i] * 3 + 3) / 7);
+        // Both endpoints and one/two reverse pulses match the lab anchors.
+        // Intermediate samples during motion are estimates.
+        static const uint8_t luminance[] = {255, 234, 213, 195, 176, 158, 79, 0};
+        s_screen[i] = luminance[s_ink[i]];
         active &= active - 1;
       }
     }
   }
-  display_sdl_bottom_update(s_screen);
+  display_sdl_bottom_update_grey(s_screen);
   return 0;
 }
 void t5_sim_init(void) {
   display_sdl_bottom_set_geometry(T5_W, T5_H, nullptr);
   memset(s_screen, 0xff, sizeof s_screen);
-  display_sdl_bottom_update(s_screen);
+  display_sdl_bottom_update_grey(s_screen);
 }
 static int prv_shot(const struct pbl_shell *sh, size_t argc, char **argv) {
   return argc == 2 ? display_sdl_bottom_save(argv[1]) : -EINVAL;
