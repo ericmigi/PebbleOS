@@ -62,7 +62,12 @@ _Static_assert(X4_REPLY_CAPACITY == X4_REPLY_MAX_BYTES + 1);
 #define ROW3_Y    (ROW2_Y + ROW_PITCH)
 #define KEY_R     8
 
+#ifdef CONFIG_DISPLAY_T5
+#include <pbl/drivers/touch/t5.h>
+#define TOUCH_Y_BIAS 0
+#else
 #define TOUCH_Y_BIAS         (-5)
+#endif
 #define TOUCH_DRAG_SQ        (15 * 15)
 #define DOUBLE_SHIFT_MS      400U
 #define POPUP_DISMISS_MS     90U
@@ -127,6 +132,10 @@ typedef struct {
   uint8_t pressed_page;
   int16_t down_raw_x;
   int16_t down_raw_y;
+#ifdef CONFIG_DISPLAY_T5
+  int16_t candidate;
+  uint16_t candidate_since;
+#endif
   int16_t down_tx;
   int16_t down_eff_ly;
   bool down_active;
@@ -1337,6 +1346,14 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
   int16_t raw_x, raw_y;
   prv_resolve_native_xy(event, &raw_x, &raw_y);
   int ly = (int)raw_y - KB_BOT_Y0;
+#ifdef CONFIG_DISPLAY_T5
+  if (ly >= TRAY_Y0) {
+    int x = raw_x;
+    t5_keyboard_adjust(&x, &ly);
+    raw_x = x;
+    if (ly < TRAY_Y0) ly = TRAY_Y0;
+  }
+#endif
 
   bool in_kb = (ly >= -s_kb.extra_h);
   if (!in_kb && !s_kb.down_active) {
@@ -1345,6 +1362,9 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
 
   switch (event->type) {
     case TouchEvent_Touchdown: {
+#ifdef CONFIG_DISPLAY_T5
+      s_kb.candidate = -1;
+#endif
       prv_cancel_timer(&s_kb.bksp_timer);
       /* Defensive rollover: commit any still-open press before hit-testing the new finger. */
       if (s_kb.down_active && !s_kb.down_committed) {
@@ -1448,12 +1468,25 @@ bool x4_ios_kb_handle_touch(const TouchEvent *event) {
       int dx = (int)raw_x - (int)s_kb.down_raw_x;
       int dy = (int)raw_y - (int)s_kb.down_raw_y;
       if (dx * dx + dy * dy < TOUCH_DRAG_SQ) {
+#ifdef CONFIG_DISPLAY_T5
+        s_kb.candidate = -1;
+#endif
         return true;
       }
       bool upper = (s_kb.page == 0) && (s_kb.shift_once || s_kb.caps_lock);
       kb_key_t keys[36];
       unsigned nkeys = prv_build_page_keys(s_kb.page, upper, keys);
       int idx = prv_hit_test_key(keys, nkeys, raw_x, ly, false);
+#ifdef CONFIG_DISPLAY_T5
+      // Ignore the tail of a rolling thumb. A slide must settle on its destination.
+      if (s_kb.candidate != idx) {
+        s_kb.candidate = idx;
+        s_kb.candidate_since = event->sample_ticks;
+        return true;
+      }
+      if ((uint16_t)(event->sample_ticks - s_kb.candidate_since) * 1000u <
+          18u * CONFIG_KERNEL_TICK_HZ) return true;
+#endif
       if (idx >= 0 && keys[idx].kind == KEY_CHAR && idx != s_kb.pressed_idx) {
         int eff_ly = ly + TOUCH_Y_BIAS;
         if (eff_ly < ROW0_Y)

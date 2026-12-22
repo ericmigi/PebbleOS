@@ -16,9 +16,11 @@ static char s_empty[1];
 char *otp_get_slot(const uint8_t index) {
 #if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO) || \
     defined(CONFIG_BOARD_WATCHY_V3) || defined(CONFIG_BOARD_WATCHY_V1) ||      \
-    defined(CONFIG_BOARD_BOOX_PICCO)
+    defined(CONFIG_BOARD_BOOX_PICCO) || defined(CONFIG_BOARD_LILYGO_T5_S3_PRO)
 #ifdef CONFIG_BOARD_T_DECK_PRO
   static char board_revision[] = "tdeck";
+#elif defined(CONFIG_BOARD_LILYGO_T5_S3_PRO)
+  static char board_revision[] = "t5pro";
 #elif defined(CONFIG_BOARD_BOOX_PICCO)
   static char board_revision[] = "picco";
 #elif defined(CONFIG_BOARD_WATCHY_V1)

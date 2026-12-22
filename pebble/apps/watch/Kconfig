@@ -24,7 +24,7 @@ endchoice
 
 config APPS_WATCH_MOTION
     bool "Motion test watch face"
-    default y if DISPLAY_EPD_FAST
+    default y if DISPLAY_EPD_FAST || DISPLAY_T5
     help
       A watch face that draws a new frame thirty times a second: a sliding
       box, a sweeping hand and a marching cell. For judging animation and
@@ -32,7 +32,7 @@ config APPS_WATCH_MOTION
 
 config APPS_WATCH_EPD_DEMOS
     bool "Fast e-paper demo watch faces (Vortex, Waterfall, Drifting Digits)"
-    default y if DISPLAY_EPD_FAST
+    default y if DISPLAY_EPD_FAST || DISPLAY_T5
     help
       Three high-FPS animated watch faces (Vortex, Waterfall, and Drifting
       Digits) for benchmarking e-paper refresh speed and ghosting.

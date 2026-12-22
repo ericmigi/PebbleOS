@@ -15,7 +15,7 @@
 #include <pbl/drivers/display/ssd1677.h>
 #endif
 // The display animates watchface frames, which it is told of with pbl_display_buffer.continuous
-#if defined(CONFIG_DISPLAY_EPD_FAST) || defined(CONFIG_DISPLAY_UC8279_X4)
+#if defined(CONFIG_DISPLAY_EPD_FAST) || defined(CONFIG_DISPLAY_UC8279_X4) || defined(CONFIG_DISPLAY_T5)
 #define WATCHFACE_FRAMES 1
 #include <kernel/ui/modals/modal_manager.h>
 #ifdef CONFIG_READER_TYPED_REPLY

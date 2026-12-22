@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+compatible: lilygo,t5-ed047tc1
+config: DISPLAY_T5
+class: display
+define: T5_DISPLAY_DEFINE
+args:
+  - parent: i2c
+  - reg: 0

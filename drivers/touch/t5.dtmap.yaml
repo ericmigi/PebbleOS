@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+compatible: lilygo,t5-gt911
+config: DISPLAY_T5
+class: touch
+define: T5_TOUCH_DEFINE
+args:
+  - parent: i2c
+  - reg: 0

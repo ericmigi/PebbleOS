@@ -8,6 +8,10 @@ menuconfig DISPLAY
 
 if DISPLAY
 
+config DISPLAY_T5
+    bool
+    default y if BOARD_LILYGO_T5_S3_PRO || BOARD_NATIVE_LILYGO_T5_S3_PRO
+
 config DISPLAY_EPD_FAST
     bool "Unified high-FPS 4-shade e-paper engine"
     help

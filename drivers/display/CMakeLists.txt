@@ -2,7 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set(sources display.c)
-if(CONFIG_DISPLAY_QEMU)
+if(CONFIG_DISPLAY_T5)
+  configure_file(t5/lab/assets.S.in ${CMAKE_CURRENT_BINARY_DIR}/t5_assets.S @ONLY)
+  set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/t5_assets.S PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/t5/lab/layers.rle;${CMAKE_CURRENT_SOURCE_DIR}/t5/lab/ui.bin")
+  list(APPEND sources t5/display.c t5/lab/lab.c t5/lab/keys.c ${CMAKE_CURRENT_BINARY_DIR}/t5_assets.S)
+  set_property(SOURCE t5/display.c APPEND PROPERTY COMPILE_OPTIONS -O3)
+  if(CONFIG_SOC_POSIX)
+    list(APPEND sources t5/sim.c)
+    pbl_host_sources(sdl/display_sdl_bottom.c)
+  else()
+    list(APPEND sources t5/esp32s3.c)
+    set_property(SOURCE t5/esp32s3.c APPEND PROPERTY COMPILE_OPTIONS -O3)
+  endif()
+elseif(CONFIG_DISPLAY_QEMU)
   list(APPEND sources qemu.c)
 elseif(CONFIG_DISPLAY_QEMU_ESP_RGB)
   list(APPEND sources qemu_esp_rgb.c)

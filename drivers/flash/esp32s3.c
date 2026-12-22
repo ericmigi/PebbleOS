@@ -208,7 +208,7 @@ static bool prv_code_protected(uint32_t addr, size_t len) {
 
 // Extend the boot mapping through PFS on the readers. The upper 256 MMU entries
 // belong to PSRAM. Keep write and erase invalidation in sync with the read window.
-#if (defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO)) && \
+#if (defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO) || defined(CONFIG_BOARD_LILYGO_T5_S3_PRO)) && \
     defined(PART_FILESYSTEM_OFFSET)
 #define FLASH_MAP_SIZE (PART_FILESYSTEM_OFFSET + PART_FILESYSTEM_SIZE)
 static_assert(FLASH_MAP_SIZE >= CONFIG_FLASH_SIZE && FLASH_MAP_SIZE <= 256U * MMU_PAGE);

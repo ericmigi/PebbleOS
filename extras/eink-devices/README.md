@@ -10,6 +10,7 @@
 | SQFMI Watchy v1.0 | `watchy_v1` | Compatible Flint, Diorite or Aplite ARM apps through Samsa |
 | SQFMI Watchy v3 | `watchy_v3` | `watchy` native Xtensa and compatible Flint, Diorite or Aplite ARM apps through Samsa. Experimental build target. |
 | BOOX Picco | `boox_picco` | `xteinkx4pro` native Xtensa. Experimental build target. |
+| [LilyGO T5 ePaper S3 Pro](../../boards/lilygo_t5_s3_pro/README.md) | `lilygo_t5_s3_pro`, `native_lilygo_t5_s3_pro` | Experimental ESP32-S3 target and SDL reader with the ED047TC1 pulse model. |
 
 [Firmware prereleases and downloads](https://github.com/ericmigi/PebbleOS/releases)
 

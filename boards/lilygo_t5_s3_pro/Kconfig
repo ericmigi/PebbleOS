@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+# SPDX-License-Identifier: Apache-2.0
+
+config BOARD_LILYGO_T5_S3_PRO
+    bool
+    default y
+    select I2C
+    select GPIO
+    select PINCTRL
+    select SOC_ESP32S3_OCTAL_MEMORY
+    select SOC_ESP32S3_PSRAM

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+#ifdef __APPLE__
+.section __TEXT,__const
+.globl _t5_layers, _t5_strips
+_t5_strips:
+#else
+.section .rodata.t5,"a"
+.global t5_layers,t5_strips
+t5_strips:
+#endif
+.incbin "@CMAKE_CURRENT_SOURCE_DIR@/t5/lab/ui.bin"
+#ifdef __APPLE__
+_t5_layers:
+#else
+t5_layers:
+#endif
+.incbin "@CMAKE_CURRENT_SOURCE_DIR@/t5/lab/layers.rle"
+#ifdef __APPLE__
+.globl _t5_end
+_t5_end:
+#else
+.global t5_end
+t5_end:
+#endif

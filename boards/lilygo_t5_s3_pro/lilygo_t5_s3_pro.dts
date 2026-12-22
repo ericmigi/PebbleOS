@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/pinctrl/esp32s3-pinctrl.h>
+
+#include "espressif/esp32s3.dtsi"
+
+/ {
+    model = "LilyGO T5 ePaper S3 Pro";
+    compatible = "lilygo,t5-s3-pro", "esp,esp32s3";
+    chosen { stdout-path = &usb_serial_jtag; };
+
+    i2c_periph: i2c {
+        compatible = "i2c-gpio";
+        #address-cells = <1>;
+        #size-cells = <0>;
+        sda-gpios = <&gpio 39 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+        scl-gpios = <&gpio 40 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+
+        touchscreen: touchscreen@5d {
+            compatible = "lilygo,t5-gt911";
+            reg = <0x5d>;
+        };
+
+        display: display@20 {
+            compatible = "lilygo,t5-ed047tc1";
+            reg = <0x20>;
+        };
+    };
+
+    gpio-keys {
+        compatible = "gpio-keys";
+        button-back {
+            label = "Back";
+            gpios = <&gpio 0 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+            linux,code = <KEY_BACK>;
+            debounce-interval = <20>;
+        };
+    };
+	flash0: flash@0 {
+		compatible = "esp,esp32s3-flash";
+		reg = <0x0 0x1000000>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "code";
+				reg = <0x0 0x400000>;
+			};
+		};
+	};
+};
+
+&gpio {
+	status = "okay";
+};
+
+&usb_serial_jtag {
+	status = "okay";
+};
+
+&cpu0 {
+	clock-frequency = <240000000>;
+};
+
+&clk_apb {
+	clock-frequency = <80000000>;
+};

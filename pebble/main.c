@@ -126,7 +126,7 @@ int main(void) {
 
   print_splash_screen();
 
-#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO)
+#if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_BOOX_PICCO) || defined(CONFIG_BOARD_LILYGO_T5_S3_PRO)
   // The reader boot stub does not validate PebbleOS retained registers.
   // Check them before restoring time or writing a new checksum over stale state.
   boot_bit_init();

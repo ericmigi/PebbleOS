@@ -75,7 +75,7 @@ class EsptoolRunner(Runner):
         return port
 
     def _reader(self):
-        return Path(self.cfg.board_dir).name in ("xteink_x4_pro", "boox_picco")
+        return Path(self.cfg.board_dir).name in ("xteink_x4_pro", "boox_picco", "lilygo_t5_s3_pro")
 
     def console_command(self):
         """Flash, then the console from the reset on, on stdout."""

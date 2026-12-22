@@ -25,7 +25,7 @@
 #include <hardware/esp32s3_wdt.h>
 
 #if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO) || \
-    defined(CONFIG_BOARD_BOOX_PICCO)
+    defined(CONFIG_BOARD_BOOX_PICCO) || defined(CONFIG_BOARD_LILYGO_T5_S3_PRO)
 #include "cpu_pll.h"
 #define ESP32S3_IDLE_CLOCK (PBL_DT_PROP_CPU0_CLOCK_FREQUENCY == 240000000U)
 #else
@@ -64,7 +64,7 @@ static void prv_timg_wdt_disable(uintptr_t base) {
 static uint32_t prv_cpu_clock_set(void) {
 #if CPU_HZ == 240000000U
 #if defined(CONFIG_BOARD_XTEINK_X4_PRO) || defined(CONFIG_BOARD_T_DECK_PRO) || \
-    defined(CONFIG_BOARD_BOOX_PICCO)
+    defined(CONFIG_BOARD_BOOX_PICCO) || defined(CONFIG_BOARD_LILYGO_T5_S3_PRO)
   if (!esp32s3_prepare_cpu_pll()) {
     pbl_modifyl(
         ESP32S3_SYSTEM_SYSCLK_CONF_PRE_DIV_CNT_MASK | ESP32S3_SYSTEM_SYSCLK_CONF_SOC_CLK_SEL_MASK,
