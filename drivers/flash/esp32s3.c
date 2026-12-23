@@ -14,6 +14,9 @@
 #include <pbl/util/units.h>
 
 #include <devicetree/partitions.h>
+#ifdef CONFIG_SOC_ESP32S3_CORE1
+#include <pbl/soc/esp32s3/core1.h>
+#endif
 
 #ifdef CONFIG_X4_READER_OTA
 #include "x4_ota_priv.h"
@@ -273,12 +276,18 @@ static int prv_op(rom_fn_t fn, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a
   }
 #endif
   pbl_irq_lock();
+#ifdef CONFIG_SOC_ESP32S3_CORE1
+  esp32s3_core1_pause();
+#endif
   ret = prv_rom_call(fn, a0, a1, a2, addr, len);
 
 #ifndef CONFIG_SOC_ESP32
   if (len != 0U && addr < FLASH_MAP_SIZE) {
     ROM_CACHE_INVALIDATE_ADDR(CONFIG_FLASH_BASE + addr, PBL_MIN(len, FLASH_MAP_SIZE - addr));
   }
+#endif
+#ifdef CONFIG_SOC_ESP32S3_CORE1
+  esp32s3_core1_resume();
 #endif
   pbl_irq_unlock();
 

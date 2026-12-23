@@ -36,6 +36,13 @@ config SOC_ESP32S3_MEMORY_80M
       data cache lines. The PSRAM stays at 40 MHz if tuning fails. No prompt:
       the T5 display driver needs the half of SRAM2 this frees.
 
+config SOC_ESP32S3_CORE1
+    bool
+    depends on SOC_ESP32S3
+    default y if BOARD_LILYGO_T5_S3_PRO
+    help
+      One driver runs a loop of its own on the second core, outside the kernel.
+
 config ESP32S3_SAMSA_SRAM2
     bool "Use SRAM2 for the Samsa app arena and scratch space"
     depends on SOC_ESP32S3 && SAMSA && !SOC_ESP32S3_MEMORY_80M

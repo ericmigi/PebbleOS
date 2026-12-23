@@ -37,6 +37,9 @@
 #ifdef CONFIG_SOC_ESP32S3_PSRAM
 #include "psram.h"
 #endif
+#ifdef CONFIG_SOC_ESP32S3_CORE1
+#include <pbl/soc/esp32s3/core1.h>
+#endif
 
 #define RTC_CNTL(reg) (PBL_DT_REG_RTC_CNTL + ESP32S3_RTC_CNTL_##reg##_OFFSET)
 #define SYSTEM(reg)   (PBL_DT_REG_SYSTEM + ESP32S3_SYSTEM_##reg##_OFFSET)
@@ -141,6 +144,12 @@ static void prv_idle_clock_set(uint32_t period, uint32_t mhz) {
 }
 
 static void prv_idle_clock_enter(pbl_idle_state_id_t state, void *arg) {
+#ifdef CONFIG_SOC_ESP32S3_CORE1
+  // The divider is common to both cores
+  if (esp32s3_core1_on) {
+    return;
+  }
+#endif
   prv_idle_clock_set(ESP32S3_SYSTEM_CPUPERIOD_SEL_80M, 80U);
 }
 

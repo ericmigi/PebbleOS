@@ -43,6 +43,7 @@ pbl_library_sources(
   intmatrix.c
 )
 pbl_library_sources_ifdef(CONFIG_CRC retained.c)
+pbl_library_sources_ifdef(CONFIG_SOC_ESP32S3_CORE1 core1.c)
 pbl_library_sources_ifdef(CONFIG_SOC_ESP32S3_PSRAM psram.c)
 if(CONFIG_BOARD_XTEINK_X4_PRO OR CONFIG_BOARD_T_DECK_PRO OR CONFIG_BOARD_LILYGO_T5_S3_PRO OR CONFIG_BOARD_BOOX_PICCO)
   pbl_library_sources(cpu_pll.c)
