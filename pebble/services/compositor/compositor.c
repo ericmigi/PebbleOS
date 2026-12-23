@@ -19,6 +19,7 @@
 #include <pbl/services/compositor/compositor.h>
 #include <pbl/services/compositor/compositor_display.h>
 #include <pbl/services/compositor/compositor_private.h>
+#include <pbl/system/psram.h>
 #include <pbl/util/math.h>
 #include <pbl/util/testing.h>
 
@@ -50,7 +51,12 @@ PBL_LOG_MODULE_DEFINE(service_compositor, CONFIG_SERVICE_COMPOSITOR_LOG_LEVEL);
 // are for the top-left corner, but can easily be translated to the other corners. This is used by
 
 //! This is our root framebuffer that everything gets composited into.
+#ifdef CONFIG_SERVICE_COMPOSITOR_FRAMEBUFFER_PSRAM
+static FrameBuffer *s_framebuffer_mem;
+#define s_framebuffer (*s_framebuffer_mem)
+#else
 static FrameBuffer s_framebuffer;
+#endif
 
 //! True while the system framebuffer still holds the last app frame as it was copied, so the
 //! next app frame can copy only its dirty rectangle.
@@ -153,6 +159,10 @@ static void prv_scaled_app_fb_copy(const GRect update_rect, bool copy_relative_t
 void compositor_init(void) {
   compositor_display_init();
 
+#ifdef CONFIG_SERVICE_COMPOSITOR_FRAMEBUFFER_PSRAM
+  s_framebuffer_mem = pbl_psram_alloc(sizeof(*s_framebuffer_mem));
+  PBL_ASSERTN(s_framebuffer_mem);
+#endif
   const GSize fb_size = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
   framebuffer_init(&s_framebuffer, &fb_size);
   framebuffer_clear(&s_framebuffer);

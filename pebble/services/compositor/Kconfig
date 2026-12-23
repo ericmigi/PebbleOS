@@ -24,6 +24,14 @@ config SERVICE_COMPOSITOR_COALESCE_FRAMES
       frame. When the panel is ready, acquire the latest finished app
       framebuffer for composition.
 
+config SERVICE_COMPOSITOR_FRAMEBUFFER_PSRAM
+    bool "Keep the system framebuffer in external RAM"
+    depends on SOC_ESP32S3_PSRAM
+    default y if BOARD_LILYGO_T5_S3_PRO
+    help
+      Leaves internal RAM to a display driver that needs it for each
+      scan. The app framebuffer is not affected.
+
 config SERVICE_COMPOSITOR_PARTIAL_FRAMES
     bool "Composite app frames from their dirty rectangle"
     default y
