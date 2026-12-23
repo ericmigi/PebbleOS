@@ -30,11 +30,11 @@ def exercise(binary, work):
         try:
             time.sleep(2)
             send("t5grey")
-            send("t5grey mono", 0.6)
+            send("t5grey mono", 1.4)
             send("t5grey")
-            send("t5grey fast", 0.6)
+            send("t5grey fast", 1.4)
             send("t5grey")
-            send("t5grey auto", 0.6)
+            send("t5grey auto", 1.4)
             send("t5grey")
             # Enter through the actual Apps list at physical T5 coordinates.
             send("t5tap 165 316 1", 0.12)
@@ -56,7 +56,7 @@ def exercise(binary, work):
                 send("t5ink")
             send("t5tap 500 30", 1.8)
             send("t5ink")
-            send("t5tap 200 440", 2.1)
+            send("t5tap 200 440", 3)
             send("t5ink", 0.3)
             send("app active", 0.2)
             # A moving watchface must not trigger full grayscale passes.

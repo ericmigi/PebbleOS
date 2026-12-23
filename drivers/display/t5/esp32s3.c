@@ -9,6 +9,8 @@
 #include <pbl/drivers/i2c.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/mmio.h>
+#include <pbl/kernel/section.h>
+#include <pbl/soc/esp32s3/core1.h>
 #include <pbl/util/bits.h>
 
 #include <devicetree/regs.h>
@@ -24,13 +26,18 @@ enum {
   CYCLES_US = 240
 };
 static struct pbl_i2c_dev s_io, s_pmic;
-static _Alignas(4) uint16_t s_rows[2][ROW_BYTES / 2];
+static struct t5_row s_rows[2];
 static struct {
   uint32_t flags;
   const void *data;
   void *next;
 } s_desc;
-static uint16_t s_expand[256];
+uint16_t t5_spread[2][256];
+
+// Core 1's
+static __attribute__((section(".sram2.t5"), aligned(16))) uint8_t s_core1_stack[2048];
+static volatile bool s_run, s_parked, s_failed;
+static void prv_core1(void);
 
 static int prv_wait(const struct pbl_i2c_dev *io, uint8_t reg, uint8_t mask, uint8_t expected) {
   uint64_t start = pbl_uptime_ms();
@@ -45,27 +52,85 @@ static int prv_wait(const struct pbl_i2c_dev *io, uint8_t reg, uint8_t mask, uin
 static int prv_control(uint8_t v) {
   return pbl_i2c_reg_write_byte(&s_io, 3, v);
 }
+#ifdef T5_SCAN_LOG
+// Calibration builds: the cycle counter after each power step (kinds a to m), for t5scans
+#include <pbl_arch_cycle.h>
+void t5_scan_log(char kind, uint32_t cycles);
+#define STEP(kind) t5_scan_log(kind, arch_cycle_get_32())
+#else
+#define STEP(kind) ((void)0)
+#endif
 int t5_power(bool on) {
   if (!on) {
+    STEP('j');
     int ret = prv_control(0x20);
+    STEP('k');
     pbl_sleep_ms(2);
     if (prv_control(0) || prv_wait(&s_io, 1, 0x40, 0)) {
       prv_control(0);
       return -EIO;
     }
+    STEP('m');
     return ret;
   }
   // Same sequence and -1.56 V VCOM as the calibrated lab reader.
+  STEP('a');
+  if (prv_control(0x21))
+    return -EIO;
+  STEP('b');
+  pbl_sleep_ms(5);
+  STEP('c');
+  if (prv_control(0x29) || prv_control(0x39))
+    return -EIO;
+  STEP('d');
+  if (prv_wait(&s_io, 1, 0x40, 0x40))
+    return -EIO;
+  STEP('e');
+  if (pbl_i2c_reg_write_byte(&s_pmic, 1, 0x3f) || pbl_i2c_reg_write_byte(&s_pmic, 4, 0) ||
+      pbl_i2c_reg_write_byte(&s_pmic, 3, 156))
+    return -EIO;
+  STEP('f');
+  if (prv_wait(&s_pmic, 15, 0xfa, 0xfa))
+    return -EIO;
+  STEP('g');
+  if (prv_control(0x3b))
+    return -EIO;
+  STEP('h');
+  return 0;
+}
+#ifdef T5_SCAN_LOG
+// Calibration builds, panel idle: the rails on and off with PWR_GOOD read as fast as the bus allows.
+// out: cycles and reads from the write that starts them to PWR_GOOD high; from the write of 0x20 to
+// PWR_GOOD low, at most 40 reads; from the write of 0 after that to PWR_GOOD low.
+static void prv_pg_poll(uint8_t want, uint32_t most, uint32_t *out) {
+  const uint32_t start = arch_cycle_get_32();
+  uint32_t n = 0U;
+  uint8_t v = (uint8_t)~want;
+  while (n < most && (pbl_i2c_reg_read_byte(&s_io, 1, &v) || (v & 0x40) != want))
+    n++;
+  out[0] = arch_cycle_get_32() - start;
+  out[1] = n;
+}
+int t5_pg_test(uint32_t out[6]) {
   if (prv_control(0x21))
     return -EIO;
   pbl_sleep_ms(5);
-  if (prv_control(0x29) || prv_control(0x39) || prv_wait(&s_io, 1, 0x40, 0x40) ||
-      pbl_i2c_reg_write_byte(&s_pmic, 1, 0x3f) || pbl_i2c_reg_write_byte(&s_pmic, 4, 0) ||
-      pbl_i2c_reg_write_byte(&s_pmic, 3, 156) || prv_wait(&s_pmic, 15, 0xfa, 0xfa) ||
-      prv_control(0x3b))
+  if (prv_control(0x29) || prv_control(0x39))
     return -EIO;
+  prv_pg_poll(0x40, 400U, out);
+  if (pbl_i2c_reg_write_byte(&s_pmic, 1, 0x3f) || pbl_i2c_reg_write_byte(&s_pmic, 4, 0) ||
+      pbl_i2c_reg_write_byte(&s_pmic, 3, 156) || prv_wait(&s_pmic, 15, 0xfa, 0xfa) || prv_control(0x3b))
+    return -EIO;
+  pbl_sleep_ms(20);
+  if (prv_control(0x20))
+    return -EIO;
+  prv_pg_poll(0, 40U, out + 2);
+  if (prv_control(0))
+    return -EIO;
+  prv_pg_poll(0, 400U, out + 4);
   return 0;
 }
+#endif
 static inline void prv_edge(int pin, bool up) {
   pbl_writel(PBL_BIT(pin - 32), GPIO(up ? 0x14 : 0x18));
 }
@@ -100,7 +165,10 @@ int t5_bus_init(struct pbl_i2c_dev io) {
   // First pixel goes to the high pair of the first byte.
   for (unsigned i = 0; i < 256; i++)
     for (int j = 0; j < 8; j++)
-      s_expand[i] |= ((i >> j) & 1u) << ((j / 4) * 8 + 6 - 2 * (j % 4));
+      if ((i >> j) & 1u) {
+        t5_spread[0][i] |= PBL_BIT((j / 4) * 8 + 6 - 2 * (j % 4));
+        t5_spread[1][i] |= PBL_BIT((1 - j / 4) * 8 + 2 * (j % 4));
+      }
   prv_edge(LE, false);
   prv_edge(STV, true);
   prv_edge(CKV, true);
@@ -116,6 +184,10 @@ int t5_bus_init(struct pbl_i2c_dev io) {
     prv_route(pins[i], 133 + i);
   prv_route(4, 154);
   prv_route(41, 132);
+  esp32s3_core1_start(prv_core1, s_core1_stack, sizeof s_core1_stack);
+  while (!s_parked)
+    pbl_sleep_ms(1);
+  esp32s3_core1_clock(false);
   return 0;
 }
 static inline uint32_t prv_ticks(void) {
@@ -127,18 +199,10 @@ static inline void prv_wait_ticks(uint32_t start, uint32_t cycles) {
   while (prv_ticks() - start < cycles) {
   }
 }
-static void prv_us(int delay) {
+static PBL_ALWAYS_INLINE void prv_us(int delay) {
   prv_wait_ticks(prv_ticks(), delay * CYCLES_US);
 }
-static void prv_line(int gate) {
-  struct t5_row row;
-  t5_prepare(gate, &row);
-  uint16_t *out = s_rows[gate & 1];
-  const uint8_t *dark = (const uint8_t *)row.black, *light = (const uint8_t *)row.white;
-  for (int i = 0; i < ROW_BYTES / 2; i++)
-    out[i] = s_expand[dark[i]] | (s_expand[light[i]] << 1);
-}
-int t5_scan(void) {
+PBL_SECTION_RAM static int prv_scan(void) {
   prv_edge(CKV, true);
   prv_us(7);
   prv_edge(STV, false);
@@ -156,24 +220,29 @@ int t5_scan(void) {
     prv_us(18);
   }
   prv_edge(CKV, false);
-  prv_line(0);
+  t5_prepare(0, &s_rows[0]);
   for (int gate = 0; gate <= T5_W; gate++) {
     uint32_t start = prv_ticks();
     prv_edge(CKV, true);
     pbl_writel(LCD_DONE, LCD(0x70));
-    s_desc.data = s_rows[gate & 1];
+    s_desc.data = &s_rows[gate & 1];
     s_desc.flags = ROW_BYTES | (ROW_BYTES << 12) | PBL_BIT(30) | PBL_BIT(31);
     __asm__ volatile("memw" ::: "memory");
     pbl_writel(((uintptr_t)&s_desc & 0xfffff) | PBL_BIT(21), DMA(0x80));
     prv_us(1);
-    pbl_modifyl(0, PBL_BIT(20), LCD(0x14));
-    pbl_modifyl(0, PBL_BIT(27), LCD(0x14));
+    // Not pbl_modifyl(): it masks interrupts through a function in flash
+    pbl_writel(pbl_readl(LCD(0x14)) | PBL_BIT(20), LCD(0x14));
+    pbl_writel(pbl_readl(LCD(0x14)) | PBL_BIT(27), LCD(0x14));
     if (gate + 1 < T5_W)
-      prv_line(gate + 1);
+      t5_prepare(gate + 1, &s_rows[(gate + 1) & 1]);
     else if (gate + 1 == T5_W)
-      memset(s_rows[T5_W & 1], 0, ROW_BYTES);
-    while (!(pbl_readl(LCD(0x68)) & LCD_DONE)) {
-      if (prv_ticks() - start > CYCLES_US * 1000) {
+      for (int i = 0; i < T5_WORDS; i++)
+        s_rows[T5_W & 1].out[i][0] = s_rows[T5_W & 1].out[i][1] = 0;
+    for (;;) {
+      const uint32_t waited = prv_ticks() - start;
+      if (pbl_readl(LCD(0x68)) & LCD_DONE)
+        break;
+      if (waited > CYCLES_US * 1000) {
         prv_edge(CKV, false);
         pbl_writel(PBL_BIT(20), DMA(0x80));
         prv_reset_transfer();
@@ -188,6 +257,53 @@ int t5_scan(void) {
       prv_edge(LE, false);
       prv_wait_ticks(prv_ticks(), 60);
     }
+    esp32s3_core1_checkpoint();  // the gates are off
   }
   return 0;
+}
+
+// Core 1: scans on its own clock, whatever core 0 is doing
+PBL_SECTION_RAM static void prv_core1(void) {
+  const uint32_t period = CYCLES_US * 1000000 / T5_HZ;
+  for (;;) {
+    s_parked = true;
+    while (!s_run)
+      esp32s3_core1_checkpoint();
+    s_parked = false;
+    uint32_t start = prv_ticks();
+    while (s_run && !s_failed) {
+      t5_frame_begin();
+      if (prv_scan()) {
+        s_failed = true;
+        break;
+      }
+      t5_frame_end();
+      while (prv_ticks() - start < period)
+        esp32s3_core1_checkpoint();
+      start += period;
+      if (prv_ticks() - start > period)  // over a scan late
+        start = prv_ticks();
+    }
+    while (s_run)
+      esp32s3_core1_checkpoint();
+  }
+}
+
+void t5_run(bool on) {
+  if (on) {
+    s_failed = false;
+    if (!s_run && !esp32s3_core1_on)
+      esp32s3_core1_clock(true);
+    s_run = true;
+    while (s_parked) {
+    }
+    return;
+  }
+  s_run = false;
+  while (!s_parked)
+    pbl_sleep_ms(1);
+  esp32s3_core1_clock(false);
+}
+bool t5_failed(void) {
+  return s_failed;
 }

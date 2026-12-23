@@ -15,3 +15,6 @@ if(CONFIG_TOUCH_SDL)
 endif()
 pbl_library_sources_ifdef(CONFIG_TOUCH_SHELL shell.c)
 pbl_library_sources_ifdef(CONFIG_BOARD_LILYGO_T5_S3_PRO t5.c)
+if(T5_SCAN_LOG)   # calibration builds: touches in the t5scans log
+  set_property(SOURCE touch.c APPEND PROPERTY COMPILE_OPTIONS -DT5_SCAN_LOG=1)
+endif()

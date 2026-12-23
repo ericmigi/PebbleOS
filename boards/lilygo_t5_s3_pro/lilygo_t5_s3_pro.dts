@@ -19,6 +19,7 @@
         #size-cells = <0>;
         sda-gpios = <&gpio 39 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
         scl-gpios = <&gpio 40 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+        i2c-gpio,delay-us = <1>;
 
         touchscreen: touchscreen@5d {
             compatible = "lilygo,t5-gt911";

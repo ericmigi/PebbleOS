@@ -2,6 +2,8 @@
 // Same scenes and gesture coordinates as the LilyGO bench prototype.
 #include "lab.h"
 
+#include "../panel.h"
+
 #include "caret.h"
 
 #include <math.h>
@@ -9,6 +11,8 @@
 #include <string.h>
 
 #include <pbl/kernel/delay.h>
+#include <pbl/kernel/section.h>
+#include <pbl/shell/shell.h>
 #include <pbl/system/psram.h>
 #include <pbl/util/math.h>
 #define min       PBL_MIN
@@ -116,19 +120,35 @@ static void pointer(int x, int y) {
 }
 static void scroll(int offset) {
   const uint8_t *book = images + 3 * Bytes;
-  const int shift = offset & 7;
+  const unsigned shift = offset & 31;
   for (int x = 0; x < W; x++) {
-    uint8_t *dst = buf + x * Pitch + 24;
-    const uint8_t *src = book + x * BookPitch + (offset >> 3);
-    for (int j = 0; j < 70; j++)
-      dst[j] = (src[j] << shift) | (src[j + 1] >> (8 - shift));
+    uint32_t *dst = (uint32_t *)(buf + x * Pitch + 24);
+    const uint32_t *src = (const uint32_t *)(book + x * BookPitch) + (offset >> 5);
+    uint32_t top = __builtin_bswap32(*src++);
+    for (int j = 0; j < 18; j++) {
+      const uint32_t low = __builtin_bswap32(*src++);
+      const uint32_t bits = __builtin_bswap32((top << shift) | (low >> 1 >> (31 - shift)));
+      if (j < 17)
+        dst[j] = bits;
+      else  // 70 bytes a row
+        memcpy(dst + j, &bits, 2);
+      top = low;
+    }
   }
 }
+// Drawn across the panel's rows, so in internal RAM: 192 lines at a time
+enum {
+  Strips = 24
+};
+#ifndef CONFIG_SOC_POSIX
+PBL_SECTION(".sram2.t5")
+#endif
+static uint8_t lane[W][Strips];
 static void road(int t, int steering) {
   // Eight scanlines share a byte. Store just the start and end of
   // each horizontal span, then prefix-XOR once in native panel order.
   int bend = steering == 999 ? 130 * sinf(t * .019f) : steering;
-  for (int y = 0; y < 360; y += 8) {
+  for (int y = 0, s = 0; y < 360; y += 8) {
     uint8_t edges[W + 1] = {};
     for (int j = 0; j < 8; j++) {
       int i = y + j, z = i + 22;
@@ -147,14 +167,18 @@ static void road(int t, int steering) {
     uint8_t b = 0;
     for (int x = 0; x < W; ++x) {
       b ^= edges[x];
-      scratch[(W - 1 - x) * Pitch + 54 + y / 8] = b;
+      lane[W - 1 - x][s] = b;
+    }
+    if (++s == Strips || y + 8 >= 360) {
+      for (int x = 0; x < W; x++)
+        memcpy(buf + x * Pitch + 54 + y / 8 + 1 - s, lane[x], s);
+      s = 0;
     }
   }
-  for (int x = 0; x < W; x++)
-    memcpy(buf + x * Pitch + 54, scratch + x * Pitch + 54, 45);
 }
 static void draw(int scene, int frame, int ms) {
-  memcpy(buf, layer(scene), Bytes);
+  if (scene != 3 || frame < 2)  // the road covers its last frame
+    memcpy(buf, layer(scene), Bytes);
   switch (scene) {
     case 0: {
       float r = ms * .00165f;
@@ -360,22 +384,19 @@ static void render() {
   demo_header();
 }
 
-static uint8_t reverse[256];
+const uint8_t *t5_lab_commands;
 bool t5_lab_init(void) {
   if (!load_images() || !study_init())
     return false;
   page = pbl_psram_alloc(144000);
   inkPage = pbl_psram_alloc(Bytes);
-  buf = pbl_psram_alloc(Bytes);
   scratch = pbl_psram_alloc(Bytes);
-  if (!page || !inkPage || !buf || !scratch)
+  if (!page || !inkPage || !scratch)
     return false;
   memset(inkPage, 0, Bytes);
   keys_init(page + 96000);
   keys_load_profile((int8_t[]){1, 6, 10, 8, -9});
-  for (int i = 0; i < 256; i++)
-    for (int j = 0; j < 8; j++)
-      reverse[i] |= ((i >> j) & 1) << (7 - j);
+  t5_lab_commands = commands;
   return true;
 }
 int t5_lab_tab(void) {
@@ -404,7 +425,7 @@ bool t5_lab_tick(void) {
   if (tab == Type)
     dirty |= keys_tick(now * 1000);
   if (tab == Play && start &&
-      now - start >= (unsigned)duration[scene] + (scene == 2 ? 1150 : 460)) {
+      now - start >= (unsigned)duration[scene] + (scene == 2 ? 1610 : 460)) {
     if (++scene == 11)
       switchTab(Type);
     start = 0;
@@ -419,18 +440,48 @@ bool t5_lab_wash(void) {
   washUI = false;
   return value;
 }
-unsigned t5_lab_render(uint32_t *bits) {
+static const char *const names[] = {"pointer", "typing", "scroll", "road", "lanes", "blue",
+                                    "bayer", "noise", "error", "grey", "anchors"};
+static struct {
+  unsigned scans, frames, ms;
+} runs[11];
+void t5_lab_report(const struct pbl_shell *sh) {
+  for (int i = 0; i < 11; i++)
+    if (runs[i].ms)
+      pbl_shell_print(sh, "END %s scans %u frames %u missed %u ms %u Hz %u.%02u", names[i],
+                      runs[i].scans, runs[i].frames, runs[i].scans - runs[i].frames, runs[i].ms,
+                      runs[i].scans * 1000 / runs[i].ms, runs[i].scans * 100000 / runs[i].ms % 100);
+}
+// Draw the next frame into bits, first pixel of a byte on top. False: the last one still holds.
+bool t5_lab_render(uint32_t *bits, uint8_t *pulses) {
+  static unsigned scans0, frames;
+  bool drawn = true;
+  buf = (uint8_t *)bits;
   depth = 10;
   if (tab == Play) {
     if (!start)
       start = pbl_uptime_ms();
     int ms = (int)(pbl_uptime_ms() - start) - 200;
+    if (ms < 0) {
+      frames = 0;
+      runs[scene].ms = 0;
+    } else if (ms < duration[scene]) {
+      if (!frames++)
+        scans0 = t5_scans();
+    } else if (!runs[scene].ms) {
+      runs[scene].ms = ms;
+      runs[scene].scans = t5_scans() - scans0;
+      runs[scene].frames = frames;
+    }
     if (scene == 2)
       depth = 7;
+    else if (scene == 4)
+      depth = 5;
     phase = -1;
     scrub = 0;
     if (scene >= 5) {
-      if (!frame)
+      drawn = !frame;
+      if (drawn)
         study_page(scene - 5);
       if (scene == 9 && frame >= 12 && frame < 34)
         phase = frame - 12;
@@ -439,7 +490,10 @@ unsigned t5_lab_render(uint32_t *bits) {
       frame++;
     } else if (ms < duration[scene])
       draw(scene, ms < 0 ? 0 : frame++, max(ms, 0));
-    else if (scene == 2) {
+    else if (scene != 2)
+      drawn = false;
+    else {
+      drawn = false;
       // Let the last seven-pulse scroll finish, then restore only the text.
       if (frame < 10000)
         frame = 10000;
@@ -452,10 +506,9 @@ unsigned t5_lab_render(uint32_t *bits) {
       distance = (distance + 1) % 420000;
     render();
   }
-  for (int i = 0; i < Bytes; i++)
-    ((uint8_t *)bits)[i] = reverse[buf[i]];
   first = dirty = false;
-  return depth;
+  *pulses = depth;
+  return drawn;
 }
 
 // State for the scan is latched under the producer lock.
@@ -465,11 +518,6 @@ int t5_lab_phase(void) {
 int t5_lab_scrub(void) {
   return scrub;
 }
-void t5_lab_drive(int step, int gate, uint32_t *black, uint32_t *white) {
-  memcpy(black + 6, commands + step * 2 * Plane + gate * 64, 64);
-  memcpy(white + 6, commands + (step * 2 + 1) * Plane + gate * 64, 64);
-}
-
 const int8_t *t5_noise(void) {
   return (const int8_t *)(images + Picture + Pixels);
 }

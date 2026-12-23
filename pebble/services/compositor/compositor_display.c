@@ -570,7 +570,7 @@ static void prv_send(uint16_t y0, uint16_t y1, bool grey, [[maybe_unused]] bool 
 #endif
   const bool shade =
       !scrolling && text_detail_wants_grey() && !epd_bench_active() && !prv_continuous();
-#ifdef CONFIG_BOARD_BOOX_PICCO
+#if defined(CONFIG_BOARD_BOOX_PICCO) || defined(CONFIG_DISPLAY_T5)
   s_detail.prepare_grey = shade && !grey;
   grey = shade && grey;
 #else

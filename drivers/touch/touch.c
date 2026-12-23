@@ -107,7 +107,15 @@ static void prv_apply_props(const struct pbl_touch_props *props, uint16_t *x, ui
   }
 }
 
+// Calibration builds: the T5 display's scan log notes touches (drivers/display/t5/display.c)
+#ifdef T5_SCAN_LOG
+void t5_scan_log(char kind, uint32_t cycles);
+#endif
+
 void pbl_touch_report(const struct pbl_touch *touch, bool down, uint16_t x, uint16_t y) {
+#ifdef T5_SCAN_LOG
+  t5_scan_log(down ? 'D' : 'L', (uint32_t)x << 16 | y);
+#endif
   prv_apply_props(&touch->props, &x, &y);
 
   pbl_touch_lock(touch);
