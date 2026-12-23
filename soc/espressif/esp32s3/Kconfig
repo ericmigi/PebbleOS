@@ -26,9 +26,19 @@ config SOC_ESP32S3_PSRAM
       the chip does not answer or fails its test; the "psram" shell
       command says which.
 
+config SOC_ESP32S3_MEMORY_80M
+    bool
+    depends on SOC_ESP32S3_PSRAM
+    default y if BOARD_LILYGO_T5_S3_PRO
+    help
+      Read the flash over four lines at 80 MHz when its quad-enable bit is
+      set, tune the PSRAM's input delay for 80 MHz at boot, and use 32-byte
+      data cache lines. The PSRAM stays at 40 MHz if tuning fails. No prompt:
+      the T5 display driver needs the half of SRAM2 this frees.
+
 config ESP32S3_SAMSA_SRAM2
     bool "Use SRAM2 for the Samsa app arena and scratch space"
-    depends on SOC_ESP32S3 && SAMSA
+    depends on SOC_ESP32S3 && SAMSA && !SOC_ESP32S3_MEMORY_80M
     help
       Use 32 KiB of SRAM2 for Samsa by configuring the data cache to
       use 32 KiB. The app arena and scratch space must fit in this bank.

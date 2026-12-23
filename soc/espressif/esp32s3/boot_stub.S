@@ -1,6 +1,12 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#ifndef DCACHE_WAYS
+#define DCACHE_WAYS 4
+#define DCACHE_LINE 16
+#define ICACHE_WAYS 4
+#endif
+
 .section .text, "ax"
 .global esp32s3_boot_start
 esp32s3_boot_start:
@@ -53,8 +59,8 @@ esp32s3_boot_start:
 #ifdef ESP32S3_USE_SRAM2
     /* SRAM2 at 0x3fcf0000 is available with a 32 KiB data cache. */
     movi a6, 32768
-    movi a7, 4
-    movi a8, 16
+    movi a7, DCACHE_WAYS
+    movi a8, DCACHE_LINE
     movi a4, 0x40001a28 /* rom_config_data_cache_mode */
     callx4 a4
 #endif
@@ -77,10 +83,10 @@ esp32s3_boot_start:
     s32i a3, a2, 0
     isync
 
-    /* Allocate the instruction-cache SRAM bank and set 16 KiB, 4 ways, 32-byte lines.
+    /* Allocate the instruction-cache SRAM bank and set 16 KiB, 32-byte lines.
      * Enabling the controller alone leaves the instruction bus unusable on silicon. */
     movi a6, 16384
-    movi a7, 4
+    movi a7, ICACHE_WAYS
     movi a8, 32
     movi a4, 0x40001a1c /* rom_config_instruction_cache_mode */
     callx4 a4
