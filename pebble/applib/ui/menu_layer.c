@@ -109,6 +109,8 @@ static void prv_scrollbar_kick(MenuLayer *menu_layer) {
   if (!menu_layer->scrollbar_hide_timer ||
       !app_timer_reschedule(menu_layer->scrollbar_hide_timer,
                             MENU_LAYER_SCROLLBAR_HIDE_TIMEOUT_MS)) {
+    // It may have expired with its callback still queued: cancel that before replacing it
+    prv_scrollbar_cancel_hide_timer(menu_layer);
     menu_layer->scrollbar_hide_timer = app_timer_register(MENU_LAYER_SCROLLBAR_HIDE_TIMEOUT_MS,
                                                           prv_scrollbar_hide_timer_cb, menu_layer);
   }
